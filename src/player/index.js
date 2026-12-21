@@ -7,6 +7,7 @@ import { cut } from './cut.js'
 import { print } from './print.js'
 import { denim, redye } from './denim.js'
 import { suitTextures } from './suit-material.js'
+import { loadFfh, ffhPlaceholder } from './ffh-suit.js'
 import { dusk, outfit, dress } from './wardrobe.js'
 import { layers, depth } from './layers.js'
 import { droplets } from './wet.js'
@@ -74,6 +75,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     art:u(print()), twill:u(denim()),
     suitFabric:u(suitTextures().fabric), suitMetal:u(suitTextures().metal),
     suitLeather:u(suitTextures().leather),
+    ffhMap:u(ffhPlaceholder()), ffhNorm:u(ffhPlaceholder()), ffhReady:u(0),
     look:u(new T.Vector4()), motion:u(new T.Vector4()), recognition:u(new T.Vector3()),
     flow:u(new T.Vector3()), curlLag:u(new T.Vector3()), damp:u(new T.Vector2(-1e4,0))
   }
@@ -118,6 +120,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     if (own && !set.suit) for (const i of own.at) pigment.array.set(own.own,i)
     pigment.needsUpdate = true
     if (set.trousers !== worn?.trousers) redye(uniforms.twill.value,set)
+    if (set.suit?.baked === 'ffh') loadFfh(uniforms)
     worn = set
   }
   // What others drawn as this person share with this one (crowd/actors.js):

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {register} from 'node:module'
 import {fileURLToPath} from 'node:url'
 import {readFileSync} from 'node:fs'
-import {outfits,outfit,dusk,slots,tailoring,dress,restain,garment,spiderCoverage,webCoverage,COAT,SHOE,CUFF,NONE,TRIM,UNDER,SUIT,SUITMETAL,SUITGLOSS,SUITLEG,SUITLEGWEB,EMBLEMDARK,EMBLEMRED,EMBLEMGOLD,EMBLEMWHITE,EMBLEMBOLD,MASK,MASKRED,MASKGOLD,MASKWHITE,GONE,GLOVE} from '../src/player/wardrobe.js'
+import {outfits,outfit,dusk,slots,tailoring,dress,restain,garment,spiderCoverage,webCoverage,COAT,SHOE,CUFF,NONE,TRIM,UNDER,SUIT,SUITMETAL,SUITGLOSS,SUITLEG,SUITLEGWEB,EMBLEMDARK,EMBLEMRED,EMBLEMGOLD,EMBLEMWHITE,EMBLEMBOLD,MASK,MASKRED,MASKGOLD,MASKWHITE,GONE,GLOVE,BAKEDTORSO,BAKEDARM,BAKEDLEG,BAKEDGLOVE,BAKEDBOOT,BAKEDMASK} from '../src/player/wardrobe.js'
 import {closet,closetKey,earned,parse,goldTime,asks} from '../src/game/closet.js'
 
 import {webs,web,white,plain,swatch} from '../src/game/fiber/webs.js'
@@ -422,10 +422,10 @@ test('a suit paints torso, sides, arms, legs, gloves and boots, with spiders',()
     near(leg.rgb,o.trousers,o.id+' legs')
     near(cuff.rgb,o.trousers,o.id+' cuff')
     // The print's bird is not sampled over a suit.
-    const emblemKind={homecoming:EMBLEMDARK,upgraded:EMBLEMDARK,across:EMBLEMRED,
+    const emblemKind={homecoming:EMBLEMDARK,upgraded:BAKEDTORSO,across:EMBLEMRED,
       iron:EMBLEMGOLD,classic:EMBLEMBOLD,symbiote:EMBLEMWHITE}[o.id]
     assert.equal(chest.kind,emblemKind,o.id+' torso emblem group')
-    assert.equal(leg.kind,o.suit.legWeb?SUITLEGWEB:SUITLEG,o.id+' suit leg group')
+    assert.equal(leg.kind,o.suit.baked?BAKEDLEG:o.suit.legWeb?SUITLEGWEB:SUITLEG,o.id+' suit leg group')
   }
   // Webbing crosses the torso where the suit has it, and not where it has none.
   const across=outfit('across')
@@ -541,15 +541,15 @@ test('a suit is full-body geometry: jacket trim, hood, hair and headwear gone, m
       assert.equal(v.kind,GONE,o.id+' '+what+' is removed, not recoloured')
     // The mask is always on, in the suit's colour and trim family.
     near(face.rgb,o.suit.mask,o.id+' mask colour')
-    assert.equal(face.kind,maskKindOf[o.suit.trim],o.id+' mask trim')
+    assert.equal(face.kind,o.suit.baked?BAKEDMASK:maskKindOf[o.suit.trim],o.id+' mask trim')
     // Spidermiles keeps his black/red mask in every suit.
     assert.equal(milesFace.kind,FACE,o.id+' Spidermiles portrait kept')
     near(milesFace.rgb,0x0b0b10,o.id+' Spidermiles mask stays black')
     assert.equal(shell.kind,CLOTH,o.id+' mask shell kept')
     near(seam.rgb,0xc8102e,o.id+' mask seams stay red')
-    assert.equal(hand.kind,GLOVE,o.id+' gloves, no nails')
-    assert.equal(collar.kind,o.suit.material==='metal'?SUITMETAL:o.suit.material==='gloss'?SUITGLOSS:SUIT,o.id+' neck seal')
-    assert.equal(sleeve.kind,o.suit.material==='metal'?SUITMETAL:o.suit.material==='gloss'?SUITGLOSS:SUIT,o.id+' arm')
+    assert.equal(hand.kind,o.suit.baked?BAKEDGLOVE:GLOVE,o.id+' gloves, no nails')
+    assert.equal(collar.kind,o.suit.baked?BAKEDARM:o.suit.material==='metal'?SUITMETAL:o.suit.material==='gloss'?SUITGLOSS:SUIT,o.id+' neck seal')
+    assert.equal(sleeve.kind,o.suit.baked?BAKEDARM:o.suit.material==='metal'?SUITMETAL:o.suit.material==='gloss'?SUITGLOSS:SUIT,o.id+' arm')
   }
   // Mask colours as specified: red classic/homecoming/upgraded, black
   // across/symbiote, red iron (gold trim).
@@ -609,7 +609,8 @@ test('layers shader declares every paint-group constant it uses',async()=>{
   const {readFileSync}=await import('node:fs')
   const layers=readFileSync(new URL('../src/player/layers.js',import.meta.url),'utf8')
   const groups={SUIT,SUITMETAL,SUITGLOSS,SUITLEG,SUITLEGWEB,EMBLEMDARK,EMBLEMRED,
-    EMBLEMGOLD,EMBLEMWHITE,EMBLEMBOLD,MASK,MASKRED,MASKGOLD,MASKWHITE,GONE,GLOVE}
+    EMBLEMGOLD,EMBLEMWHITE,EMBLEMBOLD,MASK,MASKRED,MASKGOLD,MASKWHITE,GONE,GLOVE,
+    BAKEDTORSO,BAKEDARM,BAKEDLEG,BAKEDGLOVE,BAKEDBOOT,BAKEDMASK}
   for(const [name,value] of Object.entries(groups))
     assert.match(layers,new RegExp('\\b'+name+' = '+value+'\\b'),name+' declared as '+value)
 })
@@ -637,4 +638,28 @@ test('Spidermiles and Peter Parker are person.py people with their own model',as
   assert.ok(miles.macro.muscle>=.5,'athletic build')
   const peter=JSON.parse(readFileSync(new URL('../scripts/people/peter.json',import.meta.url),'utf8'))
   assert.ok(peter.face?.identity?.length>50,'Peter takes a FaceKit head')
+})
+
+test('Far From Home is the baked reference-projection suit',async()=>{
+  const ffh=outfit('upgraded')
+  assert.equal(ffh.name,'Far From Home')
+  assert.equal(ffh.suit.baked,'ffh')
+  assert.equal(ffh.suit.back,0xf4f4f6,'white back spider')
+  const LEATHER=12,RIB=3
+  const [boot,cuff]=dressed(ffh,[
+    [SHOE,LEATHER,0x9a6a58,[95,60,120]],
+    [SHOE,RIB,0x333359,[95,210,50]],
+  ])
+  assert.equal(boot.kind,BAKEDBOOT,'red boots from the atlas')
+  assert.equal(cuff.kind,BAKEDLEG,'boot shaft on the leg chart')
+  const {FFH_DATA}=await import('../src/player/ffh-data.js')
+  for(const key of ['albedo1024','normal1024','albedo512','normal512']){
+    assert.ok(FFH_DATA[key].length>10000,key+' texture set present')
+    assert.equal(Buffer.from(FFH_DATA[key].slice(0,16),'base64').subarray(0,4).toString(),'RIFF',key+' is WebP')
+  }
+  const layers=readFileSync(new URL('../src/player/layers.js',import.meta.url),'utf8')
+  assert.match(layers,/ffhUV/)
+  assert.match(layers,/ffhReady/)
+  const loader=readFileSync(new URL('../src/player/ffh-suit.js',import.meta.url),'utf8')
+  assert.ok(loader.includes("import('./ffh-data.js')"),'lazy chunk')
 })

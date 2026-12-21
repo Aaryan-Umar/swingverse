@@ -126,7 +126,7 @@ test('suits are unaffected by the jacket logo and keep their own emblems',()=>{
     // stays the panel colour and the group names the emblem family.
     near(chest.rgb,o.jacket,o.id+' chest panel')
     near(back.rgb,o.jacket,o.id+' back panel')
-    assert.ok(chest.kind>=23&&chest.kind<=28,o.id+' emblem paint group '+chest.kind)
+    assert.ok((chest.kind>=23&&chest.kind<=28)||chest.kind===29,o.id+' emblem paint group '+chest.kind)
   }
   // The suit back spider is the elongated shape: its long outer leg
   // reaches a point the old round emblem never covered, in the suit's

@@ -63,10 +63,13 @@ export const outfits = [
   {id:'homecoming', name:'Homecoming', jacket:0xb5121b, lining:0x14141c, trousers:0x1d3f8f, shoes:0xb5121b,
     suit:{mask:0xb5121b, trim:'dark', arms:0xb5121b, side:0x1d3f8f, web:0x101014, emblem:0x101014, back:0x101014,
       gloves:0xb5121b, hood:0xb5121b, legWeb:false, stripe:null, material:'fabric', webStyle:'fine'}},
-  // Far From Home-style upgraded suit: red chest, black arms, sides and legs.
-  {id:'upgraded', name:'Upgraded', jacket:0xc01622, lining:0x101014, trousers:0x17171f, shoes:0x1a1a20,
-    suit:{mask:0xc01622, trim:'dark', arms:0x14141a, side:0x14141a, web:0x0c0c10, emblem:0x0c0c10, back:0x0c0c10,
-      gloves:0xc01622, hood:0x14141a, legWeb:false, stripe:null, material:'fabric', webStyle:'fine'}},
+  // Far From Home suit: baked reference-projection texture set
+  // (scripts/suit-bake/ffh.py, ffh-suit.js), procedural spec as the
+  // fallback until its textures load. Red chest, black arms/sides/legs,
+  // white back spider, red boots.
+  {id:'upgraded', name:'Far From Home', jacket:0xc01622, lining:0x101014, trousers:0x17171f, shoes:0xb5121b,
+    suit:{mask:0xc01622, trim:'dark', arms:0x14141a, side:0x14141a, web:0x0c0c10, emblem:0x0c0c10, back:0xf4f4f6,
+      gloves:0x14141a, hood:0x14141a, legWeb:false, stripe:null, material:'fabric', webStyle:'fine', baked:'ffh'}},
   // Across the Spider-Verse Miles: black, red webbing, red spider and stripe.
   {id:'across', name:'Across', jacket:0x101014, lining:0xd90429, trousers:0x0d0d12, shoes:0xb30d24,
     suit:{mask:0x101014, trim:'red', arms:0x101014, side:0x101014, web:0xc8102e, emblem:0xd90429, back:0xd90429,
@@ -114,6 +117,11 @@ export const SUIT = 13, SUITMETAL = 14, MASK = 15, MASKRED = 16,
 export const SUITGLOSS = 21, SUITLEG = 22, EMBLEMDARK = 23,
   EMBLEMRED = 24, EMBLEMGOLD = 25, EMBLEMWHITE = 26, SUITLEGWEB = 27,
   EMBLEMBOLD = 28
+// Baked-texture suit groups (Far From Home proof of concept): the fragment
+// shader samples the anatomical atlas (ffh-suit.js) instead of drawing
+// the design, per body region. layers.js numbers them the same.
+export const BAKEDTORSO = 29, BAKEDARM = 30, BAKEDLEG = 31,
+  BAKEDGLOVE = 32, BAKEDBOOT = 33, BAKEDMASK = 34
 const maskKind = trim => trim === 'red' ? MASKRED : trim === 'gold' ? MASKGOLD :
   trim === 'white' ? MASKWHITE : MASK
 
@@ -388,9 +396,12 @@ function paintFor(set) {
   }
   const torso = set.jacket, legs = set.trousers, boots = set.shoes
   const seam = S.web ?? 0x23232c
-  const shell = S.material === 'metal' ? SUITMETAL :
+  const shell = S.baked ? BAKEDARM :
+    S.material === 'metal' ? SUITMETAL :
     S.material === 'gloss' ? SUITGLOSS : SUIT
-  const torsoKind = S.material === 'metal' ? EMBLEMGOLD :
+  const baked = !!S.baked
+  const torsoKind = baked ? BAKEDTORSO :
+    S.material === 'metal' ? EMBLEMGOLD :
     S.material === 'gloss' ? EMBLEMWHITE :
     S.webStyle === 'spray' ? EMBLEMRED :
     S.webStyle === 'bold' ? EMBLEMBOLD : EMBLEMDARK
@@ -403,15 +414,18 @@ function paintFor(set) {
     // the suit's mask colour and trim, lenses painted in the shader.
     if (kind === FACE) {
       const luma = .2126*colour[0]+.7152*colour[1]+.0722*colour[2]
-      return luma < .08 ? null : [split(S.mask ?? torso),maskKind(S.trim)]
+      return luma < .08 ? null : [split(S.mask ?? torso),baked ? BAKEDMASK : maskKind(S.trim)]
     }
     if (part === SHOE)
-      return [kind === RIB ? tone(dusk.trousers,legs,colour) : tone(0x9a6a58,boots,colour),kind]
+      return [kind === RIB ? tone(dusk.trousers,legs,colour) : tone(0x9a6a58,boots,colour),
+        baked ? (kind === RIB ? BAKEDLEG : BAKEDBOOT) : kind]
     if (part === CUFF)
-      return [kind === INK || kind === STROKE ? split(seam) : tone(dusk.trousers,legs,colour),S.legWeb?SUITLEGWEB:SUITLEG]
-    if (kind === DENIM) return [tone(0x312e54,legs,colour),S.legWeb?SUITLEGWEB:SUITLEG]
+      return [kind === INK || kind === STROKE ? split(seam) : tone(dusk.trousers,legs,colour),
+        baked ? BAKEDLEG : S.legWeb?SUITLEGWEB:SUITLEG]
+    if (kind === DENIM) return [tone(0x312e54,legs,colour),
+      baked ? BAKEDLEG : S.legWeb?SUITLEGWEB:SUITLEG]
     // Gloves, not hands: no nails or skin shading on a suit.
-    if (kind === HAND) return [tone(0xb95841,S.gloves,colour),GLOVE]
+    if (kind === HAND) return [tone(0xb95841,S.gloves,colour),baked ? BAKEDGLOVE : GLOVE]
     if (kind === PRINT) {
       let out = tone(dusk.jacket,torso,colour)
       if (pos) {
