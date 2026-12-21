@@ -6,6 +6,7 @@ import { hairSpring } from './hair.js'
 import { cut } from './cut.js'
 import { print } from './print.js'
 import { denim, redye } from './denim.js'
+import { suitTextures } from './suit-material.js'
 import { dusk, outfit, dress } from './wardrobe.js'
 import { layers, depth } from './layers.js'
 import { droplets } from './wet.js'
@@ -71,6 +72,8 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     sun:u(new T.Vector3(.26,.225,-.94).normalize()), paint:u(1), wind:u(.65), studio:u(0),
     night:u(0), lit:u(1), time:u(0), ...shared,
     art:u(print()), twill:u(denim()),
+    suitFabric:u(suitTextures().fabric), suitMetal:u(suitTextures().metal),
+    suitLeather:u(suitTextures().leather),
     look:u(new T.Vector4()), motion:u(new T.Vector4()), recognition:u(new T.Vector3()),
     flow:u(new T.Vector3()), curlLag:u(new T.Vector3()), damp:u(new T.Vector2(-1e4,0))
   }

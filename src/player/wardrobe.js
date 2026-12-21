@@ -62,29 +62,29 @@ export const outfits = [
   // Homecoming-style: red torso and arms, blue sides and legs, black webbing.
   {id:'homecoming', name:'Homecoming', jacket:0xb5121b, lining:0x14141c, trousers:0x1d3f8f, shoes:0xb5121b,
     suit:{mask:0xb5121b, trim:'dark', arms:0xb5121b, side:0x1d3f8f, web:0x101014, emblem:0x101014, back:0x101014,
-      gloves:0xb5121b, hood:0xb5121b, legWeb:false, stripe:null}},
+      gloves:0xb5121b, hood:0xb5121b, legWeb:false, stripe:null, material:'fabric', webStyle:'fine'}},
   // Far From Home-style upgraded suit: red chest, black arms, sides and legs.
   {id:'upgraded', name:'Upgraded', jacket:0xc01622, lining:0x101014, trousers:0x17171f, shoes:0x1a1a20,
     suit:{mask:0xc01622, trim:'dark', arms:0x14141a, side:0x14141a, web:0x0c0c10, emblem:0x0c0c10, back:0x0c0c10,
-      gloves:0xc01622, hood:0x14141a, legWeb:false, stripe:null}},
+      gloves:0xc01622, hood:0x14141a, legWeb:false, stripe:null, material:'fabric', webStyle:'fine'}},
   // Across the Spider-Verse Miles: black, red webbing, red spider and stripe.
   {id:'across', name:'Across', jacket:0x101014, lining:0xd90429, trousers:0x0d0d12, shoes:0xb30d24,
     suit:{mask:0x101014, trim:'red', arms:0x101014, side:0x101014, web:0xc8102e, emblem:0xd90429, back:0xd90429,
-      gloves:0x14141a, hood:0x101014, legWeb:true, stripe:0xd90429}},
+      gloves:0x14141a, hood:0x101014, legWeb:true, stripe:0xd90429, material:'fabric', webStyle:'spray'}},
   // Iron Spider-style: metallic red and gold, a gold spider. No waldoes:
   // geometry cannot follow the outfit from here (see the report).
   {id:'iron', name:'Iron', jacket:0xa8121c, lining:0xd9a441, trousers:0x8f1018, shoes:0xb8862e,
     suit:{mask:0xa8121c, trim:'gold', arms:0xa8121c, side:0x8f1018, web:0xd9a441, emblem:0xe3b34e, back:0xe3b34e,
-      gloves:0xc9973f, hood:0xa8121c, legWeb:true, stripe:0xd9a441, metallic:true, scale:1.1}},
+      gloves:0xc9973f, hood:0xa8121c, legWeb:true, stripe:0xd9a441, metallic:true, scale:1.1, material:'metal', webStyle:'etched'}},
   // Classic: red torso and arms, blue sides and legs, black chest spider,
   // a red one on the back.
   {id:'classic', name:'Classic', jacket:0xc1272d, lining:0x24408e, trousers:0x1e3678, shoes:0xc1272d,
     suit:{mask:0xc1272d, trim:'dark', arms:0xc1272d, side:0x24408e, web:0x14141c, emblem:0x14141c, back:0xc1272d,
-      gloves:0xc1272d, hood:0xc1272d, legWeb:false, stripe:null}},
+      gloves:0xc1272d, hood:0xc1272d, legWeb:false, stripe:null, material:'fabric', webStyle:'bold'}},
   // Black symbiote-style: plain black, one large white spider, no webbing.
   {id:'symbiote', name:'Symbiote', jacket:0x0a0a0e, lining:0xf2f2f2, trousers:0x08080c, shoes:0x0c0c10,
     suit:{mask:0x0a0a0e, trim:'white', arms:0x0a0a0e, side:0x0a0a0e, web:null, emblem:0xf4f4f6, back:0xf4f4f6,
-      gloves:0x0a0a0e, hood:0x0a0a0e, legWeb:false, stripe:null, scale:1.45}},
+      gloves:0x0a0a0e, hood:0x0a0a0e, legWeb:false, stripe:null, scale:1.45, material:'gloss', webStyle:'none'}},
 ]
 export const dusk = outfits[0]
 export const outfit = id => outfits.find(o=>o.id === id)
@@ -107,6 +107,13 @@ const LEATHER = 12
 // Paint groups only a suit wears (layers.js numbers them the same).
 export const SUIT = 13, SUITMETAL = 14, MASK = 15, MASKRED = 16,
   MASKGOLD = 17, MASKWHITE = 18, GONE = 19, GLOVE = 20
+// Suit realism groups: gloss (symbiote), legs (suit cloth, not denim),
+// and torso groups naming the emblem family the fragment shader draws
+// crisply in anatomical space (layers.js suitDetail): dark, red, gold
+// (metallic) and white (gloss) spiders over the torso dye.
+export const SUITGLOSS = 21, SUITLEG = 22, EMBLEMDARK = 23,
+  EMBLEMRED = 24, EMBLEMGOLD = 25, EMBLEMWHITE = 26, SUITLEGWEB = 27,
+  EMBLEMBOLD = 28
 const maskKind = trim => trim === 'red' ? MASKRED : trim === 'gold' ? MASKGOLD :
   trim === 'white' ? MASKWHITE : MASK
 
@@ -381,7 +388,12 @@ function paintFor(set) {
   }
   const torso = set.jacket, legs = set.trousers, boots = set.shoes
   const seam = S.web ?? 0x23232c
-  const shell = S.metallic ? SUITMETAL : SUIT
+  const shell = S.material === 'metal' ? SUITMETAL :
+    S.material === 'gloss' ? SUITGLOSS : SUIT
+  const torsoKind = S.material === 'metal' ? EMBLEMGOLD :
+    S.material === 'gloss' ? EMBLEMWHITE :
+    S.webStyle === 'spray' ? EMBLEMRED :
+    S.webStyle === 'bold' ? EMBLEMBOLD : EMBLEMDARK
   return (part,kind,colour,pos) => {
     // No jacket over a suit: its trim and the knit beneath it go, and
     // so does a raised hood (cut with no part, in the jacket's groups).
@@ -396,8 +408,8 @@ function paintFor(set) {
     if (part === SHOE)
       return [kind === RIB ? tone(dusk.trousers,legs,colour) : tone(0x9a6a58,boots,colour),kind]
     if (part === CUFF)
-      return [kind === INK || kind === STROKE ? split(seam) : tone(dusk.trousers,legs,colour),kind]
-    if (kind === DENIM) return [tone(0x312e54,legs,colour),kind]
+      return [kind === INK || kind === STROKE ? split(seam) : tone(dusk.trousers,legs,colour),S.legWeb?SUITLEGWEB:SUITLEG]
+    if (kind === DENIM) return [tone(0x312e54,legs,colour),S.legWeb?SUITLEGWEB:SUITLEG]
     // Gloves, not hands: no nails or skin shading on a suit.
     if (kind === HAND) return [tone(0xb95841,S.gloves,colour),GLOVE]
     if (kind === PRINT) {
@@ -408,34 +420,21 @@ function paintFor(set) {
         out = mixRgb(out,tone(dusk.jacket,S.side,colour),side)
         const hem = ss(1005,965,y)
         out = mixRgb(out,tone(dusk.jacket,legs,colour),hem)
-        if (S.web !== null) {
-          const arc = Math.atan2(x,z)*185
-          out = mixRgb(out,split(S.web),webCoverage(arc,y-900)*(1-side)*(1-hem)*.92)
-        }
-        const scale = S.scale ?? 1
-        if (z > 35) out = mixRgb(out,split(S.emblem),spiderCoverage(x,y-1290,scale))
-        // The back spider is the elongated logo shape, sized down from
-        // the jacket's; a large-scale suit (the symbiote) grows it only
-        // so far before its legs would reach the neck and hem.
-        else if (z < -35)
-          out = mixRgb(out,split(S.back),
-            logoCoverage('elongated',x,y-1245,.78*Math.min(scale,1.28)))
+        // Webbing and spiders are drawn crisply per-fragment in
+        // layers.js (suitDetail), not per-vertex here.
       }
-      return [out,shell]
+      return [out,torsoKind]
     }
     if (part === COAT) {
       // The collar is the suit's neck seal; the sleeves are its arms.
       // Anything else cut as coat (a folded hood, seams, the slider in
       // geometry from before the TRIM part) is jacket and goes.
-      if (kind === RIB) return [tone(dusk.jacket,torso,colour),SUIT]
+      if (kind === RIB) return [tone(dusk.jacket,torso,colour),shell]
       if (kind === JACKET) {
         const [,C,h] = lch(colour)
         if (warm(C,h)) return [split(S.emblem),shell]
         const onTorso = pos && Math.abs(pos[0]) < 205 && pos[1] > 830
         let out = tone(dusk.jacket,onTorso ? torso : S.arms,colour)
-        if (pos && !onTorso && S.web !== null)
-          out = mixRgb(out,split(S.web),
-            webCoverage(Math.abs(pos[0]),pos[1]+Math.abs(pos[0])*.35)*.85)
         return [out,shell]
       }
       return [colour,GONE]

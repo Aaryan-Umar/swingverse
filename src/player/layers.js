@@ -62,14 +62,32 @@ vec3 suitShape(vec3 p){
   float fx=.80+.10*smoothstep(1320.,1470.,p.y)+.05*(1.-smoothstep(900.,1010.,p.y));
   float fz=.82+.08*smoothstep(1350.,1470.,p.y);
   vec3 torso=vec3(p.x*fx,p.y+34.*(1.-smoothstep(873.,1010.,p.y)),p.z*fz);
+  // Muscle shaping: pectorals and abdominals in front, lats and the
+  // folded waldo ridges behind, all as smooth bind-space bulges.
+  float pec=exp(-pow((ax-88.)/74.,2.))*exp(-pow((p.y-1338.)/72.,2.));
+  float absM=exp(-pow(ax/86.,2.))*exp(-pow((p.y-1145.)/118.,2.));
+  float lat=exp(-pow((ax-128.)/62.,2.))*exp(-pow((p.y-1260.)/150.,2.));
+  torso.z+=sign(p.z)*(15.*pec+8.*absM)*step(0.,p.z);
+  torso.z-=13.*lat*step(p.z,0.);
+  torso.x+=sign(p.x)*7.*lat;
   float side=p.x<0.?-1.:1.;
   vec3 a=vec3(side*178.,1438.,2.), b=vec3(side*538.,1008.,28.);
   vec3 ab=b-a;
   float t=clamp(dot(p-a,ab)/dot(ab,ab),0.,1.);
   vec3 axis=a+ab*t;
-  float f=.90-.12*smoothstep(.05,.35,t)+.06*smoothstep(.75,1.,t);
+  float f=.92-.16*smoothstep(.05,.35,t)+.10*smoothstep(.30,.55,t)
+    -.08*smoothstep(.62,.85,t)+.05*smoothstep(.88,1.,t);
   vec3 arm=axis+(p-axis)*f;
   return mix(torso,arm,smoothstep(215.,300.,ax));
+}
+vec3 legShape(vec3 p){
+  // Suit legs: denim drawn in to thigh, knee and calf.
+  float side=p.x<0.?-1.:1.;
+  float cx=side*92.;
+  float f=.86+.10*exp(-pow((p.y-720.)/190.,2.))
+    -.07*exp(-pow((p.y-505.)/80.,2.))
+    +.06*exp(-pow((p.y-360.)/110.,2.));
+  return vec3(cx+(p.x-cx)*f,p.y,p.z*(.88+.08*exp(-pow((p.y-700.)/220.,2.))));
 }
 #include <skinning_pars_vertex>
 void main(){
@@ -82,9 +100,13 @@ void main(){
   int kind=int(pigment.w+.5);
   vec3 objectNormal=normal;
   vec3 transformed=position;
-  if(kind==SUIT||kind==SUITMETAL){
+  if(kind==SUIT||kind==SUITMETAL||kind==SUITGLOSS||
+     (kind>=EMBLEMDARK&&kind<=EMBLEMWHITE)||kind==EMBLEMBOLD){
     transformed=suitShape(rest)*.001;
     objectNormal=normalize(objectNormal*vec3(1.18,1.,1.18));
+  }else if(kind==SUITLEG||kind==SUITLEGWEB){
+    transformed=legShape(rest)*.001;
+    objectNormal=normalize(objectNormal*vec3(1.12,1.,1.12));
   }
   #include <skinbase_vertex>
   #include <skinnormal_vertex>
@@ -136,7 +158,7 @@ void main(){
 `
 
 const fragment = common + /* glsl */`
-uniform sampler2D scan, art, twill;
+uniform sampler2D scan, art, twill, suitFabric, suitMetal, suitLeather;
 uniform vec2 damp;
 #ifdef CITY_LIGHTS
 uniform int lightCount;
@@ -166,6 +188,147 @@ float noise(vec2 q){
 
 ` + features + /* glsl */`
 
+// ---- Suit realism -------------------------------------------------------
+// Crisp per-fragment suit design in anatomical (bind) millimetres, over
+// sourced CC0 material tiles (suit-material.js: ambientCG fabric, metal
+// and leather normal+roughness). Webbing, seams, stitching and spiders
+// are signed-distance shapes, so they stay sharp at any zoom instead of
+// dissolving into vertex paint.
+float segD(vec2 p,vec2 a,vec2 b){
+  vec2 pa=p-a, ba=b-a;
+  float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);
+  return length(pa-ba*h);
+}
+float spiderD(vec2 p,float scale){
+  p/=scale;
+  vec2 q=vec2(abs(p.x),p.y);
+  float d=min((length(vec2(p.x/17.,(p.y+6.)/42.))-1.)*17.,
+              (length(vec2(p.x/13.,(p.y-48.)/16.))-1.)*13.);
+  d=min(d,segD(q,vec2(12.,30.),vec2(54.,60.))-5.5);
+  d=min(d,segD(q,vec2(54.,60.),vec2(88.,50.))-3.2);
+  d=min(d,segD(q,vec2(14.,18.),vec2(62.,34.))-5.5);
+  d=min(d,segD(q,vec2(62.,34.),vec2(90.,10.))-3.2);
+  d=min(d,segD(q,vec2(14.,-2.),vec2(64.,-6.))-5.5);
+  d=min(d,segD(q,vec2(64.,-6.),vec2(92.,-34.))-3.2);
+  d=min(d,segD(q,vec2(10.,-24.),vec2(48.,-52.))-5.);
+  d=min(d,segD(q,vec2(48.,-52.),vec2(74.,-92.))-2.8);
+  return d*scale;
+}
+vec3 perturbN(vec3 N,vec3 V,vec2 uv,vec3 mapN,float amt){
+  vec3 q0=dFdx(-V), q1=dFdy(-V);
+  vec2 st0=dFdx(uv), st1=dFdy(uv);
+  vec3 S=normalize(q0*st1.t-q1*st0.t);
+  vec3 T=-normalize(cross(N,S));
+  mat3 tbn=mat3(S,T,N);
+  return normalize(tbn*normalize(mix(vec3(0.,0.,1.),mapN,amt)));
+}
+// Webbing: concentric arcs and radial spokes from the emblem centre on
+// the torso, a diagonal lattice on arms and legs. Returns groove
+// coverage; the caller shades a dark groove with a lit lip beside it.
+float webLines(vec2 p,vec2 centre,float spacing){
+  vec2 q=p-centre;
+  float r=length(q*vec2(1.,.82));
+  float rings=abs(fract(r/spacing)-.5)*spacing;
+  float ang=atan(q.y,q.x);
+  float spokes=abs(fract(ang/6.28318*14.)-.5)*max(r,40.)*.449;
+  return min(rings,spokes);
+}
+float lattice(vec2 p,float spacing){
+  float a=abs(fract((p.x+p.y)/spacing)-.5)*spacing*.7071;
+  float b=abs(fract((p.x-p.y)/spacing)-.5)*spacing*.7071;
+  return min(a,b);
+}
+// Detail one suit fragment: panel design, webbing, seams, emblem and
+// the sourced material micro-surface. Modifies dye and N; returns
+// roughness in .x and specular strength in .y via suitMat.
+vec2 suitMat;
+vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
+  float arc=atan(rest.x,rest.z)*185.;
+  bool torso=kind>=EMBLEMDARK&&kind<=EMBLEMWHITE||kind==EMBLEMBOLD;
+  bool leg=kind==SUITLEG||kind==SUITLEGWEB;
+  vec2 coord=torso?vec2(arc,rest.y):
+    leg?vec2(rest.x*1.35,rest.y):
+    kind==GLOVE?vec2(abs(rest.x)*1.2,rest.y):
+    vec2(abs(rest.x),rest.y+abs(rest.x)*.35);
+  vec2 tile=coord/85.;
+  vec4 texel=kind==SUITMETAL||kind==EMBLEMGOLD?texture2D(suitMetal,tile):
+    kind==SUITGLOSS||kind==EMBLEMWHITE||kind==GLOVE?texture2D(suitLeather,tile):
+    texture2D(suitFabric,tile);
+  float rough=texel.a;
+  float microFade=ss(14.,3.,length(toEye));
+  N=perturbN(N,V,tile,texel.rgb*2.-1.,(kind==SUITMETAL||kind==EMBLEMGOLD?.55:.85)*microFade);
+  // Fold shading: stretched noise creases plus the baked occlusion.
+  float crease=noise(vec2(coord.x*.012,coord.y*.045))*.5+
+    noise(vec2(coord.x*.05,coord.y*.008))*.5;
+  dye*=.90+.20*crease;
+  dye*=.94+.12*texel.a;
+  float aa=clamp(.6*max(fwidth(coord.x),fwidth(coord.y)),.35,4.);
+  vec3 webCol=kind==EMBLEMRED||kind==SUITLEGWEB?vec3(.72,.02,.09):
+    kind==EMBLEMGOLD?vec3(.80,.56,.16):vec3(.015,.015,.02);
+  float webAmt=kind==EMBLEMWHITE||kind==SUITGLOSS?0.:
+    kind==EMBLEMBOLD?1.:.92;
+  if(torso){
+    // Classic: blue back panel, red spider. Others keep their dye.
+    if(kind==EMBLEMBOLD&&rest.z<-30.) dye=vec3(.075,.14,.40);
+    float d=webLines(coord,vec2(0.,1290.),46.);
+    float groove=ss(2.6+aa,1.2-aa,d)*webAmt;
+    float lip=ss(5.5+aa,3.2-aa,d)*ss(1.8-aa,3.4+aa,d)*webAmt;
+    dye=mix(dye,webCol,groove*.88);
+    dye+=vec3(.10,.09,.09)*lip;
+    // Panel seams with stitch dashes: side, chest curve, waist.
+    float sideSeam=abs(abs(arc)-148.);
+    float chestSeam=abs(rest.y-(1408.-.0016*arc*arc));
+    float waistSeam=abs(rest.y-1018.);
+    float seam=min(sideSeam,min(chestSeam,waistSeam));
+    dye*=1.-.38*ss(2.2+aa,.8-aa,seam);
+    float stitch=ss(4.6+aa,3.4-aa,seam)*ss(2.4-aa,3.6+aa,seam)*
+      step(.45,fract((arc+rest.y)/13.));
+    dye+=vec3(.16)*stitch;
+    // The spider, crisp, front and back.
+    float scale=kind==EMBLEMWHITE?1.5:kind==EMBLEMRED?1.08:
+      kind==EMBLEMGOLD?.98:kind==EMBLEMBOLD?.88:.64;
+    float sd=rest.z>0.?spiderD(vec2(arc,rest.y-1292.),scale):
+      spiderD(vec2(arc,rest.y-1252.),scale*1.25);
+    if(kind==EMBLEMRED) sd+=(noise(coord*.09)-.5)*9.; // spray edge
+    vec3 emblem=kind==EMBLEMWHITE?vec3(.94,.94,.96):
+      kind==EMBLEMRED?vec3(.80,.02,.10):
+      kind==EMBLEMGOLD?vec3(.88,.62,.20):
+      kind==EMBLEMBOLD&&rest.z<-30.?vec3(.72,.05,.07):vec3(.02,.02,.03);
+    float cover=ss(aa,-aa,sd);
+    dye=mix(dye,emblem,cover);
+    dye+=vec3(.08)*ss(3.+aa,1.-aa,abs(sd)); // raised emblem lip
+    // Iron waldoes, folded: four armoured ridges down the back.
+    if(kind==EMBLEMGOLD&&rest.z<-30.){
+      float ridge=ss(16.,6.,abs(abs(arc)-72.))+ss(16.,6.,abs(abs(arc)-128.));
+      dye=mix(dye,vec3(.80,.56,.16),clamp(ridge,0.,1.)*.55*
+        ss(1460.,1380.,rest.y)*ss(980.,1080.,rest.y));
+    }
+  }else if(leg){
+    float d=lattice(coord,52.);
+    float groove=ss(2.4+aa,1.1-aa,d)*(kind==SUITLEGWEB?.95:.55);
+    dye=mix(dye,webCol,groove*.85);
+    float outer=ss(9.,3.,abs(abs(rest.x)-118.));
+    dye*=1.-.30*outer; // outer seam
+    float knee=ss(26.,8.,abs(rest.y-505.))*ss(30.,70.,rest.z);
+    dye*=.92+.08*knee;
+  }else{
+    // Arms, gloves, neck seal.
+    float d=lattice(coord,44.);
+    float groove=ss(2.3+aa,1.-aa,d)*webAmt;
+    dye=mix(dye,webCol,groove*.82);
+    dye+=vec3(.07)*ss(5.+aa,3.-aa,d)*ss(2.-aa,3.5+aa,d)*webAmt;
+    // Web-shooter bracelet at the wrist.
+    float wrist=length(vec3(abs(rest.x)-505.,rest.y-1015.,rest.z-25.));
+    float band=ss(46.,34.,wrist)*ss(16.,26.,wrist);
+    dye=mix(dye,vec3(.10,.10,.12),band*.9);
+    dye=mix(dye,vec3(.75,.05,.06),ss(9.,5.,wrist)*.9);
+  }
+  float gloss=kind==SUITGLOSS||kind==EMBLEMWHITE?1.:
+    kind==SUITMETAL||kind==EMBLEMGOLD?.85:kind==GLOVE?.45:.22;
+  suitMat=vec2(mix(rough,.18,gloss*.75),mix(.10,.85,gloss));
+  return dye;
+}
+
 // A suit's mask, painted in anatomical space like a face: web lines in
 // the trim colour over the suit-coloured cloth, and large white lenses
 // with a trim ring. The lenses answer the same blink/expression
@@ -179,6 +342,12 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
     kind==MASKWHITE?vec3(.90,.90,.94):vec3(.03,.03,.045);
   float seam=min(abs(sin(x*.055+(y-1510.)*.012)),abs(sin(x*.055-(y-1510.)*.012)));
   c=mix(c,trim*(.35+.65*light),ss(.16,.02,seam)*(kind==MASKWHITE?.10:.34));
+  // Radial webbing from between the lenses, plus sourced fabric grain.
+  float webD=webLines(vec2(p.x,y),vec2(0.,1618.),34.);
+  c=mix(c,trim*(.30+.55*light),ss(2.2+aa,1.-aa,webD)*(kind==MASKWHITE?.12:.55));
+  c+=vec3(.06)*ss(4.6+aa,2.8-aa,webD)*ss(1.6-aa,3.+aa,webD);
+  vec4 grain=texture2D(kind==MASKGOLD?suitMetal:suitFabric,vec2(p.x,y)/62.);
+  c*=.90+.20*grain.a;
   float blink=sat(look.z);
   float narrow=sat(.45*look.w+.55*ss(1.4,3.2,motion.w));
   float open=(1.-.92*blink)*(1.-.38*narrow)+.10*recognition.y;
@@ -190,9 +359,12 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
   float d=length(vec2(q.x*taper/25.5,q.y/(47.*max(.08,open))))-1.;
   float ring=ss(.17,.04,d)*ss(-.05,-.17,d);
   float lens=ss(.015,-.035,d);
-  vec3 white=mix(vec3(.70,.80,.92),vec3(1.03,1.01,.99),sat(.35+.65*light));
-  white+=vec3(.14,.17,.20)*flick(q,vec2(-14.,30.),vec2(9.,-20.),4.2,aa);
-  c=mix(c,trim*(.4+.6*light),ring);
+  vec3 white=mix(vec3(.62,.74,.90),vec3(1.05,1.03,1.0),sat(.30+.70*light));
+  white*= .82+.36*ss(38.,-38.,q.y); // convex lens shading
+  white+=vec3(.20,.24,.28)*flick(q,vec2(-14.,30.),vec2(9.,-20.),4.2,aa);
+  white+=vec3(.16)*ss(.10,.02,abs(d+.10)); // inner bevel catch-light
+  c=mix(c,trim*(.30+.70*light),ring);
+  c+=vec3(.10)*ss(.22,.10,d)*ss(.02,-.06,d); // frame outer bevel
   c=mix(c,white,lens);
   c*=1.-.30*lineAA(y-1549.,.8,aa)*ss(24.,8.,x);
   return c;
@@ -214,8 +386,9 @@ void main(){
   vec3 dye=swatch.rgb;
   bool skin=kind==FACE||kind==HAND;
   bool hair=kind==COIL;
-  bool metal=kind==METAL||kind==SUITMETAL;
-  bool suitKind=kind==SUIT||kind==SUITMETAL||kind==GLOVE;
+  bool metal=kind==METAL||kind==SUITMETAL||kind==EMBLEMGOLD;
+  bool suitKind=kind==SUIT||kind==SUITMETAL||kind==SUITGLOSS||kind==GLOVE||
+    kind==SUITLEG||kind==SUITLEGWEB||(kind>=EMBLEMDARK&&kind<=EMBLEMWHITE)||kind==EMBLEMBOLD;
   bool maskKind=kind>=MASK&&kind<=MASKWHITE;
   bool cloth=kind==PRINT||kind==JACKET||kind==DENIM||suitKind||maskKind;
   // The customizer's studio: a fixed key up and to the camera's left and
@@ -263,6 +436,18 @@ void main(){
     ao=.53+.47*sat(mark.y);
   }
 
+  suitMat=vec2(.8,.1);
+  if(kind==SUITLEG||kind==SUITLEGWEB){
+    float shade=luma(texture2D(scan,tex).rgb);
+    dye*=.82+.55*shade;
+    ao=.72+.28*ss(760.,920.,rest.y);
+  }
+  if(suitKind) dye=suitDetail(dye,N,V,kind);
+  if(kind==SHOE){
+    vec4 texel=texture2D(suitLeather,vec2(rest.x,rest.y)/70.);
+    N=perturbN(N,V,vec2(rest.x,rest.y)/70.,texel.rgb*2.-1.,.6*ss(12.,3.,length(toEye)));
+    dye*=.92+.16*texel.a;
+  }
   float ndv=sat(dot(N,V));
   float diffuse=dot(sunDir,N);
   float edge=1.-ndv;
@@ -334,6 +519,14 @@ void main(){
   if(metal){
     c+=vec3(1.,.68,.31)*(ss(.79,.86,spec)*.19+ss(.96,.98,spec)*.69)*hot;
     c+=.21*vec3(.64,.82,1.)*ss(.74,.83,edge);
+  }
+  if(suitKind||maskKind){
+    // Material response: roughness-shaped sun specular plus a fresnel
+    // sheen, so fabric, armour and symbiote read as different stuff.
+    float glossPow=mix(110.,9.,suitMat.x);
+    c+=vec3(1.,.92,.82)*pow(sat(spec),glossPow)*suitMat.y*hot*1.5;
+    c+=vec3(.55,.65,.85)*pow(edge,3.)*suitMat.y*.35*(.35+.65*sky);
+    c+=dye*pow(sat(spec),24.)*suitMat.y*.22*hot;
   }
   // A low, grazing sun draws a blade of light and one wider pink plane.
   float keySide=dot(N,sunDir-V*facing);

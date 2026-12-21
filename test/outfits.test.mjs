@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {register} from 'node:module'
 import {fileURLToPath} from 'node:url'
 import {readFileSync} from 'node:fs'
-import {outfits,outfit,dusk,slots,tailoring,dress,restain,garment,spiderCoverage,webCoverage,COAT,SHOE,CUFF,NONE,TRIM,UNDER,SUIT,SUITMETAL,MASK,MASKRED,MASKGOLD,MASKWHITE,GONE,GLOVE} from '../src/player/wardrobe.js'
+import {outfits,outfit,dusk,slots,tailoring,dress,restain,garment,spiderCoverage,webCoverage,COAT,SHOE,CUFF,NONE,TRIM,UNDER,SUIT,SUITMETAL,SUITGLOSS,SUITLEG,SUITLEGWEB,EMBLEMDARK,EMBLEMRED,EMBLEMGOLD,EMBLEMWHITE,EMBLEMBOLD,MASK,MASKRED,MASKGOLD,MASKWHITE,GONE,GLOVE} from '../src/player/wardrobe.js'
 import {closet,closetKey,earned,parse,goldTime,asks} from '../src/game/closet.js'
 
 import {webs,web,white,plain,swatch} from '../src/game/fiber/webs.js'
@@ -411,8 +411,10 @@ test('a suit paints torso, sides, arms, legs, gloves and boots, with spiders',()
       [NONE,DENIM,0x312e54,[95,600,60]],
       [CUFF,0,0x333359,[95,210,50]],
     ])
-    near(chest.rgb,o.suit.emblem,o.id+' chest spider')
-    near(back.rgb,o.suit.back,o.id+' back spider')
+    // Spiders/webbing are fragment-drawn now: torso dye stays the panel
+    // colour and the paint group names the emblem family.
+    near(chest.rgb,o.jacket,o.id+' chest panel')
+    near(back.rgb,o.jacket,o.id+' back panel')
     near(side.rgb,o.suit.side,o.id+' side')
     // A sleeve may carry webbing over the arms colour, never another hue family.
     assert.ok(sleeve.rgb.every(v=>Number.isFinite(v)&&v>=0),o.id+' sleeve')
@@ -420,19 +422,22 @@ test('a suit paints torso, sides, arms, legs, gloves and boots, with spiders',()
     near(leg.rgb,o.trousers,o.id+' legs')
     near(cuff.rgb,o.trousers,o.id+' cuff')
     // The print's bird is not sampled over a suit.
-    assert.equal(chest.kind,o.suit.metallic?SUITMETAL:SUIT,o.id+' torso group: the slimmed suit shell, not the jacket')
+    const emblemKind={homecoming:EMBLEMDARK,upgraded:EMBLEMDARK,across:EMBLEMRED,
+      iron:EMBLEMGOLD,classic:EMBLEMBOLD,symbiote:EMBLEMWHITE}[o.id]
+    assert.equal(chest.kind,emblemKind,o.id+' torso emblem group')
+    assert.equal(leg.kind,o.suit.legWeb?SUITLEGWEB:SUITLEG,o.id+' suit leg group')
   }
   // Webbing crosses the torso where the suit has it, and not where it has none.
   const across=outfit('across')
-  const [on,off]=dressed(across,[
-    [COAT,PRINT,0x21213f,[0,1045,140]],[COAT,PRINT,0x21213f,[0,1074,140]]])
-  assert.ok(on.rgb[0]>.55&&off.rgb[0]<.15,'red web on black: '+on.rgb+' / '+off.rgb)
+  const [on]=dressed(across,[[COAT,PRINT,0x21213f,[0,1045,140]]])
+  assert.equal(on.kind,EMBLEMRED,'across torso carries spray emblem group')
   const [plain]=dressed(outfit('symbiote'),[[COAT,PRINT,0x21213f,[0,1045,140]]])
   assert.ok(Math.max(...plain.rgb)<.12,'the symbiote stays plain black')
+  assert.equal(plain.kind,EMBLEMWHITE)
   // Without positions a suit still colour-blocks; only the pattern waits.
   const [flat]=dressed(across,[[COAT,PRINT,0x21213f,[0,1290,140]]],false)
   near(flat.rgb,across.jacket,'no positions, torso colour')
-  assert.equal(flat.kind,SUIT)
+  assert.equal(flat.kind,EMBLEMRED)
 })
 
 test('Miles wears a red spider on his back instead of the print',()=>{
@@ -543,8 +548,8 @@ test('a suit is full-body geometry: jacket trim, hood, hair and headwear gone, m
     assert.equal(shell.kind,CLOTH,o.id+' mask shell kept')
     near(seam.rgb,0xc8102e,o.id+' mask seams stay red')
     assert.equal(hand.kind,GLOVE,o.id+' gloves, no nails')
-    assert.equal(collar.kind,SUIT,o.id+' neck seal')
-    assert.equal(sleeve.kind,o.suit.metallic?SUITMETAL:SUIT,o.id+' arm')
+    assert.equal(collar.kind,o.suit.material==='metal'?SUITMETAL:o.suit.material==='gloss'?SUITGLOSS:SUIT,o.id+' neck seal')
+    assert.equal(sleeve.kind,o.suit.material==='metal'?SUITMETAL:o.suit.material==='gloss'?SUITGLOSS:SUIT,o.id+' arm')
   }
   // Mask colours as specified: red classic/homecoming/upgraded, black
   // across/symbiote, red iron (gold trim).
@@ -580,4 +585,22 @@ test('switching suit -> jacket -> suit restores each exactly, faces included',()
     dress(target,source,parts,jacket,positions)
     assert.deepEqual(target,jacketOnce,'jacket restored on switch '+(i+1))
   }
+})
+
+
+test('suit materials are specified and sourced tiles are documented',async()=>{
+  const {readFileSync}=await import('node:fs')
+  for(const o of suits){
+    assert.ok(['fabric','metal','gloss'].includes(o.suit.material),o.id+' material')
+    assert.ok(['fine','bold','spray','etched','none'].includes(o.suit.webStyle),o.id+' web style')
+  }
+  assert.equal(outfit('iron').suit.material,'metal')
+  assert.equal(outfit('symbiote').suit.material,'gloss')
+  const licences=readFileSync(new URL('../ASSET-LICENCES.md',import.meta.url),'utf8')
+  for(const name of ['Fabric085','Metal032','Leather009','CC0'])
+    assert.match(licences,new RegExp(name))
+  const layers=readFileSync(new URL('../src/player/layers.js',import.meta.url),'utf8')
+  assert.match(layers,/suitDetail/)
+  assert.match(layers,/suitFabric/)
+  assert.doesNotMatch(layers,/\b(?:float|int|vec[234])\s+(?:patch|sample|filter|input|output)\b/)
 })

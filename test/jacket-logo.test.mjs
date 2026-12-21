@@ -122,15 +122,17 @@ test('suits are unaffected by the jacket logo and keep their own emblems',()=>{
     // Chest and back centres take the suit's emblem colours, never the
     // jacket logo's red or black unless the suit itself calls for it.
     const [chest,back]=dressed(o,[[0,1290,140],[0,1245,-140]])
-    near(chest.rgb,o.suit.emblem,o.id+' chest spider')
-    near(back.rgb,o.suit.back,o.id+' back spider')
-    assert.equal(chest.kind,o.suit.metallic?14:13,o.id+' torso group') // SUITMETAL/SUIT paint groups
+    // Emblems are fragment-drawn (layers.js suitDetail); the torso dye
+    // stays the panel colour and the group names the emblem family.
+    near(chest.rgb,o.jacket,o.id+' chest panel')
+    near(back.rgb,o.jacket,o.id+' back panel')
+    assert.ok(chest.kind>=23&&chest.kind<=28,o.id+' emblem paint group '+chest.kind)
   }
   // The suit back spider is the elongated shape: its long outer leg
   // reaches a point the old round emblem never covered, in the suit's
   // own back colour (Classic red, not the jacket logo's).
   const classic=outfit('classic')
   const [leg]=dressed(classic,[[87,1136,-140]])
-  near(leg.rgb,classic.suit.back,'Classic long back leg')
-  assert.ok(logoCoverage('elongated',87,1136-1245,.78)>.5,'on the elongated leg')
+  near(leg.rgb,classic.jacket,'Classic back panel dye')
+  assert.equal(leg.kind,28,'Classic bold emblem group')
 })
