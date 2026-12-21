@@ -153,11 +153,11 @@ void main(){
   float wet = damp.y * (1. - studio);
   dye *= 1. - .28 * wet;
   rough = mix(rough, .18, wet * .7);
-  vec3 ambient = dye * mix(vec3(.30, .34, .46), vec3(.10, .13, .24), nightAmt)
+  vec3 ambient = dye * mix(vec3(.17, .20, .29), vec3(.06, .08, .16), nightAmt)
     * (.45 + .55 * sky);
   vec3 key = dye * vec3(1.05, .82, .62) * diffuse * 1.15
     * litAmt * (1. - nightAmt * .85);
-  vec3 fill = dye * vec3(.36, .42, .58) * wrap * .35 * (1. - nightAmt * .6);
+  vec3 fill = dye * vec3(.36, .42, .58) * wrap * .18 * (1. - nightAmt * .6);
   // Specular: GGX-ish lobe, tinted by the dye on metal panels.
   vec3 H = normalize(sunDir + V);
   float ndh = sat(dot(N, H));
@@ -165,10 +165,10 @@ void main(){
   float ggx = alpha * alpha / max(1e-4,
     pow(ndh * ndh * (alpha * alpha - 1.) + 1., 2.));
   vec3 f0 = mix(vec3(.04), dye, vMetal);
-  vec3 spec = f0 * ggx * diffuse * litAmt * (1. - nightAmt * .8) * 2.2;
+  vec3 spec = f0 * ggx * diffuse * litAmt * (1. - nightAmt * .8) * 1.1;
   float fresnel = pow(1. - sat(dot(N, V)), 3.);
   vec3 rim = mix(vec3(.30, .42, .66), vec3(.16, .22, .44), nightAmt)
-    * fresnel * (.25 + .75 * wrap) * (1. - rough * .6);
+    * fresnel * (.12 + .45 * wrap) * (1. - rough * .6);
   vec3 c = ambient + key + fill + spec + rim;
   c *= 1. + .30 * studio;
   c = pow(c, vec3(1. / 2.2));
