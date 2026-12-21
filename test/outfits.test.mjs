@@ -604,3 +604,12 @@ test('suit materials are specified and sourced tiles are documented',async()=>{
   assert.match(layers,/suitFabric/)
   assert.doesNotMatch(layers,/\b(?:float|int|vec[234])\s+(?:patch|sample|filter|input|output)\b/)
 })
+
+test('layers shader declares every paint-group constant it uses',async()=>{
+  const {readFileSync}=await import('node:fs')
+  const layers=readFileSync(new URL('../src/player/layers.js',import.meta.url),'utf8')
+  const groups={SUIT,SUITMETAL,SUITGLOSS,SUITLEG,SUITLEGWEB,EMBLEMDARK,EMBLEMRED,
+    EMBLEMGOLD,EMBLEMWHITE,EMBLEMBOLD,MASK,MASKRED,MASKGOLD,MASKWHITE,GONE,GLOVE}
+  for(const [name,value] of Object.entries(groups))
+    assert.match(layers,new RegExp('\\b'+name+' = '+value+'\\b'),name+' declared as '+value)
+})

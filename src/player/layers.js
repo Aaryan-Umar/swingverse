@@ -45,7 +45,9 @@ varying vec3 rest, toEye, surface;
 const int CLOTH = 0, INK = 1, METAL = 2, RIB = 3, COIL = 4, STROKE = 5;
 const int FACE = 6, HAND = 7, DENIM = 8, JACKET = 9, HOOD = 10, PRINT = 11, LEATHER = 12;
 const int SUIT = 13, SUITMETAL = 14, MASK = 15, MASKRED = 16, MASKGOLD = 17,
-  MASKWHITE = 18, GONE = 19, GLOVE = 20;
+  MASKWHITE = 18, GONE = 19, GLOVE = 20, SUITGLOSS = 21, SUITLEG = 22,
+  EMBLEMDARK = 23, EMBLEMRED = 24, EMBLEMGOLD = 25, EMBLEMWHITE = 26,
+  SUITLEGWEB = 27, EMBLEMBOLD = 28;
 `
 
 const vertex = common + /* glsl */`
