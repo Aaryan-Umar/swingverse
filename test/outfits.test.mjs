@@ -613,3 +613,10 @@ test('layers shader declares every paint-group constant it uses',async()=>{
   for(const [name,value] of Object.entries(groups))
     assert.match(layers,new RegExp('\\b'+name+' = '+value+'\\b'),name+' declared as '+value)
 })
+
+test('layers shader has no ternary sampler or undeclared shoe kind',async()=>{
+  const {readFileSync}=await import('node:fs')
+  const layers=readFileSync(new URL('../src/player/layers.js',import.meta.url),'utf8')
+  assert.doesNotMatch(layers,/texture2D\([^)]*\?/)
+  assert.doesNotMatch(layers,/\bSHOE\b/)
+})

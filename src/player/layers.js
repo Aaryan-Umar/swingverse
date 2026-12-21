@@ -253,9 +253,10 @@ vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
     kind==GLOVE?vec2(abs(rest.x)*1.2,rest.y):
     vec2(abs(rest.x),rest.y+abs(rest.x)*.35);
   vec2 tile=coord/85.;
-  vec4 texel=kind==SUITMETAL||kind==EMBLEMGOLD?texture2D(suitMetal,tile):
-    kind==SUITGLOSS||kind==EMBLEMWHITE||kind==GLOVE?texture2D(suitLeather,tile):
-    texture2D(suitFabric,tile);
+  vec4 texel=texture2D(suitFabric,tile);
+  if(kind==SUITMETAL||kind==EMBLEMGOLD) texel=texture2D(suitMetal,tile);
+  else if(kind==SUITGLOSS||kind==EMBLEMWHITE||kind==GLOVE)
+    texel=texture2D(suitLeather,tile);
   float rough=texel.a;
   float microFade=ss(14.,3.,length(toEye));
   N=perturbN(N,V,tile,texel.rgb*2.-1.,(kind==SUITMETAL||kind==EMBLEMGOLD?.55:.85)*microFade);
@@ -348,7 +349,8 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
   float webD=webLines(vec2(p.x,y),vec2(0.,1618.),34.);
   c=mix(c,trim*(.30+.55*light),ss(2.2+aa,1.-aa,webD)*(kind==MASKWHITE?.12:.55));
   c+=vec3(.06)*ss(4.6+aa,2.8-aa,webD)*ss(1.6-aa,3.+aa,webD);
-  vec4 grain=texture2D(kind==MASKGOLD?suitMetal:suitFabric,vec2(p.x,y)/62.);
+  vec4 grain=texture2D(suitFabric,vec2(p.x,y)/62.);
+  if(kind==MASKGOLD) grain=texture2D(suitMetal,vec2(p.x,y)/62.);
   c*=.90+.20*grain.a;
   float blink=sat(look.z);
   float narrow=sat(.45*look.w+.55*ss(1.4,3.2,motion.w));
@@ -445,7 +447,7 @@ void main(){
     ao=.72+.28*ss(760.,920.,rest.y);
   }
   if(suitKind) dye=suitDetail(dye,N,V,kind);
-  if(kind==SHOE){
+  if(kind==LEATHER){
     vec4 texel=texture2D(suitLeather,vec2(rest.x,rest.y)/70.);
     N=perturbN(N,V,vec2(rest.x,rest.y)/70.,texel.rgb*2.-1.,.6*ss(12.,3.,length(toEye)));
     dye*=.92+.16*texel.a;
