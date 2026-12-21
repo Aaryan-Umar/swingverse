@@ -12,7 +12,7 @@ import {looks,lookOf} from '../src/game/look.js'
 
 // The panel imports its own style sheet, which Node does not read.
 register('data:text/javascript,export async function load(u,c,n){return u.endsWith(".css")?{format:"module",source:"",shortCircuit:true}:n(u,c)}')
-const {markup,webMarkup,personMarkup,step,COLUMNS}=await import('../src/game/input/outfits.js')
+const {markup,webMarkup,personMarkup,step,COLUMNS,TABS,tabStep,coloursOf,torso}=await import('../src/game/input/outfits.js')
 
 const INK=1,METAL=2,JACKET=9,HOOD=10,FACE=6
 const unit=hex=>[(hex>>16)/255,(hex>>8&255)/255,(hex&255)/255]
@@ -199,11 +199,11 @@ test('the Outfit swatches: one a set, named, locks showing their requirement, th
   c.finish(8000)
   assert.equal((markup(c.list,c.worn.id).match(/aria-disabled|class="lock"|<small>/g)||[]).length,0)
   // Arrows: along the swatches and round the ends, a row up or down, up off the top to Back.
-  assert.equal(COLUMNS,3)
+  assert.equal(COLUMNS,4)
   assert.equal(step(6,0,-1),5)
   assert.equal(step(6,5,1),0)
-  assert.equal(step(6,1,COLUMNS),4)
-  assert.equal(step(6,4,-COLUMNS),1)
+  assert.equal(step(9,1,COLUMNS),5)
+  assert.equal(step(9,5,-COLUMNS),1)
   assert.equal(step(6,1,-COLUMNS),-1)
 })
 
@@ -293,7 +293,7 @@ test('people: Rook first, Spidermiles by default, each named and kept, default n
   assert.match(html,new RegExp('data-person="'+other.id+'" aria-pressed="true"'))
   // Each with their own portrait, a small picture in this repository, loaded with the panel.
   for(const p of people){
-    assert.match(html,new RegExp('data-person="'+p.id+'"[^>]*><i><img src="'+p.picture.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'" alt="" width="56" height="56" loading="lazy"'))
+    assert.match(html,new RegExp('data-person="'+p.id+'"[^>]*><i class="portrait"><img src="'+p.picture.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'" alt="" width="112" height="112" loading="lazy"'))
     const file=fileURLToPath(p.picture)
     assert.match(file,new RegExp('/art/people/'+p.id+'\\.(webp|svg)$'))
     const bytes=readFileSync(file)
@@ -453,4 +453,28 @@ test('suit legs: webbing and stripe painted into the cloth, banded or whole',()=
   // Blue legs without webbing stay blue where a web line would fall.
   const home=restain(canvas(),outfit('homecoming'))
   assert.deepEqual(at(home,96,0),[0x1d,0x3f,0x8f])
+})
+
+
+test('customizer tabs wrap with Q/E and bumpers, suits first',()=>{
+  assert.deepEqual(TABS.map(t=>t.id),['suits','characters','jackets','extras'])
+  assert.equal(tabStep('suits',1),'characters')
+  assert.equal(tabStep('suits',-1),'extras')
+  assert.equal(tabStep('extras',1),'suits')
+  assert.equal(tabStep('jackets',-1),'characters')
+})
+
+test('customizer cards carry suit colours and a spider, jackets a zip',()=>{
+  const iron=outfit('iron'), miles=outfit('miles'), tide=outfit('tide')
+  assert.equal(coloursOf(iron).emblem,'#e3b34e')
+  assert.equal(coloursOf(miles).emblem,'#d90429')
+  assert.match(torso(iron),/class="torso suit"/)
+  assert.match(torso(iron),/class="spider"/)
+  assert.match(torso(miles),/class="spider"/)
+  assert.match(torso(tide),/class="torso jacket"/)
+  assert.match(torso(tide),/class="zip"/)
+  // The worn card, and only it, carries the equipped check.
+  const c=closet({store:storage()})
+  const html=markup(c.list,c.worn.id)
+  assert.equal((html.match(/class="check"/g)||[]).length,1)
 })

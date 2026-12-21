@@ -394,14 +394,82 @@ function realtime(ctx,game,wardrobe){
   // rope color applies at once, on the figure behind it.
   // The player's name, the leaderboard's, is its first section: changed
   // there, and told to the others in the city as it changes.
+  // Customizer preview state: what is being tried on without equipping,
+  // and the camera/yaw to restore when the screen closes.
+  let previewSet=null,previewPersonId=null,previewFrame=null
+  const standPose=()=>{
+    const a=game.motor.action
+    game.actor.update(game.t,0,0,true,{mode:'ground',age:1,velocity:a.velocity,hand:0,
+      anchor:null,wall:null,impact:0,tension:0,moveAge:0})
+  }
   const character=outfitPanel({name:usernameSection({board}),wardrobe:{
     get list(){return wardrobe.list},
     get worn(){return wardrobe.worn},
     choose(id){
       const answer=wardrobe.choose(id)
+      previewSet=null
       game.actor.wear(answer.set)
       refresh=true
       return answer
+    },
+    preview(set){previewSet=set;game.actor.wear(set);refresh=true},
+    async previewPerson(id){
+      const who=wardrobe.people.find(p=>p.id===id)
+      if(!who)return wardrobe.person
+      if(game.playing===id){previewPersonId=null;return who}
+      const joined=who.look?await join(who):null
+      if(who.look&&!joined)return wardrobe.person
+      previewPersonId=id
+      const next=game.swap(who.id,joined?.asset,joined?.look)
+      next.wear(previewSet||wardrobe.worn)
+      release(ctx,next.root)
+      standPose()
+      refresh=true
+      return who
+    },
+    previewWeb(id){
+      const line=webs.find(r=>r.id===id)
+      if(line){game.web(line);refresh=true}
+    },
+    async restorePreview(){
+      previewSet=null
+      game.actor.wear(wardrobe.worn)
+      game.web(wardrobe.web)
+      if(previewPersonId&&game.playing!==wardrobe.person.id){
+        previewPersonId=null
+        const who=wardrobe.person
+        const joined=who.look?await join(who):null
+        const next=game.swap(who.id,joined?.asset,joined?.look)
+        next.wear(wardrobe.worn)
+        release(ctx,next.root)
+      }
+      previewPersonId=null
+      refresh=true
+    },
+    // Frame the figure full-body in the customizer's preview window:
+    // camera in front, aimed a little to its left so the figure stands
+    // right of centre. The game's camera and heading return on close.
+    framePreview(on){
+      const cam=ctx.camera
+      if(on){
+        if(previewFrame)return
+        previewFrame={pos:cam.position.clone(),quat:cam.quaternion.clone(),yaw:game.motor.yaw}
+        standPose()
+        const p=game.actor.root.position,yaw=game.motor.yaw
+        const fwd={x:Math.sin(yaw),z:Math.cos(yaw)}
+        const right={x:fwd.z,z:-fwd.x}
+        const dist=cam.aspect<1?5.6:4.3
+        cam.position.set(p.x+fwd.x*dist-right.x*.55,p.y+1.35,p.z+fwd.z*dist-right.z*.55)
+        cam.lookAt(p.x-right.x*1.05,p.y+.92,p.z-right.z*1.05)
+        refresh=true
+      }else if(previewFrame){
+        cam.position.copy(previewFrame.pos)
+        cam.quaternion.copy(previewFrame.quat)
+        game.motor.yaw=previewFrame.yaw
+        game.actor.root.rotation.y=previewFrame.yaw
+        previewFrame=null
+        refresh=true
+      }
     },
     // Only the people whose models were packed with this build.
     people:wardrobe.people.filter(p=>!p.look||p.base||__PEOPLE__[p.id]),
@@ -412,15 +480,19 @@ function realtime(ctx,game,wardrobe){
       const joined=who.look?await join(who):null
       if(who.look&&!joined)return wardrobe.cast(game.playing)
       if(wardrobe.person!==who)return wardrobe.person
+      previewPersonId=null
       const next=game.swap(who.id,joined?.asset,joined?.look)
       // Their own outfit, unless the player has picked one.
-      next.wear(wardrobe.worn)
+      next.wear(previewSet||wardrobe.worn)
+      standPose()
       release(ctx,next.root)
       refresh=true
       return who
     },
     get hood(){return expansionSettings.hoodUp},
     toggleHood(){actions.toggleHood()},
+    get style(){return expansionSettings.style},
+    toggleStyle(){actions.cycleStyle();refresh=true},
     rotate(angle){game.actor.root.rotation.y+=angle;game.motor.yaw+=angle;refresh=true},
     webs:webs.map(r=>({id:r.id,name:r.name,swatch:swatch(r)})),
     get web(){return wardrobe.web},

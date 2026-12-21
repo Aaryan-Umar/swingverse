@@ -9,7 +9,10 @@ import {
   stepVehicleDynamics, rightHandOffset, stepSwerve, trafficLight,
   lightObstacleGap, leaderAhead, queueIndexAhead, crossingObstacleGap,
   rankSpawnLanes, chooseSpawnLane, spawnPositionClear, findSpawnAlong,
-  spawnSpeed, MAX_PER_LANE
+  spawnSpeed, MAX_PER_LANE, intersectionYield, leftTurnYield, nodeLight,
+  nodeSignalised, chooseTurn, planTurn, sampleTurn, obbPenetration,
+  headlightLevel, personSpec, makePerson, makeVehicle, brakingDistance,
+  chooseSpawnAlong, clusterCount
 } from '../src/expansion/streetlife.js'
 import {
   createHelicopter, helicopterAt, rotorHit, bodyHit, cruiseAltitude,
@@ -115,9 +118,9 @@ test('player reactions use height above street', () => {
 // A minimal street: road along z at x in [-6,6], pavements at |x| in
 // [6,10], buildings beyond. Same heights/tags as both real cities.
 function mockWorld() {
-  const slab = x => ({x,z:0,y:SIDEWALK_Y-.075,w:4,h:.15,d:900,tag:'sidewalk',
+  const slab = x => ({x,z:-125,y:SIDEWALK_Y-.075,w:4,h:.15,d:650,tag:'sidewalk',
     dynamic:false,player:true,minY:SIDEWALK_Y-.15,maxY:SIDEWALK_Y})
-  const building = x => ({x,z:0,y:20,w:40,h:82,d:900,tag:'building',
+  const building = x => ({x,z:-125,y:20,w:40,h:82,d:650,tag:'building',
     dynamic:false,player:true,minY:STREET_Y-1,maxY:61})
   const shapes = [slab(-8),slab(8),building(-30),building(30)]
   return {
@@ -428,4 +431,321 @@ test('helicopter is bigger, higher, and still catchable from rooftops', () => {
   assert.ok(heli.swingAnchor(roof,up))
   const far = new T.Vector3(heli.anchor.x,heli.anchor.y-ANCHOR_RANGE-25,heli.anchor.z)
   assert.equal(heli.swingAnchor(far,up),null)
+})
+
+// ---- Nathan's traffic/pedestrian round --------------------------------
+
+test('intersection yield: in-box and committed traffic has right of way', () => {
+  const self = {axis:'z',coord:-1.7,along:0,dir:1,len:4.7,wid:1.95,id:2,speed:9}
+  // Crossing car in the box ahead: stop before the box edge.
+  const inBox = {axis:'x',coord:18,along:-1,dir:1,len:4.7,wid:1.95,id:1,speed:6}
+  const gap = intersectionYield(self,inBox)
+  assert.ok(Number.isFinite(gap) && gap > 8 && gap < 16,`gap ${gap}`)
+  // Crossing car far away / already passed: no yield.
+  assert.equal(intersectionYield(self,{...inBox,along:-60}),Infinity)
+  assert.equal(intersectionYield(self,{...inBox,along:14}),Infinity)
+  // Same axis never yields here (car-following handles it).
+  assert.equal(intersectionYield(self,{...inBox,axis:'z'}),Infinity)
+  // Committed to the box myself: clear it, do not stop inside.
+  const committedSelf = {...self,along:16}
+  assert.equal(intersectionYield(committedSelf,{...inBox,coord:18,along:-16,speed:9}),Infinity)
+  // On green, traffic braking for its red does not freeze me; a car
+  // already in the box still does.
+  const braking = {axis:'x',coord:20,along:-11,dir:1,len:4.7,wid:1.95,id:1,speed:4}
+  assert.equal(intersectionYield({...self,lightState:'green'},braking),Infinity)
+  assert.ok(Number.isFinite(intersectionYield(
+    {...self,lightState:'green'},{...braking,along:-1})))
+  // Two stopped cars at an unsignalised node: closer (then lower id)
+  // goes, the other yields — no deadlock, no both-go.
+  const stoppedSelf = {...self,speed:0,along:8} // 10 m from conflict
+  const stoppedOther = {axis:'x',coord:18,along:-12,dir:1,len:4.7,wid:1.95,id:1,speed:0}
+  assert.ok(Number.isFinite(intersectionYield(stoppedSelf,stoppedOther)))
+  assert.equal(intersectionYield(
+    {axis:'x',coord:18,along:-12,dir:1,len:4.7,wid:1.95,id:1,speed:0},
+    {axis:'z',coord:-1.7,along:8,dir:1,len:4.7,wid:1.95,id:2,speed:0}),
+    Infinity)
+  // Left turn yields to oncoming traffic, not to queued-clear traffic.
+  const oncoming = {axis:'z',coord:1.7,roadCoord:0,along:30,dir:-1,speed:9}
+  assert.equal(leftTurnYield({...self,roadCoord:0},oncoming),0)
+  assert.equal(leftTurnYield({...self,roadCoord:0},{...oncoming,speed:0,along:40}),Infinity)
+  assert.equal(leftTurnYield({...self,roadCoord:0},{...oncoming,dir:1}),Infinity)
+})
+
+test('node lights alternate at a real crossing; some nodes unsignalised', () => {
+  // Same physical node seen from both axes: opposite states all cycle.
+  for (let t=0;t<26;t+=.7) {
+    const z = nodeLight({axis:'z',coord:53,node:109,elapsed:t}).state
+    const x = nodeLight({axis:'x',coord:109,node:53,elapsed:t}).state
+    assert.ok(!(z === 'green' && x === 'green'),`both green at ${t}`)
+  }
+  let greens = 0
+  for (let t=0;t<26;t+=.5)
+    if (nodeLight({axis:'z',coord:53,node:109,elapsed:t}).state === 'green') greens++
+  assert.ok(greens > 14 && greens < 30,`green share ${greens}/52`)
+  // Neighbouring nodes are not synchronised, and a share is unsignalised.
+  const phases = new Set(), signalised = []
+  for (let i=0;i<40;i++) {
+    phases.add(nodeLight({axis:'z',coord:i*82,node:109,elapsed:0}).phase.toFixed(1))
+    signalised.push(nodeSignalised(i*82,109))
+  }
+  assert.ok(phases.size > 8,`only ${phases.size} distinct phases`)
+  assert.ok(signalised.some(Boolean) && signalised.some(s => !s))
+})
+
+test('turn plans land in the outgoing right-hand lane, facing travel', () => {
+  const entry = {axis:'z',coord:-1.7,dir:1,node:100,laneOffset:1.7}
+  const right = planTurn({...entry,turn:'right'})
+  assert.equal(right.out.axis,'x'); assert.equal(right.out.dir,-1)
+  assert.ok(Math.abs(right.out.coord-98.3) < .01) // right-hand lane
+  const rEnd = sampleTurn(right,right.length)
+  assert.ok(Math.abs(rEnd.z-98.3) < .01 && rEnd.x < -4)
+  assert.ok(Math.abs(rEnd.yaw+Math.PI/2) < .05,`right yaw ${rEnd.yaw}`)
+  const rStart = sampleTurn(right,0)
+  assert.ok(Math.abs(rStart.x+1.7) < .01 && Math.abs(rStart.yaw) < .05)
+  assert.ok(right.speedCap < 6 && right.length > 8 && right.length < 20)
+  const left = planTurn({...entry,turn:'left'})
+  assert.equal(left.out.axis,'x'); assert.equal(left.out.dir,1)
+  assert.ok(Math.abs(left.out.coord-101.7) < .01)
+  const lEnd = sampleTurn(left,left.length)
+  assert.ok(Math.abs(lEnd.yaw-Math.PI/2) < .05,`left yaw ${lEnd.yaw}`)
+  assert.ok(left.length > right.length) // wider arc across the junction
+  const uturn = planTurn({...entry,turn:'uturn'})
+  assert.equal(uturn.out.axis,'z'); assert.equal(uturn.out.dir,-1)
+  assert.ok(Math.abs(uturn.out.coord-1.7) < .01) // opposite right-hand lane
+  const uEnd = sampleTurn(uturn,uturn.length)
+  assert.ok(Math.abs(Math.abs(uEnd.yaw)-Math.PI) < .08,`uturn yaw ${uEnd.yaw}`)
+  assert.ok(uturn.speedCap < right.speedCap)
+  // Sampled path never jumps: arc-length table is monotonic and dense.
+  for (const path of [right,left,uturn]) {
+    let prev = sampleTurn(path,0)
+    for (let d=1;d<=path.length;d+=1) {
+      const pos = sampleTurn(path,d)
+      assert.ok(Math.hypot(pos.x-prev.x,pos.z-prev.z) < 1.6)
+      prev = pos
+    }
+  }
+  // Turn choice respects availability; dead end means U-turn.
+  assert.equal(chooseTurn(['uturn'],.5),'uturn')
+  assert.equal(chooseTurn(['right'],.99),'right')
+  assert.equal(chooseTurn(['straight','right','left'],0),'straight')
+  assert.equal(chooseTurn([],.5),null)
+  const counts = {straight:0,right:0,left:0}
+  for (let i=0;i<100;i++) counts[chooseTurn(['straight','right','left'],i/100)]++
+  assert.ok(counts.straight > counts.right && counts.right > 12 && counts.left > 8,
+    JSON.stringify(counts))
+})
+
+test('obb separation detects junction overlap, ignores adjacent lanes', () => {
+  const a = {x:0,z:0,yaw:0,len:4.7,wid:1.95}
+  assert.equal(obbPenetration(a,{...a,x:3.4}),null) // adjacent lane
+  assert.equal(obbPenetration(a,{...a,z:8}),null) // queued behind
+  const hit = obbPenetration(a,{x:.5,z:3,yaw:Math.PI/2,len:4.7,wid:1.95})
+  assert.ok(hit && hit.depth > 0)
+  assert.ok(obbPenetration(a,{...a,z:4.4}))
+})
+
+test('headlights: beams forward from lamps, pool ahead, day/night levels', () => {
+  assert.equal(headlightLevel(0).beam,0) // bright day: beams off
+  assert.ok(headlightLevel(0).glow < .4) // subtle DRL only
+  assert.ok(headlightLevel(1).beam > .95 && headlightLevel(1).pool > .8)
+  assert.ok(headlightLevel(.5).beam > headlightLevel(.25).beam)
+  assert.equal(headlightLevel(0,1).beam,1) // flash overrides
+  const car = makeVehicle('car')
+  assert.equal(car.beams.length,2)
+  for (const beam of car.beams) {
+    assert.ok(beam.position.z > 2 && Math.abs(beam.position.x) > .4,
+      'beam starts at a front lamp')
+    beam.geometry.computeBoundingBox()
+    const bb = beam.geometry.boundingBox
+    assert.ok(bb.min.z > -1 && bb.max.z > 9 && bb.max.z < 12,
+      `beam extends forward only: ${bb.min.z}..${bb.max.z}`)
+    assert.ok(beam.rotation.x > 0 && beam.rotation.x < .12,
+      'beam tilts down toward the road')
+  }
+  assert.ok(car.pool.position.z > car.len/2+2,'pool lands ahead of the car')
+  assert.ok(car.pool.position.y > 0 && car.pool.position.y < .12)
+  assert.ok(car.driverHead,'driver present to look at the player')
+})
+
+test('pedestrians are varied people with human proportions', () => {
+  const specs = Array.from({length:60},(_,i) =>
+    personSpec(Array.from({length:11},(_,j) => ((i*37+j*17)%97)/97)))
+  for (const s of specs) {
+    assert.ok(s.height > 1.5 && s.height < 1.95,`height ${s.height}`)
+    assert.ok(s.build > .8 && s.build < 1.3)
+  }
+  assert.ok(new Set(specs.map(s => s.top)).size > 5)
+  assert.ok(new Set(specs.map(s => s.skin)).size > 3)
+  assert.ok(new Set(specs.map(s => s.hairStyle)).size > 3)
+  assert.ok(specs.some(s => s.dress) && specs.some(s => s.bag))
+  const person = makePerson(true)
+  assert.ok(person.head && person.legs[0].knee && person.arms[0].elbow,
+    'jointed limbs and a head that can look')
+  let meshes = 0
+  person.group.traverse(o => { if (o.isMesh) meshes++ })
+  assert.ok(meshes >= 14 && meshes <= 23,`mesh count ${meshes}`)
+  const low = makePerson(false)
+  let lowMeshes = 0
+  low.group.traverse(o => { if (o.isMesh) lowMeshes++ })
+  assert.ok(lowMeshes < meshes,'low quality drops detail')
+})
+
+test('car reactions: brake early, stop and honk for a standing player', () => {
+  const profile = vehicleProfile('car',.5,.5)
+  assert.ok(brakingDistance(12,profile) > 18)
+  // In-lane player a braking distance ahead: already slowing + honking.
+  const early = carReaction({gap:26,across:.3,speed:12,cruise:12,
+    playerHeight:1,profile})
+  assert.ok(early.target < 12 && early.honk && early.flash)
+  // Standing in front of a stopped car: hold stopped, keep honking.
+  const standing = carReaction({gap:6,across:0,speed:0,cruise:12,
+    playerHeight:1,profile})
+  assert.equal(standing.target,0); assert.equal(standing.stop,true)
+  assert.equal(standing.honk,true)
+  // Far ahead / on the pavement / overhead: traffic flows.
+  assert.equal(carReaction({gap:80,across:0,speed:12,cruise:12,
+    playerHeight:1,profile}).target,12)
+  const pavement = carReaction({gap:10,across:3.2,speed:12,cruise:12,
+    playerHeight:1,profile})
+  assert.equal(pavement.honk,false); assert.equal(pavement.swerve,0)
+  // Swerve only around a player in the lane with room to complete it.
+  assert.equal(carReaction({gap:18,across:.8,speed:11,cruise:12,
+    playerHeight:1,profile}).swerve,-1)
+  assert.equal(carReaction({gap:4,across:.8,speed:11,cruise:12,
+    playerHeight:1,profile}).swerve,0)
+})
+
+test('spawn choice maximises dispersion; area cap and cluster count', () => {
+  const profile = vehicleProfile('car',.5,.5)
+  const base = {axis:'z',coord:-1.7,dir:1,centre:160,len:4.7,
+    cruise:profile.cruise,profile}
+  const player = {x:0,z:0}
+  const crowded = [130,160,190].map(along => ({len:4.7,speed:8,
+    lane:{axis:'z',coord:-1.7,roadCoord:0,along,dir:1}}))
+  const along = chooseSpawnAlong(base,crowded,player)
+  assert.notEqual(along,null)
+  for (const other of crowded)
+    assert.ok(Math.abs(along-other.lane.along) > 55,
+      `spawn ${along} too close to ${other.lane.along}`)
+  // Five vehicles already in the area: no sixth spawn among them.
+  const ring = Array.from({length:5},(_,i) => ({len:4.7,speed:8,
+    lane:{axis:'z',coord:-1.7+i*7,roadCoord:i*7,along:160+(i-2)*9,dir:1}}))
+  assert.equal(spawnPositionClear({...base,along:160},ring,player),false)
+  assert.equal(clusterCount({x:-1.7,z:160},crowded),3)
+  assert.equal(clusterCount({x:-1.7,z:400},crowded),0)
+})
+
+// A grid city: avenues every 82 m (x), crossings every 74 m (z), blocks
+// between, pavement strips along every road edge. Same heights as both
+// real cities, so probing/routing/yield run against real geometry.
+function gridWorld() {
+  const shapes = []
+  const avenues = [-164,-82,0,82,164], crossings = [-148,-74,0,74,148]
+  for (const x of avenues) for (const side of [-1,1])
+    shapes.push({x:x+side*8,z:0,y:SIDEWALK_Y-.075,w:4,h:.15,d:520,
+      tag:'sidewalk',dynamic:false,player:true,
+      minY:SIDEWALK_Y-.15,maxY:SIDEWALK_Y})
+  for (const z of crossings) for (const side of [-1,1])
+    shapes.push({x:0,z:z+side*8,y:SIDEWALK_Y-.075,w:520,h:.15,d:4,
+      tag:'sidewalk',dynamic:false,player:true,
+      minY:SIDEWALK_Y-.15,maxY:SIDEWALK_Y})
+  const blocks = []
+  for (let i=0;i<avenues.length-1;i++) for (let j=0;j<crossings.length-1;j++) {
+    const x0 = avenues[i]+10, x1 = avenues[i+1]-10
+    const z0 = crossings[j]+10, z1 = crossings[j+1]-10
+    blocks.push({x0,x1,z0,z1})
+    shapes.push({x:(x0+x1)/2,z:(z0+z1)/2,y:20,w:x1-x0,h:82,d:z1-z0,
+      tag:'building',dynamic:false,player:true,minY:STREET_Y-1,maxY:61})
+  }
+  return {blocks,
+    query(x0,z0,x1,z1,result,y0=-Infinity,y1=Infinity) {
+      result.length = 0
+      for (const s of shapes)
+        if (s.x+s.w/2>=x0 && s.x-s.w/2<=x1 && s.z+s.d/2>=z0 && s.z-s.d/2<=z1 &&
+            s.minY<=y1 && s.maxY>=y0) result.push(s)
+      return result
+    },
+    overlap(s,x,z,r) {
+      return Math.abs(x-s.x) < s.w/2+r && Math.abs(z-s.z) < s.d/2+r
+        ? {nx:1,nz:0,depth:1} : null
+    }}
+}
+
+test('live grid traffic turns at intersections, never enters blocks', () => {
+  const world = gridWorld()
+  const life = mockLife(world)
+  const player = {x:14,y:STREET_Y+34,z:14} // rooftop: observe, don't block
+  const action = {mode:'ground',age:1,impact:0}
+  const axesSeen = new Map()
+  let maxPenetration = 0, placedPeak = 0
+  for (let i=0;i<30*100;i++) {
+    life.step(1/30,player,action,0)
+    const vehicles = life.vehicles.filter(a => a.group.visible && a.lane)
+    placedPeak = Math.max(placedPeak,vehicles.length)
+    for (const a of vehicles) {
+      if (!axesSeen.has(a.id)) axesSeen.set(a.id,new Set())
+      axesSeen.get(a.id).add(a.lane.axis)
+      const p = a.group.position
+      for (const b of world.blocks)
+        assert.ok(!(p.x > b.x0+1.5 && p.x < b.x1-1.5 &&
+                    p.z > b.z0+1.5 && p.z < b.z1-1.5),
+          `vehicle inside block at ${p.x.toFixed(1)},${p.z.toFixed(1)}`)
+    }
+    if (i%3 === 0) for (let x=0;x<vehicles.length;x++)
+      for (let y=x+1;y<vehicles.length;y++) {
+        const a = vehicles[x], b = vehicles[y]
+        const pen = obbPenetration(
+          {x:a.group.position.x,z:a.group.position.z,yaw:a.yaw,
+           len:a.len,wid:a.wid},
+          {x:b.group.position.x,z:b.group.position.z,yaw:b.yaw,
+           len:b.len,wid:b.wid},0)
+        if (pen) maxPenetration = Math.max(maxPenetration,pen.depth)
+      }
+  }
+  assert.ok(placedPeak >= 5,`only ${placedPeak} vehicles placed`)
+  const turned = [...axesSeen.values()].filter(s => s.size > 1).length
+  assert.ok(turned >= 2,`only ${turned} vehicles turned at intersections`)
+  assert.ok(maxPenetration < .35,`vehicle overlap depth ${maxPenetration}`)
+})
+
+test('dead-end road: cars U-turn instead of driving into the block', () => {
+  // One road along z, walled across at z=200.
+  const slab = x => ({x,z:-125,y:SIDEWALK_Y-.075,w:4,h:.15,d:650,tag:'sidewalk',
+    dynamic:false,player:true,minY:SIDEWALK_Y-.15,maxY:SIDEWALK_Y})
+  const building = x => ({x,z:-125,y:20,w:40,h:82,d:650,tag:'building',
+    dynamic:false,player:true,minY:STREET_Y-1,maxY:61})
+  const wall = {x:0,z:220,y:20,w:80,h:82,d:40,tag:'building',
+    dynamic:false,player:true,minY:STREET_Y-1,maxY:61}
+  const shapes = [slab(-8),slab(8),building(-30),building(30),wall]
+  const geo = {
+    query(x0,z0,x1,z1,result,y0=-Infinity,y1=Infinity) {
+      result.length = 0
+      for (const s of shapes)
+        if (s.x+s.w/2>=x0 && s.x-s.w/2<=x1 && s.z+s.d/2>=z0 && s.z-s.d/2<=z1 &&
+            s.minY<=y1 && s.maxY>=y0) result.push(s)
+      return result
+    },
+    overlap(s,x,z,r) {
+      return Math.abs(x-s.x) < s.w/2+r && Math.abs(z-s.z) < s.d/2+r
+        ? {nx:1,nz:0,depth:1} : null
+    }}
+  const life = mockLife(geo)
+  const player = {x:0,y:STREET_Y+30,z:40}
+  const action = {mode:'ground',age:1,impact:0}
+  let reachedEnd = false, turnedBack = false
+  const maxZ = new Map()
+  for (let i=0;i<30*110;i++) {
+    life.step(1/30,player,action,0)
+    for (const a of life.vehicles) {
+      if (!a.group.visible || !a.lane) continue
+      const p = a.group.position
+      assert.ok(p.z < 199,`vehicle drove into dead-end wall z=${p.z}`)
+      maxZ.set(a.id,Math.max(maxZ.get(a.id)??-Infinity,p.z))
+      if (p.z > 165) reachedEnd = true
+      if ((maxZ.get(a.id)??0) > 165 && a.lane.dir < 0 && p.z < 150)
+        turnedBack = true
+    }
+  }
+  assert.ok(reachedEnd,'no vehicle reached the dead end to test the U-turn')
+  assert.ok(turnedBack,'vehicle did not U-turn at the dead end')
 })

@@ -144,6 +144,7 @@ export function overlay(on, state, invoke, canPulse=false) {
   // the focus on the page's tile.
   function home() {
     if (!menu.open || panel.hidden) return false
+    extras[showing]?.close?.()
     if (origin === 'race') view('race')
     else view('menu', tiles[showing] || leaders)
     origin = 'menu'
@@ -241,6 +242,7 @@ export function overlay(on, state, invoke, canPulse=false) {
         place()
       }
       else {
+        if (!panel.hidden) extras[showing]?.close?.()
         menu.close()
         if (root.contains(document.activeElement)) document.activeElement.blur()
         view('menu')
@@ -301,6 +303,7 @@ export function overlay(on, state, invoke, canPulse=false) {
     // (false) is the walk's below.
     const own = !panel.hidden && extras[showing]?.navigate
     if (own && own(step) !== false) return
+    if (Math.abs(step) === 3) return
     // The buttons on show, in reading order, on the card or the offered
     // panel: none that is hidden or meant for another kind of player, and
     // a link marked for the pad (renderboy.js).

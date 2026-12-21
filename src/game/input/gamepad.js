@@ -98,7 +98,9 @@ export function gamepad(on, state, held, ui, invoke) {
     // Y opens the big map, from play or the pause menu, and closes it.
     if (down & Y) return invoke('map')
     if (state.paused) {
-      if (down & B) invoke('togglePause')
+      if (down & LB) ui.navigate(-3)
+      else if (down & RB) ui.navigate(3)
+      else if (down & B) invoke('togglePause')
       else if (down & A) ui.navigate(0)
       else if (down & UP) ui.navigate(-2)
       else if (down & DOWN) ui.navigate(2)
