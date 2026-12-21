@@ -7,6 +7,20 @@ const { clamp, smoothstep } = MathUtils
 // OVER_MIN m) above the grip and still climbing away from it.
 const LOOSE = 3, OVER = .5, OVER_MIN = 8
 
+// A moving anchor (the helicopter's skids) is a deliberate catch, never a
+// substitute for the building line the pick chose: it only takes a throw
+// no building answered, aimed almost straight at it, whose arc bottom
+// (anchor height less the line's length, less the hand's height over the
+// feet) stays clear of the ground under the throw. The expansion's first
+// version let any helicopter inside a 63-degree cone steal the throw from
+// a building, which swapped the tuned short arc for a huge slow pendulum
+// on a moving point and dragged its bottom toward the street.
+export function acceptMovingAnchor(moving,building,ground) {
+  if (!moving || building) return false
+  const bottom = moving.point.y-moving.dist-1.28
+  return moving.dot > .85 && moving.dist < 175 && bottom > ground+1.5
+}
+
 // A one-way rope constraint. Take up slack as we approach, pay in line
 // under load, and keep the tangential velocity on release.
 export function strand(geo,body,p,v,action) {
@@ -58,10 +72,12 @@ export function strand(geo,body,p,v,action) {
     const angle = clamp(pitch,-.93,.93)
     aim.copy(heading).multiplyScalar(Math.cos(angle)).y = -Math.sin(angle)
     let anchor = pick(origin,aim,v,last,hand,power,action.clearance)
-    // A moving anchor (the helicopter's skids) wins when the throw is
-    // aimed at it; otherwise buildings keep priority.
+    // A moving anchor (the helicopter's skids) only takes a throw no
+    // building answered and that was aimed at it (acceptMovingAnchor).
     const moving = geo.swingAnchor?.(origin,aim,v)
-    if (moving && (!anchor || moving.dot > .45 && moving.dist < 210)) anchor = moving.point
+    if (moving && !anchor &&
+        acceptMovingAnchor(moving,anchor,body.below(p.x,p.y,p.z)?.y ?? -22.2))
+      anchor = moving.point
     if (!anchor) {
       delay = .065
       return false
@@ -263,7 +279,19 @@ export function strand(geo,body,p,v,action) {
     const near = body.below(p.x,p.y+1,p.z)
     const surface = Math.max(floor?.y ?? -20,near?.y ?? -20)
     const margin = hoisting ? 7 : 4.6
-    const low = clamp((surface+margin-p.y-v.y*lead)/5,0,1)
+    let low = clamp((surface+margin-p.y-v.y*lead)/5,0,1)
+    // The arc's own bottom counts too, not just where the feet are now:
+    // a shallow line to a low roof (the common throw in a low city) has
+    // its bottom under the street long before the feet get near it, and
+    // the reel below was gated by the line's steepness, so it never
+    // shortened in time and the swing dragged through the floor. Engage
+    // the same clearance help while still travelling toward the bottom;
+    // an arc whose bottom already clears the surface is untouched.
+    if (!hoisting && anchor.y < 85 && surface < -5) {
+      const bottom = anchor.y-length-1.28
+      const arc = clamp((surface+margin-bottom)/7,0,1)
+      low = Math.max(low,arc*smoothstep(ahead,-10,6))
+    }
     // While under tension, the lower arc bends more gently than free
     // fall. Check for narrow obstacles between here and the next rooftop.
     let hazard = 0
@@ -294,8 +322,12 @@ export function strand(geo,body,p,v,action) {
     const drive = hoisting ? (powered ? 19 : 11)-clamp(pitch,-.82,.84)*6+Math.max(0,-pitch)*6 :
       (powered ? 3.4 : 1.8)+Math.max(0,-pitch)*13
     const takeUp = Math.max(drive+(31-drive)*low,38*hazard)
+    // The clearance part of the reel is not gated by `lift` (the line's
+    // steepness): a shallow line is exactly the one whose bottom is in
+    // the street, and it must still shorten. Squared, so a marginal arc
+    // is nudged and only a floor-bound one is hauled in hard.
     const reel = hoisting ? (powered ? 34 : 25)*taut :
-      takeUp*lift*smoothstep(ahead,-12,5)*taut
+      Math.max(takeUp*lift,36*low*low)*smoothstep(ahead,-12,5)*taut
     length = Math.max(3,dist-.75,Math.min(length,dist)-reel*dt)
     const radial2 = v.dot(axis)
     const side2 = Math.max(0,v.lengthSq()-radial2*radial2)

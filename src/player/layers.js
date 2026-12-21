@@ -35,7 +35,7 @@ export function depth(uniforms) {
 }
 
 const common = /* glsl */`
-uniform float wind, time, paint, lit, night;
+uniform float wind, time, paint, lit, night, studio;
 varying float pocket;
 uniform vec3 sun, flow, curlLag, recognition;
 uniform vec4 motion, look;
@@ -44,12 +44,33 @@ varying vec2 mark, tex, polish;
 varying vec3 rest, toEye, surface;
 const int CLOTH = 0, INK = 1, METAL = 2, RIB = 3, COIL = 4, STROKE = 5;
 const int FACE = 6, HAND = 7, DENIM = 8, JACKET = 9, HOOD = 10, PRINT = 11, LEATHER = 12;
+const int SUIT = 13, SUITMETAL = 14, MASK = 15, MASKRED = 16, MASKGOLD = 17,
+  MASKWHITE = 18, GONE = 19, GLOVE = 20;
 `
 
 const vertex = common + /* glsl */`
 attribute vec4 pigment;
 attribute vec4 brush;
 attribute float occlusion;
+// A suit is the jacket shell slimmed to the body, as a pure function of
+// the bind position (millimetres) so the torso and sleeve panels, which
+// only overlap, move together and never tear apart: the torso drawn in
+// to chest/waist/hips with its hem lifted to the hips, each sleeve drawn
+// in toward the arm's axis, fuller at the deltoid and the wrist.
+vec3 suitShape(vec3 p){
+  float ax=abs(p.x);
+  float fx=.80+.10*smoothstep(1320.,1470.,p.y)+.05*(1.-smoothstep(900.,1010.,p.y));
+  float fz=.82+.08*smoothstep(1350.,1470.,p.y);
+  vec3 torso=vec3(p.x*fx,p.y+34.*(1.-smoothstep(873.,1010.,p.y)),p.z*fz);
+  float side=p.x<0.?-1.:1.;
+  vec3 a=vec3(side*178.,1438.,2.), b=vec3(side*538.,1008.,28.);
+  vec3 ab=b-a;
+  float t=clamp(dot(p-a,ab)/dot(ab,ab),0.,1.);
+  vec3 axis=a+ab*t;
+  float f=.90-.12*smoothstep(.05,.35,t)+.06*smoothstep(.75,1.,t);
+  vec3 arm=axis+(p-axis)*f;
+  return mix(torso,arm,smoothstep(215.,300.,ax));
+}
 #include <skinning_pars_vertex>
 void main(){
   swatch=pigment;
@@ -61,16 +82,24 @@ void main(){
   int kind=int(pigment.w+.5);
   vec3 objectNormal=normal;
   vec3 transformed=position;
+  if(kind==SUIT||kind==SUITMETAL){
+    transformed=suitShape(rest)*.001;
+    objectNormal=normalize(objectNormal*vec3(1.18,1.,1.18));
+  }
   #include <skinbase_vertex>
   #include <skinnormal_vertex>
   #include <skinning_vertex>
   ${drape}
+  // Jacket-only geometry under a suit: every vertex to one point inside
+  // the torso, after skinning, so its triangles degenerate whatever the
+  // pose. The fragment discards them too, for mixed edges.
+  if(kind==GONE) transformed=vec3(0.,.92,0.);
   // The high roofs catch more of the crosswind. Build pressure along
   // the actual flight path and introduce smaller, faster folds as it rises.
   float roof=smoothstep(135.,422.,modelMatrix[3].y);
   float speed2=dot(flow,flow);
   float gust=smoothstep(361.,9900.,speed2);
-  vec3 breeze=transpose(mat3(modelMatrix))*vec3(1.,.116*roof,.35)*wind*
+  vec3 breeze=transpose(mat3(modelMatrix))*vec3(1.,.116*roof,.35)*wind*(1.-.85*studio)*
     (1.+roof*(.95+.44*sin(time*3.1)+.37*cos(time*1.7)));
   vec3 stream=flow*inversesqrt(1.+.0012*speed2)*(1.+.69*gust);
   if(kind==COIL){
@@ -137,6 +166,38 @@ float noise(vec2 q){
 
 ` + features + /* glsl */`
 
+// A suit's mask, painted in anatomical space like a face: web lines in
+// the trim colour over the suit-coloured cloth, and large white lenses
+// with a trim ring. The lenses answer the same blink/expression
+// uniforms as Spidermiles' own mask, so they close, narrow at speed and
+// widen with recognition. kind picks the trim family (wardrobe.js).
+vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
+  float x=abs(p.x), y=p.y;
+  float aa=clamp(.45*max(fwidth(p.x),fwidth(p.y)),.075,5.);
+  float light=sat(lamp*1.15+.12*sky+(1.-paint)*.7+studio*.55);
+  vec3 trim=kind==MASKRED?vec3(.78,.03,.10):kind==MASKGOLD?vec3(.85,.62,.22):
+    kind==MASKWHITE?vec3(.90,.90,.94):vec3(.03,.03,.045);
+  float seam=min(abs(sin(x*.055+(y-1510.)*.012)),abs(sin(x*.055-(y-1510.)*.012)));
+  c=mix(c,trim*(.35+.65*light),ss(.16,.02,seam)*(kind==MASKWHITE?.10:.34));
+  float blink=sat(look.z);
+  float narrow=sat(.45*look.w+.55*ss(1.4,3.2,motion.w));
+  float open=(1.-.92*blink)*(1.-.38*narrow)+.10*recognition.y;
+  vec2 centre=vec2(34.+look.x*2.2,1618.+look.y*2.5);
+  vec2 q=vec2(x-centre.x,y-centre.y);
+  float tilt=-.15;
+  q=mat2(cos(tilt),-sin(tilt),sin(tilt),cos(tilt))*q;
+  float taper=1.+.32*ss(8.,-48.,q.y)+.14*ss(18.,48.,q.y);
+  float d=length(vec2(q.x*taper/25.5,q.y/(47.*max(.08,open))))-1.;
+  float ring=ss(.17,.04,d)*ss(-.05,-.17,d);
+  float lens=ss(.015,-.035,d);
+  vec3 white=mix(vec3(.70,.80,.92),vec3(1.03,1.01,.99),sat(.35+.65*light));
+  white+=vec3(.14,.17,.20)*flick(q,vec2(-14.,30.),vec2(9.,-20.),4.2,aa);
+  c=mix(c,trim*(.4+.6*light),ring);
+  c=mix(c,white,lens);
+  c*=1.-.30*lineAA(y-1549.,.8,aa)*ss(24.,8.,x);
+  return c;
+}
+
 // Lines are locked to the garment in millimetres. Fade the line screen
 // when the weave approaches a pixel to keep it still through a stride.
 float ruling(float along){
@@ -146,14 +207,29 @@ float ruling(float along){
 }
 void main(){
   int kind=int(swatch.w+.5);
+  if(kind==GONE) discard;
   vec3 N=normalize(surface);
   vec3 V=normalize(toEye);
   if(kind!=COIL && dot(V,N)<0.) N=-N;
   vec3 dye=swatch.rgb;
   bool skin=kind==FACE||kind==HAND;
   bool hair=kind==COIL;
-  bool metal=kind==METAL;
-  bool cloth=kind==PRINT||kind==JACKET||kind==DENIM;
+  bool metal=kind==METAL||kind==SUITMETAL;
+  bool suitKind=kind==SUIT||kind==SUITMETAL||kind==GLOVE;
+  bool maskKind=kind>=MASK&&kind<=MASKWHITE;
+  bool cloth=kind==PRINT||kind==JACKET||kind==DENIM||suitKind||maskKind;
+  // The customizer's studio: a fixed key up and to the camera's left and
+  // no night, canyon shade or weather, whatever the city is doing.
+  float studioAmt=studio;
+  vec3 sunDir=mix(sun,normalize(vec3(V.x,.85,V.z)+vec3(-V.z,0.,V.x)*.55),studioAmt);
+  float nightAmt=night*(1.-studioAmt);
+  float litAmt=mix(lit,1.2,studioAmt);
+  float pocketAmt=pocket*(1.-studioAmt);
+  // Fair skin (Peter) under the violet-leaning skin light below turns
+  // purple where deep skin (Rook, Nia) stays cinnamon: fade the violet
+  // by the dye's fairness. Rook/Kai/Nia sit below the ramp, Tam at its
+  // foot, Peter at its top.
+  float fairSkin=skin?ss(.60,.85,luma(dye)):0.;
   bool ink=kind==INK||kind==STROKE;
   float pigment=0., ao=1.;
   if(kind==PRINT && gl_FrontFacing){
@@ -188,17 +264,18 @@ void main(){
   }
 
   float ndv=sat(dot(N,V));
-  float diffuse=dot(sun,N);
+  float diffuse=dot(sunDir,N);
   float edge=1.-ndv;
   vec3 worldPoint=cameraPosition-toEye;
   float visibility=1.;
-  float shadow=night<.999?sunlit(worldPoint,N,visibility):1.;
-  float available=lit*(1.-night)*(1.-.83*pocket);
+  float shadow=nightAmt<.999?sunlit(worldPoint,N,visibility):1.;
+  shadow=mix(shadow,1.,studioAmt); visibility=mix(visibility,1.,studioAmt);
+  float available=litAmt*(1.-nightAmt)*(1.-.83*pocketAmt);
   float sunRim=available*mix(shadow,visibility,hair?.65:.19);
   float hot=available*shadow;
-  float facing=dot(sun,V);
+  float facing=dot(sunDir,V);
   float light=hot*sat(.04+.96*diffuse);
-  float spec=dot(N,normalize(sun+V+.001));
+  float spec=dot(N,normalize(sunDir+V+.001));
   float sky=ss(-.63,.85,N.y);
   float cool=sat(dot(N,vec3(-.834,.503,.212)));
   float ground=ss(-.23,-.81,N.y);
@@ -240,11 +317,14 @@ void main(){
     c=dye*(vec3(.57,.31,.58)+vec3(.19,.19,.15)*ridge+vec3(.34,.41,.18)*lamp);
     c+=vec3(.028,.004,.075)+bounce*.61+vec3(.108,.034,.026)*lamp;
   }else if(skin){
-    vec3 cinnamon=vec3(.275,.23,.43)+vec3(.181,.128,.151)*soft;
+    // Cinnamon for deep skin; fair skin takes a warm neutral key instead,
+    // with the violet fill and bounce faded out (see fairSkin above).
+    vec3 cinnamon=mix(vec3(.275,.23,.43)+vec3(.181,.128,.151)*soft,
+      vec3(.42,.33,.30)+vec3(.18,.13,.10)*soft,fairSkin);
     c=dye*(cinnamon+vec3(.458,.377,.23)*lamp);
-    c+=vec3(.039,.009,.062)+bounce*.98;
+    c+=(vec3(.039,.009,.062)+bounce*.98)*(1.-.8*fairSkin);
     c+=vec3(.098,.019,.012)*turn*(1.-.6*lamp)*hot;
-    c+=vec3(.035,.018,.061)*ss(.35,.52,cool+.115*tooth)*soft;
+    c+=vec3(.035,.018,.061)*ss(.35,.52,cool+.115*tooth)*soft*(1.-fairSkin);
   }else if(hair){
     c=dye*(.52+.18*sky+.55*lamp)+bounce*.175;
     c+=lamp*vec3(.069,.014,.007)*(.83+.39*tooth);
@@ -256,13 +336,13 @@ void main(){
     c+=.21*vec3(.64,.82,1.)*ss(.74,.83,edge);
   }
   // A low, grazing sun draws a blade of light and one wider pink plane.
-  float keySide=dot(N,sun-V*facing);
+  float keySide=dot(N,sunDir-V*facing);
   float halo=ss(-.87,-.998,facing);
   float rimSide=ss(-.012-halo*.16,.24-halo*.16,keySide);
   float rimGate=ss(-.53,.21,diffuse+.57*keySide);
   float faceOn=ndv+.062*tooth;
   float reach=ss(.3,4.,length(toEye));
-  float exposure=ss(.93,.2,pocket);
+  float exposure=ss(.93,.2,pocketAmt);
   float rim=ss(.57+.084*reach,.13,faceOn);
   float seam=ss(.26+.095*reach,.092,faceOn);
   float energy=(.215+.81*backlight)*rimSide*rimGate*sunRim*exposure;
@@ -287,7 +367,7 @@ void main(){
     c+=vec3(.14,.081,.085)*hot*streak*ss(.30,.85,edge);
     c+=vec3(.038,.054,.16)*ss(.67,.75,cool+.044*tooth)*ss(.32,.71,edge);
   }
-  c*=ao*(1.-pocket*(hair?.32:skin?.36:.49));
+  c*=ao*(1.-pocketAmt*(hair?.32:skin?.36:.49));
   c+=glint*energy*ao;
   // Warm scatter through the silhouette, with a cooler reflected edge on
   // the shaded side. The ear cup and crest carry the same blade of light.
@@ -297,7 +377,7 @@ void main(){
     float facet=ss(.36,.49,N.y+.24*cool+.13*tooth);
     float crest=sat(.08+.96*mark.y)*(.59+.83*exposure);
     float curl=(.31*sky+.77*facet+.39*rim)*crest;
-    vec3 reflected=mix(vec3(.164,.058,.12),vec3(.065,.108,.23),night);
+    vec3 reflected=mix(vec3(.164,.058,.12),vec3(.065,.108,.23),nightAmt);
     c+=reflected*curl*(.71+.49*tooth);
     c+=vec3(.063,.046,.147)*ss(.44,.88,cool)*crest*(.59+.73*tooth);
   }
@@ -313,8 +393,8 @@ void main(){
   c+=pigment*dye*.129*(1.-lamp);
   // In blue hour the broad fill goes violet and the narrow rim cools.
   vec3 blue=vec3(.128,.255,.556)*ss(.1,.8,dot(N,vec3(.69,.625,-.356)));
-  c*=mix(vec3(1.),vec3(.63,.71,1.08),night);
-  c+=blue*night*(.116*sky+.73*rim+.11*seam)*ao*exposure;
+  c*=mix(vec3(1.),vec3(.63,.71,1.08),nightAmt*(1.-.75*fairSkin));
+  c+=blue*nightAmt*(1.-.7*fairSkin)*(.116*sky+.73*rim+.11*seam)*ao*exposure;
   // The city occupies the same value range as the coat. On a wide shot,
   // carry a side light into the planes behind the narrow contour. A passing
   // patch of sky can reflect off the fabric even in a street canyon.
@@ -334,7 +414,7 @@ void main(){
   float stroke=signal*openness*(.26+.74*ao)*(1.-.4*lamp);
   if(hair) stroke*=sat(.38+mark.y);
   if(ink) stroke*=.29;
-  c+=mix(duskRim,nightRim,night)*specular*stroke;
+  c+=mix(duskRim,nightRim,nightAmt)*specular*stroke;
 
   // A second pass in spot colours. Group the bent sleeve, folds and knee
   // into large planes. Follow the light with a stippled band just beyond
@@ -358,8 +438,8 @@ void main(){
   if(metal) inked*=.55;
   vec3 accent=mix(vec3(.87,.22,.094),vec3(1.,.45,.117),lit*visibility);
   float red=.19*plane+.37*sunScreen+.31*tip;
-  vec3 fill=mix(vec3(.09,.23,.52),vec3(.45,.15,.46),night);
-  vec3 warm=mix(accent,vec3(.164,.445,.906),night);
+  vec3 fill=mix(vec3(.09,.23,.52),vec3(.45,.15,.46),nightAmt);
+  vec3 warm=mix(accent,vec3(.164,.445,.906),nightAmt);
   c+=inked*(warm*red+fill*(.12+.38*skipped)*opposing*(1.-.84*plane));
   if(kind==DENIM){
     // Pull a broad, angular reflection up each leg. The crease below
@@ -372,7 +452,7 @@ void main(){
     float strand=ss(.20,.40,edge+.08*tooth+.087*outside);
     float scrape=ss(.105,.41,dot(N,vec3(-.81,.13,.57))+.09*tooth);
     float denimLight=(.36+signal*.55)*hem*(.43+.55*max(thigh,calf))*ao;
-    vec3 dyeLight=mix(vec3(.124,.235,.586),vec3(.104,.32,.62),night);
+    vec3 dyeLight=mix(vec3(.124,.235,.586),vec3(.104,.32,.62),nightAmt);
     float chalk=ss(.05,.47,sin(bias*.94+.04*mark.x)+.34*tooth);
     c+=dyeLight*denimLight*(.28+.52*strand)*(.32+.39*scrape+.27*outside)*
        (.82+.18*chalk)*(1.-.72*lamp);
@@ -380,9 +460,10 @@ void main(){
   }
   if(kind==HOOD) c+=vec3(.22,.033,.048)*signal*(.51+.56*openness);
   if(skin) c+=vec3(.25,.107,.089)*signal*ao*(.57+.48*facingUp+.22*sky);
-  if(kind==PRINT) c+=dye*pigment*(.29+.13*night)*signal;
+  if(kind==PRINT) c+=dye*pigment*(.29+.13*nightAmt)*signal;
   c=mix(base,c,paint);
   if(kind==FACE && rest.z>53.) c=portrait(c,mark,lamp,sky);
+  if(maskKind && rest.z>40.) c=maskPaint(c,mark,lamp,sky,kind);
 
   if(kind==HAND){
     float a=clamp(.45*max(fwidth(mark.x),fwidth(mark.y)),.005,2.);
@@ -417,7 +498,7 @@ void main(){
       pool+=lightColour*(diffuseLamp*fabricLamp
         +hit*(metal?.57:skin?.05:.082)*(.43+.57*edge));
     }
-    c+=pool*(.54+.58*night)*ao*(1.-.72*pocket);
+    c+=pool*(.54+.58*nightAmt)*ao*(1.-.72*pocketAmt)*(1.-studioAmt);
   }
   #endif
   #ifdef PANELS
@@ -429,10 +510,10 @@ void main(){
       float line=ss(.28,.57,faceLight+.10*tooth)*ss(.17,.79,edge);
       reflection[j]=faceLight*(.172+.56*dye[j])+.315*line;
     }
-    c+=reflection*(.41+.69*night)*(.3+.7*ao)*(1.-.64*pocket)*paint;
+    c+=reflection*(.41+.69*nightAmt)*(.3+.7*ao)*(1.-.64*pocketAmt)*paint*(1.-studioAmt);
   }
   #endif
-  if(damp.y>0.){
+  if(damp.y>0.&&studioAmt<.5){
     float height=worldPoint.y-damp.x;
     // Very low camera angles magnify small depth errors on the large
     // water plane. Keep the cut on the animated figure at the actual tide.
@@ -448,6 +529,15 @@ void main(){
     float meniscus=ss(.032,.003,height+.016*tooth);
     vec3 waterlight=mix(vec3(.77,.74,.89),vec3(.31,.46,.76),night);
     c=mix(c,waterlight,.63*meniscus);
+  }
+  // Studio key and rim over the whole figure, warm from the key side and
+  // cool at the silhouette, so every outfit and face reads bright and
+  // true-coloured against the customizer's dark backdrop.
+  if(studioAmt>0.){
+    float keyAmt=sat(dot(N,sunDir));
+    float rimAmt=edge*edge*sat(dot(N,normalize(vec3(-V.z,.3,V.x))));
+    c*=1.+.38*studioAmt;
+    c+=studioAmt*(dye*keyAmt*vec3(.50,.45,.39)+vec3(.30,.48,.68)*rimAmt*.6);
   }
   float pressure=hair?.44:skin?.42:metal?.28:.65;
   float grain=1.+.114*tooth+.10*fibre*(1.-.63*ss(.11,.82,lamp));

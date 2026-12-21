@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {register} from 'node:module'
 import {fileURLToPath} from 'node:url'
 import {readFileSync} from 'node:fs'
-import {outfits,outfit,dusk,slots,tailoring,dress,restain,garment,spiderCoverage,webCoverage,COAT,SHOE,CUFF,NONE} from '../src/player/wardrobe.js'
+import {outfits,outfit,dusk,slots,tailoring,dress,restain,garment,spiderCoverage,webCoverage,COAT,SHOE,CUFF,NONE,TRIM,UNDER,SUIT,SUITMETAL,MASK,MASKRED,MASKGOLD,MASKWHITE,GONE,GLOVE} from '../src/player/wardrobe.js'
 import {closet,closetKey,earned,parse,goldTime,asks} from '../src/game/closet.js'
 
 import {webs,web,white,plain,swatch} from '../src/game/fiber/webs.js'
@@ -71,9 +71,10 @@ test('an outfit moves the garments and leaves skin, ink, metal and the small det
     else assert.ok(paint(SHOE,0,unit(0xf44828)).every(v=>Number.isFinite(v)&&v>=0),o.id+' boots')
     for(const c of [0x9f1a26,0x777498,0x2c102b,0xff8452])
       for(const kind of [JACKET,HOOD])for(const v of paint(COAT,kind,unit(c))??[0])assert.ok(Number.isFinite(v)&&v>=0,o.id)
-    // Ink lines stay ink on a jacket; on a suit the seams take the web colour.
+    // Ink lines stay ink on a jacket; on a suit the jacket's ink seams
+    // are gone with the jacket, and the leg cuff's take the web colour.
     if(o.suit)unit(o.suit.web??0x23232c).forEach((v,i)=>
-      assert.ok(Math.abs(paint(COAT,INK,unit(0x0c0b1a))[i]-v)<.01,o.id+' seams'))
+      assert.ok(Math.abs(paint(CUFF,INK,unit(0x0c0b1a))[i]-v)<.01,o.id+' seams'))
     else assert.equal(paint(COAT,INK,unit(0x0c0b1a)),null)
   }
 })
@@ -368,8 +369,9 @@ test('the six suits are open like Miles, distinct, and fully specified',()=>{
   for(const o of suits){
     assert.equal(o.unlock,undefined,o.id+' is open')
     assert.deepEqual(c.choose(o.id),{set:o},o.id+' can be worn at once')
-    for(const field of ['arms','side','emblem','back','gloves','hood'])
+    for(const field of ['arms','side','emblem','back','gloves','hood','mask'])
       assert.ok(Number.isInteger(o.suit[field]),o.id+' '+field)
+    assert.ok(['dark','red','gold','white'].includes(o.suit.trim),o.id+' trim')
     assert.ok(o.suit.web===null||Number.isInteger(o.suit.web),o.id+' web')
     assert.ok(o.suit.stripe===null||Number.isInteger(o.suit.stripe),o.id+' stripe')
   }
@@ -418,7 +420,7 @@ test('a suit paints torso, sides, arms, legs, gloves and boots, with spiders',()
     near(leg.rgb,o.trousers,o.id+' legs')
     near(cuff.rgb,o.trousers,o.id+' cuff')
     // The print's bird is not sampled over a suit.
-    assert.equal(chest.kind,o.suit.metallic?METAL:JACKET,o.id+' torso group')
+    assert.equal(chest.kind,o.suit.metallic?SUITMETAL:SUIT,o.id+' torso group: the slimmed suit shell, not the jacket')
   }
   // Webbing crosses the torso where the suit has it, and not where it has none.
   const across=outfit('across')
@@ -430,7 +432,7 @@ test('a suit paints torso, sides, arms, legs, gloves and boots, with spiders',()
   // Without positions a suit still colour-blocks; only the pattern waits.
   const [flat]=dressed(across,[[COAT,PRINT,0x21213f,[0,1290,140]]],false)
   near(flat.rgb,across.jacket,'no positions, torso colour')
-  assert.equal(flat.kind,JACKET)
+  assert.equal(flat.kind,SUIT)
 })
 
 test('Miles wears a red spider on his back instead of the print',()=>{
@@ -505,4 +507,77 @@ test('customizer cards carry suit colours and a spider, jackets a zip',()=>{
   const c=closet({store:storage()})
   const html=markup(c.list,c.worn.id)
   assert.equal((html.match(/class="check"/g)||[]).length,1)
+})
+
+test('a suit is full-body geometry: jacket trim, hood, hair and headwear gone, mask on',()=>{
+  const CLOTH=0,COIL=4,RIB=3,LEATHER=12,HOODK=10
+  const maskKindOf={dark:MASK,red:MASKRED,gold:MASKGOLD,white:MASKWHITE}
+  for(const o of suits){
+    const [zip,hoodFold,lining,raised,raisedRim,hair,beanie,phones,face,milesFace,shell,seam,hand,collar,sleeve]=dressed(o,[
+      [TRIM,JACKET,0x2a2c53,[10,1200,150]],       // zipper tape
+      [TRIM,HOODK,0xed3523,[0,1330,-180]],        // folded hood
+      [UNDER,RIB,0x0c0b1a,[0,1100,90]],           // knit under the jacket
+      [NONE,JACKET,0x21213f,[80,1650,-40]],       // raised hood shell
+      [NONE,HOODK,0xed3523,[70,1620,60]],         // raised hood rim
+      [NONE,COIL,0x4c3018,[0,1720,-30]],          // hair
+      [NONE,CLOTH,0xf03c80,[0,1700,20]],          // a beanie
+      [NONE,LEATHER,0x221a30,[95,1610,0]],        // headphones
+      [NONE,FACE,0xf2c9a4,[20,1600,95]],          // a fair face (Peter)
+      [NONE,FACE,0x0b0b10,[20,1600,95]],          // Spidermiles' own mask
+      [NONE,CLOTH,0x111118,[60,1680,-60]],        // his mask shell
+      [NONE,CLOTH,0xc8102e,[60,1660,-70]],        // its red seams
+      [NONE,HAND,0xf2c9a4,[560,1010,40]],
+      [COAT,RIB,0x0c0b1a,[0,1460,60]],            // collar -> neck seal
+      [COAT,JACKET,0x21213f,[420,1120,0]],        // sleeve -> arm
+    ])
+    for(const [what,v] of [['zipper',zip],['folded hood',hoodFold],['lining',lining],
+      ['raised hood',raised],['raised rim',raisedRim],['hair',hair],['beanie',beanie],
+      ['headphones',phones]])
+      assert.equal(v.kind,GONE,o.id+' '+what+' is removed, not recoloured')
+    // The mask is always on, in the suit's colour and trim family.
+    near(face.rgb,o.suit.mask,o.id+' mask colour')
+    assert.equal(face.kind,maskKindOf[o.suit.trim],o.id+' mask trim')
+    // Spidermiles keeps his black/red mask in every suit.
+    assert.equal(milesFace.kind,FACE,o.id+' Spidermiles portrait kept')
+    near(milesFace.rgb,0x0b0b10,o.id+' Spidermiles mask stays black')
+    assert.equal(shell.kind,CLOTH,o.id+' mask shell kept')
+    near(seam.rgb,0xc8102e,o.id+' mask seams stay red')
+    assert.equal(hand.kind,GLOVE,o.id+' gloves, no nails')
+    assert.equal(collar.kind,SUIT,o.id+' neck seal')
+    assert.equal(sleeve.kind,o.suit.metallic?SUITMETAL:SUIT,o.id+' arm')
+  }
+  // Mask colours as specified: red classic/homecoming/upgraded, black
+  // across/symbiote, red iron (gold trim).
+  assert.equal(outfit('classic').suit.mask,0xc1272d)
+  assert.equal(outfit('homecoming').suit.mask,0xb5121b)
+  assert.equal(outfit('upgraded').suit.mask,0xc01622)
+  assert.ok(Math.max(...unit(outfit('across').suit.mask))<.1)
+  assert.ok(Math.max(...unit(outfit('symbiote').suit.mask))<.1)
+  assert.equal(outfit('iron').suit.trim,'gold')
+  assert.equal(outfit('symbiote').suit.trim,'white')
+})
+
+test('switching suit -> jacket -> suit restores each exactly, faces included',()=>{
+  const verts=[
+    [COAT,PRINT,0x21213f,[0,1290,140]],[TRIM,JACKET,0x2a2c53,[10,1200,150]],
+    [TRIM,10,0xed3523,[0,1330,-180]],[NONE,FACE,0xf2c9a4,[20,1600,95]],
+    [NONE,4,0x4c3018,[0,1720,-30]],[NONE,HAND,0xf2c9a4,[560,1010,40]],
+  ]
+  const source=Float32Array.from(verts.flatMap(([,kind,hex])=>[...unit(hex),kind]))
+  const parts=Uint8Array.from(verts.map(v=>v[0]))
+  const positions=Float32Array.from(verts.flatMap(v=>v[3].map(n=>n/1000)))
+  const target=source.slice()
+  const jacket=outfit('tide'),suit=outfit('classic')
+  dress(target,source,parts,jacket,positions)
+  const jacketOnce=target.slice()
+  // A jacket shows the face and hair and keeps its trim.
+  assert.equal(target[4*3+3],FACE)
+  assert.notEqual(target[4*1+3],GONE)
+  for(let i=0;i<3;i++){
+    dress(target,source,parts,suit,positions)
+    assert.equal(target[4*3+3],MASK)
+    assert.equal(target[4*1+3],GONE)
+    dress(target,source,parts,jacket,positions)
+    assert.deepEqual(target,jacketOnce,'jacket restored on switch '+(i+1))
+  }
 })

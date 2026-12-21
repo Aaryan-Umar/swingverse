@@ -28,7 +28,7 @@ test('Spidermiles look has a mask shell and expressive lenses', () => {
 })
 
 import {createExpansionSettings, HOODS} from '../src/expansion/settings.js'
-import {dress, NONE} from '../src/player/wardrobe.js'
+import {dress, NONE, GONE} from '../src/player/wardrobe.js'
 import {V} from '../src/player/atelier.js'
 
 test('the hood setting persists and validates', () => {
@@ -103,8 +103,10 @@ test('the raised hood follows the outfit: shell the jacket, rim the lining', () 
   // Miles: a black shell; the rim's dye sits behind the hood filter, red-led.
   assert.ok(Math.max(target[0],target[1],target[2]) < .12, 'black shell')
   assert.ok(target[4] > target[5] && target[4] > .5, 'red rim')
+  // Over a suit the raised hood is removed outright, shell and rim.
   const suit = source.slice()
   dress(suit,source,Uint8Array.from([NONE,NONE]),outfit('classic'))
-  assert.ok(suit[0] > .6 && suit[1] < .25, 'a red shell in the classic suit')
+  assert.equal(suit[3],GONE,'no raised hood shell over a suit')
+  assert.equal(suit[7],GONE,'no raised hood rim over a suit')
   assert.equal(CLOTH,0)
 })

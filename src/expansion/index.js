@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {expansionSettings} from './settings.js'
+import {expansionSettings,densityScale} from './settings.js'
 import {createHealth, fallDamage, impactDamage, carDamage, MAX_HEALTH} from './health.js'
 import {createHelicopter, rotorHit, bodyHit} from './helicopter.js'
 import {createAtmosphere} from './atmosphere.js'
@@ -8,13 +8,13 @@ import {createParkour} from './parkour.js'
 import {createInteriors} from './interiors.js'
 
 // Free-roam expansion systems that sit beside the motor rather than inside
-// it: health/damage/death and the helicopter. Weather, day/night, NPCs,
-// traffic and interiors join here in later phases. Races and multiplayer
-// are left alone: health and the helicopter only act in free roam.
+// it: health/damage/death, the helicopter, weather, day/night,
+// pedestrians, interiors, and native-traffic reactions (no expansion
+// cars). Races and multiplayer are left alone: these only act in free roam.
 export function createExpansion(ctx,{motor,routes,respawn,summit}) {
   const settings = expansionSettings
   const health = createHealth()
-  // Lights for standard-material props (helicopter, interiors, vehicles).
+  // Lights for standard-material props (helicopter, interiors, people).
   // The city's custom shaders ignore these; atmosphere moves them.
   const hemi = new T.HemisphereLight(0xbfd4ff,0x4a3b32,.85)
   const sunLight = new T.DirectionalLight(0xffe3c0,1.6)
@@ -27,9 +27,18 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
   const parkour = createParkour(ctx,{motor})
   const interiors = createInteriors(ctx,{motor,respawn})
   let lastInput = {}
-  const moversBefore = ctx.movers
-  ctx.movers = (t,p) => [...(moversBefore ? moversBefore(t,p) : []),...helicopter.shapes(t),...streetLife.shapes(),...interiors.shapes()]
   const freeRoam = () => !routes || routes.state === 'idle'
+  // Native traffic only — no expansion cars. Sunset's fleet positions
+  // are wrapped in island/traffic/react.js and read the player/density/
+  // honk published here; Manhattan's native car colliders get the same
+  // reaction as a holdback offset in streetLife.offsetNativeCars.
+  ctx.streetLifeTraffic ??= {player:null,density:1,honk:null}
+  ctx.streetLifeTraffic.honk = streetLife.honk
+  const moversBefore = ctx.movers
+  ctx.movers = (t,p) => [
+    ...streetLife.offsetNativeCars(
+      moversBefore ? moversBefore(t,p) : [],t,freeRoam() ? p : null),
+    ...helicopter.shapes(t),...interiors.shapes()]
   ctx.swingAnchor = (origin,aim) => freeRoam() ? helicopter.swingAnchor(origin,aim) : null
 
   // HUD: health bar, damage vignette and a little blood on death/rotor.
@@ -169,7 +178,10 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
       if (health.dead && !note?.style.opacity) kill(health.lastKind || 'impact')
     }
     if (freeRoam()) parkour.after(dt,lastInput)
-    streetLife.step(dt,p,action,atmosphere.current.lamp)
+    ctx.streetLifeTraffic.player = freeRoam()
+      ? {x:p.x,y:p.y,z:p.z,vy:motor.velocity.y} : null
+    ctx.streetLifeTraffic.density = densityScale(settings.traffic)
+    streetLife.step(dt,p,action)
     interiors.step(dt,p,action,lastInput,atmosphere.current.lamp)
     health.step(dt)
     if (health.dead && settings.health && freeRoam()) {

@@ -124,7 +124,7 @@ test('suits are unaffected by the jacket logo and keep their own emblems',()=>{
     const [chest,back]=dressed(o,[[0,1290,140],[0,1245,-140]])
     near(chest.rgb,o.suit.emblem,o.id+' chest spider')
     near(back.rgb,o.suit.back,o.id+' back spider')
-    assert.equal(chest.kind,o.suit.metallic?2:JACKET,o.id+' torso group')
+    assert.equal(chest.kind,o.suit.metallic?14:13,o.id+' torso group') // SUITMETAL/SUIT paint groups
   }
   // The suit back spider is the elongated shape: its long outer leg
   // reaches a point the old round emblem never covered, in the suit's

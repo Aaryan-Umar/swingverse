@@ -1,8 +1,8 @@
 // Peter Parker's face, inked the same way as Rook's (see ../features.js):
-// a generic comic young-adult face, no actor's likeness -- arched brown
-// brows that lift and knit with the same expression uniforms as the
-// others, round brown eyes, a friendly mouth that rests near a smile,
-// and a dusting of freckles over the nose and cheeks.
+// a generic comic young-adult face, no actor's likeness -- straightish
+// brown brows that lift and knit with the same expression uniforms as
+// the others, round brown eyes, a friendly mouth that rests near a
+// smile, and a light dusting of freckles over the nose and cheeks.
 export const portrait=/* glsl */`
 float lineAA(float dist,float radius,float aa){
   return ss(radius+aa,radius-aa,abs(dist))*sat(radius/aa*1.4);
@@ -24,12 +24,13 @@ vec3 portrait(vec3 c,vec2 p,float lamp,float sky){
   vec2 a=vec2(x,y);
   float aa=clamp(.45*max(fwidth(p.x),fwidth(p.y)),.075,5.);
   float light=sat(lamp*1.15+.12*sky+(1.-paint)*.7);
+  c=mix(c,c*vec3(1.3,1.05,.6)+vec3(.045,.014,-.012),paint*.94);
   vec3 ink=vec3(.13,.07,.045);
   vec3 blush=vec3(.11,.02,.008);
   vec3 sunFleck=vec3(1.,.72,.5)*(.48+.53*light)*(1.-.55*night);
-  vec3 coldFleck=vec3(.43,.43,.72)*(.43+.39*sky)*(1.-.24*night);
+  vec3 coldFleck=vec3(.34,.32,.42)*(.3+.26*sky)*(1.-.24*night);
   c*=1.-.24*ss(1640.,1687.,y);
-  c+=.5*blush*spot(a,vec2(42.,1584.),vec2(32.,18.));
+  c+=.34*blush*spot(a,vec2(42.,1584.),vec2(32.,18.));
   c+=.26*smile*blush*spot(a,vec2(34.,1594.),vec2(19.,11.));
   c+=.22*blush*spot(a,vec2(9.,1580.),vec2(18.,12.));
   c+=.16*coldFleck*spot(a,vec2(39.,1598.),vec2(19.,7.));
@@ -41,7 +42,7 @@ vec3 portrait(vec3 c,vec2 p,float lamp,float sky){
     +spot(a,vec2(21.,1588.),vec2(2.2,1.6))+spot(a,vec2(29.,1583.),vec2(2.8,1.9))
     +spot(a,vec2(37.,1587.),vec2(2.3,1.7))+spot(a,vec2(11.,1593.),vec2(1.9,1.4))
     +spot(a,vec2(25.,1592.),vec2(2.,1.5))+spot(a,vec2(44.,1582.),vec2(2.4,1.7));
-  c=mix(c,vec3(.42,.24,.13),.34*sat(freckle)*(.55+.45*light));
+  c=mix(c,vec3(.46,.28,.16),.2*sat(freckle)*(.55+.45*light));
 
   // Arched brows, expressive: they lift with ease and recognition, knit
   // down and in with effort (look.w) and a set jaw (recognition.z).
@@ -52,9 +53,9 @@ vec3 portrait(vec3 c,vec2 p,float lamp,float sky){
     float tilt=look.w*(s<0.?3.6:6.2)+s*1.2-1.4*blink;
     tilt+=3.1*ease-2.1*setBrow+1.2*smile;
     float by=y-1631.5-tilt*(1.-.62*q);
-    float eyebrow=2.6*q-2.2*q*q+2.3*arch-16.*max(0.,(x-50.)/40.);
+    float eyebrow=2.2*q-1.6*q*q+1.3*arch-16.*max(0.,(x-50.)/40.);
     eyebrow-=.9*ease*arch;
-    float weight=(3.4-1.3*q)*ss(-.018,.081,(x-8.)/40.)*ss(56.,39.,x);
+    float weight=(3.7-1.4*q)*ss(-.018,.081,(x-8.)/40.)*ss(56.,39.,x);
     weight+=.28*ss(33.,13.,x)*ss(8.,16.,x);
     float brow=lineAA(by-eyebrow,weight,aa)*ss(9.-aa,9.+aa,x)*ss(54.+aa,53.,x);
     float loose=flick(vec2(x,by),vec2(31.,8.6),vec2(44.,5.8),.5,aa);
@@ -64,7 +65,7 @@ vec3 portrait(vec3 c,vec2 p,float lamp,float sky){
     // Folded upper lid and lashes over a rounder, opener eye than Tam's.
     float baseline=1611.2+4.4*q+s*.25;
     float aperture=1.-blink;
-    float lid=baseline+arch*(7.4+.7*q+1.8*look.y+s*.2+.8*expression)+.55*sin(q*3.141593)*cos(6.28318*q);
+    float lid=baseline+arch*(8.2+.7*q+1.8*look.y+s*.2+.8*expression)+.55*sin(q*3.141593)*cos(6.28318*q);
     float lower=baseline-arch*(4.1+2.1*q-.55*look.y-.7*expression);
     lid-=arch*(.45*ease+.4*setBrow);
     lower+=arch*(.95*ease+.7*smile)*(.7+.6*q);
@@ -81,19 +82,19 @@ vec3 portrait(vec3 c,vec2 p,float lamp,float sky){
     vec2 r=p-vec2(irisX,1614.6+4.75*look.y+s*.2);
     float dist=length(r*vec2(1.,.97));
     float pearly=ss(0.,5.,top-y)*ss(0.,.3,arch);
-    vec3 white=mix(vec3(.24,.15,.18),vec3(.62,.56,.55),pearly);
+    vec3 white=mix(vec3(.26,.19,.16),vec3(.64,.59,.54),pearly);
     white+=vec3(.22,.21,.23)*light;
     // Warm brown iris, darker at the rim, amber toward the light.
     vec3 iris=mix(vec3(.16,.08,.03),vec3(.42,.24,.1),ss(-1.,-7.,r.y));
     iris+=vec3(.18,.1,.035)*ss(.0,1.,light);
     float amber=.5+.5*sin(atan(r.x,r.y)*33.+dist*.5);
     iris+=vec3(.07,.04,.012)*amber*ss(5.,7.,dist)*ss(0.,-6.,r.y);
-    iris=mix(iris,ink,lineAA(dist-9.05,1.06,aa));
-    float pupil=5.6+1.2*night;
+    iris=mix(iris,ink,lineAA(dist-9.6,1.06,aa));
+    float pupil=4.5+1.1*night;
     iris=mix(iris,ink,ss(pupil+aa,pupil-aa,dist));
-    iris+=vec3(.06,.045,.1)*ss(2.,5.,r.y);
-    vec3 eyeball=mix(white,iris,ss(9.78+aa,9.78-aa,dist));
-    eyeball*=mix(vec3(1.),vec3(.58,.62,.88),night*paint);
+    iris+=vec3(.05,.03,.012)*ss(2.,5.,r.y);
+    vec3 eyeball=mix(white,iris,ss(10.3+aa,10.3-aa,dist));
+    eyeball*=mix(vec3(1.),vec3(.68,.7,.9),night*paint);
     float glint=lineAA(length((r-vec2(3.45,3.12))*vec2(.84,1.31)),1.3,aa);
     glint=max(glint,lineAA(length(r-vec2(6.2,2.1)),.6,aa));
     eyeball+=mix(vec3(1.,.9,.72),vec3(.55,.7,.95),night)*glint*(.75+.38*light+.2*ease);
@@ -132,7 +133,7 @@ vec3 portrait(vec3 c,vec2 p,float lamp,float sky){
   float high=seam+(.8+.22*ss(.0,.27,b))*5.4*ss(1.09,.23,b);
   float low=seam-(7.6+part)*(1.-b*b);
   vec3 red=mix(c,vec3(.36,.11,.11),.34)+lamp*vec3(.19,.06,.05);
-  vec3 rose=mix(c,vec3(.66,.31,.28)*mix(vec3(1.),vec3(.68,.7,1.),night),.28)+lamp*vec3(.21,.11,.025);
+  vec3 rose=mix(c,vec3(.66,.31,.28)*mix(vec3(1.),vec3(.8,.78,.95),night),.28)+lamp*vec3(.21,.11,.025);
   c=mix(c,red,ss(high+aa,high-aa,y)*ss(seam-aa,seam+aa,y)*ss(1.04,.97,b));
   c=mix(c,rose,ss(low-aa-.85,low+aa+.45,y)*ss(seam+aa,seam-aa,y)*ss(1.04,.96,b));
   c=mix(c,ink,.9*lineAA(y-seam,.42+.4*b+part,aa)*ss(1.095,.92,b));

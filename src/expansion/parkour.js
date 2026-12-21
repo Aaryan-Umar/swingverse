@@ -11,22 +11,39 @@ export const shouldFlip = ({mode,speed,clearance,jumpPressed,anchored,releaseAge
   jumpPressed && mode === 'air' && !anchored && releaseAge > .45 && vy < 2 &&
   speed > 11 && clearance > 11
 export const crawlSpeed = input => 3.4*Math.min(1,Math.hypot(input.x||0,input.y||0))
+// Ceiling crawl is a slow, deliberate move. It must never trigger on a
+// swing-speed pass under an overhang: entry eats the grip input (so the
+// throw the player just pressed never happens) and after() zeroes the
+// velocity, which reads as the swing dying and dropping to the floor.
+export const shouldCrawl = ({mode,speed,vy,grip,anchored,releaseAge=Infinity}) =>
+  grip && !anchored && (mode === 'wall' || mode === 'air') &&
+  speed < 7 && Math.abs(vy) < 7 && releaseAge > .4
+// A pose nudge only. The acrobat already leans the body into the swing
+// through the bones; rotating the whole root about the feet by the old
+// .38/.35 rad double-leaned it, swung the head ~0.6 m sideways, and
+// clipped the body through the street at the bottom of the arc.
 export function swingBank(anchor,position,velocity,tension) {
   if (!anchor) return {bank:0,lean:0}
   const dx = anchor.x-position.x, dz = anchor.z-position.z
   const dist = Math.max(1,Math.hypot(dx,dz))
   const side = (velocity.x*dz-velocity.z*dx)/dist
   return {
-    bank:Math.max(-.38,Math.min(.38,side*.018*(0.4+tension))),
-    lean:Math.max(-.25,Math.min(.35,-velocity.y*.008+tension*.14))
+    bank:Math.max(-.14,Math.min(.14,side*.007*(0.4+tension))),
+    lean:Math.max(-.08,Math.min(.12,-velocity.y*.003+tension*.05))
   }
 }
 
 export function createParkour(ctx,{motor}) {
   let roll = 0, flip = 0, crawl = null, prevDive = false, prevJump = false
   let bankNow = 0, leanNow = 0, prevPos = null
+  // The y offset frame() last added to the root, and the root y it left
+  // behind. A step rewrites root.position from the motor, clearing the
+  // offset; a second render without a step (paused, refresh) does not,
+  // and must not stack another offset on top.
+  let appliedY = 0, appliedAtY = null
   function reset() {
     roll = flip = 0; crawl = null; bankNow = leanNow = 0
+    appliedY = 0; appliedAtY = null
     const root = ctx.actor?.root
     if (root) { root.rotation.x = 0; root.rotation.z = 0 }
   }
@@ -73,7 +90,8 @@ export function createParkour(ctx,{motor}) {
         clearance:action.clearance,jumpPressed,anchored:!!action.anchor,
         releaseAge:action.releaseAge,vy:v.y})) {
       flip = 1
-    } else if (input.grip && (action.mode === 'wall' || action.mode === 'air')) {
+    } else if (shouldCrawl({mode:action.mode,speed:Math.hypot(v.x,v.z),vy:v.y,
+        grip:!!input.grip,anchored:!!action.anchor,releaseAge:action.releaseAge})) {
       const ceiling = ceilingAt(p)
       if (ceiling) {
         crawl = {y:ceiling.minY-1.72}
@@ -105,14 +123,29 @@ export function createParkour(ctx,{motor}) {
     const actor = ctx.actor
     if (!actor) return
     const root = actor.root
+    // Undo last frame's offset if no step has rewritten the root since
+    // (see appliedY above), then apply this frame's exactly once.
+    if (appliedY && appliedAtY !== null &&
+        Math.abs(root.position.y-appliedAtY) < 1e-9) root.position.y -= appliedY
+    appliedY = 0; appliedAtY = null
+    const lift = dy => {
+      root.position.y += dy
+      appliedY = dy; appliedAtY = root.position.y
+    }
     if (crawl) {
       root.rotation.x = Math.PI
-      root.position.y += 1.72
+      root.rotation.z = 0
+      lift(1.72)
       return
     }
     if (roll > 0) {
-      root.rotation.x = -(1-roll)*Math.PI*2
-      root.position.y -= Math.sin((1-roll)*Math.PI)*.55
+      // About the body's centre, like the flip: the old dip lowered the
+      // root while the body rotated about the feet, sweeping it through
+      // the floor for half the roll.
+      const angle = -(1-roll)*Math.PI*2
+      root.rotation.x = angle
+      root.rotation.z = 0
+      lift(.85*(1-Math.cos(angle)))
       return
     }
     if (flip > 0) {
@@ -120,7 +153,8 @@ export function createParkour(ctx,{motor}) {
       // lift by h(1-cos) so the somersault turns in place.
       const t = 1-flip, eased = t*t*(3-2*t), angle = -eased*Math.PI*2
       root.rotation.x = angle
-      root.position.y += .85*(1-Math.cos(angle))
+      root.rotation.z = 0
+      lift(.85*(1-Math.cos(angle)))
       return
     }
     const action = motor.action

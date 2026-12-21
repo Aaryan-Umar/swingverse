@@ -22,6 +22,16 @@
 //   legWeb       webbing painted into the leg cloth (restain), in `web`
 //   stripe       an outer-leg stripe colour, or null
 //   metallic     torso and sleeves take the shader's metal paint group
+//   mask, trim   the full-face mask's colour and its lens-trim family
+//                ('dark', 'red', 'gold' or 'white'); lenses are white.
+//                Spidermiles keeps his own black/red mask instead.
+// A suit is geometry, not just paint: dress() moves its vertices to the
+// SUIT/MASK/GLOVE paint groups and everything jacket-only (the TRIM and
+// UNDER parts below, the raised hood, hair and headwear) to GONE, which
+// the vertex shader collapses and slims the suit shell to the body
+// (layers.js). Because the switch lives in the pigment, crowd actors --
+// who share the geometry but wear their own pigment per outfit -- switch
+// with it, and changing back restores the jacket exactly.
 // Every jacket set drops the back print for a large spider logo centred
 // on the upper-mid back (jacketLogo below): the elongated red spider on
 // dark jackets, the chunky black one on light jackets, chosen by the
@@ -51,29 +61,29 @@ export const outfits = [
     backEmblem:0xd90429},
   // Homecoming-style: red torso and arms, blue sides and legs, black webbing.
   {id:'homecoming', name:'Homecoming', jacket:0xb5121b, lining:0x14141c, trousers:0x1d3f8f, shoes:0xb5121b,
-    suit:{arms:0xb5121b, side:0x1d3f8f, web:0x101014, emblem:0x101014, back:0x101014,
+    suit:{mask:0xb5121b, trim:'dark', arms:0xb5121b, side:0x1d3f8f, web:0x101014, emblem:0x101014, back:0x101014,
       gloves:0xb5121b, hood:0xb5121b, legWeb:false, stripe:null}},
   // Far From Home-style upgraded suit: red chest, black arms, sides and legs.
   {id:'upgraded', name:'Upgraded', jacket:0xc01622, lining:0x101014, trousers:0x17171f, shoes:0x1a1a20,
-    suit:{arms:0x14141a, side:0x14141a, web:0x0c0c10, emblem:0x0c0c10, back:0x0c0c10,
+    suit:{mask:0xc01622, trim:'dark', arms:0x14141a, side:0x14141a, web:0x0c0c10, emblem:0x0c0c10, back:0x0c0c10,
       gloves:0xc01622, hood:0x14141a, legWeb:false, stripe:null}},
   // Across the Spider-Verse Miles: black, red webbing, red spider and stripe.
   {id:'across', name:'Across', jacket:0x101014, lining:0xd90429, trousers:0x0d0d12, shoes:0xb30d24,
-    suit:{arms:0x101014, side:0x101014, web:0xc8102e, emblem:0xd90429, back:0xd90429,
+    suit:{mask:0x101014, trim:'red', arms:0x101014, side:0x101014, web:0xc8102e, emblem:0xd90429, back:0xd90429,
       gloves:0x14141a, hood:0x101014, legWeb:true, stripe:0xd90429}},
   // Iron Spider-style: metallic red and gold, a gold spider. No waldoes:
   // geometry cannot follow the outfit from here (see the report).
   {id:'iron', name:'Iron', jacket:0xa8121c, lining:0xd9a441, trousers:0x8f1018, shoes:0xb8862e,
-    suit:{arms:0xa8121c, side:0x8f1018, web:0xd9a441, emblem:0xe3b34e, back:0xe3b34e,
+    suit:{mask:0xa8121c, trim:'gold', arms:0xa8121c, side:0x8f1018, web:0xd9a441, emblem:0xe3b34e, back:0xe3b34e,
       gloves:0xc9973f, hood:0xa8121c, legWeb:true, stripe:0xd9a441, metallic:true, scale:1.1}},
   // Classic: red torso and arms, blue sides and legs, black chest spider,
   // a red one on the back.
   {id:'classic', name:'Classic', jacket:0xc1272d, lining:0x24408e, trousers:0x1e3678, shoes:0xc1272d,
-    suit:{arms:0xc1272d, side:0x24408e, web:0x14141c, emblem:0x14141c, back:0xc1272d,
+    suit:{mask:0xc1272d, trim:'dark', arms:0xc1272d, side:0x24408e, web:0x14141c, emblem:0x14141c, back:0xc1272d,
       gloves:0xc1272d, hood:0xc1272d, legWeb:false, stripe:null}},
   // Black symbiote-style: plain black, one large white spider, no webbing.
   {id:'symbiote', name:'Symbiote', jacket:0x0a0a0e, lining:0xf2f2f2, trousers:0x08080c, shoes:0x0c0c10,
-    suit:{arms:0x0a0a0e, side:0x0a0a0e, web:null, emblem:0xf4f4f6, back:0xf4f4f6,
+    suit:{mask:0x0a0a0e, trim:'white', arms:0x0a0a0e, side:0x0a0a0e, web:null, emblem:0xf4f4f6, back:0xf4f4f6,
       gloves:0x0a0a0e, hood:0x0a0a0e, legWeb:false, stripe:null, scale:1.45}},
 ]
 export const dusk = outfits[0]
@@ -84,10 +94,21 @@ export const css = hex => '#'+hex.toString(16).padStart(6,'0')
 // decides whether it follows a garment or keeps its own (skin, ink lines,
 // metal, the cream and turquoise details).
 export const NONE = 0, COAT = 1, SHOE = 2, CUFF = 3
+// Jacket-only geometry (zipper, pockets, cuffs, folded hood, drawcords,
+// the wrist loom) and the knit under the jacket: recoloured as the coat
+// for a jacket, removed for a suit. COAT itself is only the torso and
+// sleeve panels and the collar -- the shell a suit is slimmed from.
+export const TRIM = 4, UNDER = 5
 
 // Paint groups, as atelier.js numbers them.
 const CLOTH = 0, INK = 1, METAL = 2, RIB = 3, COIL = 4, STROKE = 5
 const FACE = 6, HAND = 7, DENIM = 8, JACKET = 9, HOOD = 10, PRINT = 11
+const LEATHER = 12
+// Paint groups only a suit wears (layers.js numbers them the same).
+export const SUIT = 13, SUITMETAL = 14, MASK = 15, MASKRED = 16,
+  MASKGOLD = 17, MASKWHITE = 18, GONE = 19, GLOVE = 20
+const maskKind = trim => trim === 'red' ? MASKRED : trim === 'gold' ? MASKGOLD :
+  trim === 'white' ? MASKWHITE : MASK
 
 // The hood's dye is lit through a crimson filter (layers.js). A lining is
 // matched as it is seen, so its dye is worked out behind that filter.
@@ -144,7 +165,7 @@ const cool = (C,h) => C < .025 || (h > -2.2 && h <= -.35)
 export function garment(part,kind,colour) {
   if (part === NONE || kind === INK || kind === STROKE || kind === METAL) return null
   const [,C,h] = lch(colour)
-  if (part === COAT) return kind === HOOD || warm(C,h) ? 'lining' : cool(C,h) ? 'jacket' : null
+  if (part === COAT || part === TRIM || part === UNDER) return kind === HOOD || warm(C,h) ? 'lining' : cool(C,h) ? 'jacket' : null
   if (part === SHOE) return warm(C,h) ? 'shoes' : null
   return cool(C,h) ? 'trousers' : null
 }
@@ -360,14 +381,25 @@ function paintFor(set) {
   }
   const torso = set.jacket, legs = set.trousers, boots = set.shoes
   const seam = S.web ?? 0x23232c
+  const shell = S.metallic ? SUITMETAL : SUIT
   return (part,kind,colour,pos) => {
-    if (kind === FACE || kind === COIL) return null
+    // No jacket over a suit: its trim and the knit beneath it go, and
+    // so does a raised hood (cut with no part, in the jacket's groups).
+    if (part === TRIM || part === UNDER) return [colour,GONE]
+    // The mask is always on. A face already near-black is Spidermiles'
+    // own mask and keeps its painted portrait; every other face takes
+    // the suit's mask colour and trim, lenses painted in the shader.
+    if (kind === FACE) {
+      const luma = .2126*colour[0]+.7152*colour[1]+.0722*colour[2]
+      return luma < .08 ? null : [split(S.mask ?? torso),maskKind(S.trim)]
+    }
     if (part === SHOE)
       return [kind === RIB ? tone(dusk.trousers,legs,colour) : tone(0x9a6a58,boots,colour),kind]
     if (part === CUFF)
       return [kind === INK || kind === STROKE ? split(seam) : tone(dusk.trousers,legs,colour),kind]
     if (kind === DENIM) return [tone(0x312e54,legs,colour),kind]
-    if (kind === HAND) return [tone(0xb95841,S.gloves,colour),kind]
+    // Gloves, not hands: no nails or skin shading on a suit.
+    if (kind === HAND) return [tone(0xb95841,S.gloves,colour),GLOVE]
     if (kind === PRINT) {
       let out = tone(dusk.jacket,torso,colour)
       if (pos) {
@@ -389,33 +421,39 @@ function paintFor(set) {
           out = mixRgb(out,split(S.back),
             logoCoverage('elongated',x,y-1245,.78*Math.min(scale,1.28)))
       }
-      return [out,S.metallic ? METAL : JACKET]
+      return [out,shell]
     }
     if (part === COAT) {
-      if (kind === HOOD) return [tone(dusk.lining,S.hood,colour,filter),kind]
-      if (kind === RIB) return [tone(dusk.jacket,torso,colour),kind]
-      if (kind === INK) return [split(seam),kind]
-      if (kind === METAL || kind === STROKE) return [split(S.emblem),kind]
+      // The collar is the suit's neck seal; the sleeves are its arms.
+      // Anything else cut as coat (a folded hood, seams, the slider in
+      // geometry from before the TRIM part) is jacket and goes.
+      if (kind === RIB) return [tone(dusk.jacket,torso,colour),SUIT]
       if (kind === JACKET) {
         const [,C,h] = lch(colour)
-        if (warm(C,h)) return [split(S.emblem),kind]
+        if (warm(C,h)) return [split(S.emblem),shell]
         const onTorso = pos && Math.abs(pos[0]) < 205 && pos[1] > 830
         let out = tone(dusk.jacket,onTorso ? torso : S.arms,colour)
         if (pos && !onTorso && S.web !== null)
           out = mixRgb(out,split(S.web),
             webCoverage(Math.abs(pos[0]),pos[1]+Math.abs(pos[0])*.35)*.85)
-        return [out,S.metallic && !onTorso ? METAL : kind]
+        return [out,shell]
       }
-      return null
+      return [colour,GONE]
     }
     if (part === NONE) {
-      if (kind === JACKET) return [tone(dusk.jacket,torso,colour),kind]
-      if (kind === HOOD) return [tone(dusk.lining,S.emblem,colour,filter),kind]
-      // The mask's web seams, a beanie, paint on a cuff: the accent.
-      // The mask shell itself is near-black and stays, lenses and all.
+      if (kind === JACKET || kind === HOOD) return [colour,GONE]
+      // Hair, headwear, headphones and rings come off under the mask.
+      if (kind === COIL || kind === LEATHER || kind === INK || kind === METAL)
+        return [colour,GONE]
       if (kind === CLOTH) {
-        const [,C,h] = lch(colour)
-        return warm(C,h) ? [split(S.emblem),kind] : null
+        // Spidermiles' mask shell stays, black with its red seams; a
+        // beanie or headband (coloured cloth) goes. The shell is the
+        // near-neutral near-black, its seams a deep red.
+        const [r,g,b] = colour
+        const shellCloth = Math.max(r,g,b) < .2 && Math.max(r,g,b)-Math.min(r,g,b) < .05
+        const seamCloth = r > .6 && g < .2 && b < .3
+        if ((shellCloth || seamCloth) && (!pos || pos[1] > 1300)) return null
+        return [colour,GONE]
       }
     }
     return null

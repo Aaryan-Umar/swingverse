@@ -28,7 +28,11 @@ test('Peter Parker is selectable like the others, on the base rig', () => {
 test('Peter look is a fair-skinned face with expressive brown brows and eyes', () => {
   const look = looks.peter
   for (const key of ['face','hair','skin','shade','portrait']) assert.ok(look[key], key)
-  assert.equal(look.skin, 0xf2c9a4)
+  assert.equal(look.skin, 0xf4be94)
+  // Warm enough to survive the violet skin fill in layers.js without
+  // turning lavender: red well clear of blue.
+  assert.ok((look.skin & 255) / (look.skin >> 16) < .62, 'skin stays warm under the fill')
+  assert.match(look.portrait, /vec3\(1\.3,1\.05,\.6\)/, 'painted face is de-violeted')
   assert.match(look.portrait, /look\.z/) // blink
   assert.match(look.portrait, /look\.w/) // brows knit with effort
   assert.match(look.portrait, /recognition\.z/) // and set with the jaw
@@ -48,8 +52,8 @@ test('the FaceKit config documents a future build of his own head', () => {
   assert.ok(config.face.identity.every(w=>Number.isFinite(w) && Math.abs(w) <= 2))
   const svg = readFileSync(new URL('../art/people/peter.svg',import.meta.url),'utf8')
   assert.match(svg, /<svg/)
-  assert.match(svg, /#f2c9a4/) // fair skin
-  assert.match(svg, /#4c3018/) // brown hair
+  assert.match(svg, /#f4be94/) // fair warm skin
+  assert.match(svg, /#5a3517/) // chestnut hair
 })
 
 // A cutting table just real enough for the hair: one head vertex for the
@@ -79,9 +83,9 @@ test('his hair cuts a swept brown shell with strands over it', () => {
   looks.peter.hair(table)
   assert.ok(table.puts.length > 0, 'the shell')
   assert.ok(table.puts.every(v=>v.group===COIL))
-  assert.ok(table.cords.length > 100, 'swept strands, fringe and sides')
+  assert.ok(table.cords.length > 200, 'wavy clumps, fringe locks and sides')
   assert.ok(table.cords.every(c=>c.group===COIL && c.points.length > 2))
-  const browns = new Set([0x33200f,0x4c3018,0x6b4423,0x8a5f33,0xb0824f])
+  const browns = new Set([0x3a2110,0x5a3517,0x7a4a22,0xa06a35,0xc08a4e])
   assert.ok(table.cords.every(c=>browns.has(c.col)), 'all brown')
   assert.ok(Math.max(...table.puts.map(v=>v.p.y)) > 1700, 'over the crown')
   for (const v of [...table.puts, ...table.cords.flatMap(c=>c.points.map(p=>({p})))])

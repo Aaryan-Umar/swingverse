@@ -68,7 +68,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
   // A person may stand a little taller or shorter: the drawn figure only.
   if (look.height) asset.scene.scale.setScalar(look.height)
   const uniforms = {
-    sun:u(new T.Vector3(.26,.225,-.94).normalize()), paint:u(1), wind:u(.65),
+    sun:u(new T.Vector3(.26,.225,-.94).normalize()), paint:u(1), wind:u(.65), studio:u(0),
     night:u(0), lit:u(1), time:u(0), ...shared,
     art:u(print()), twill:u(denim()),
     look:u(new T.Vector4()), motion:u(new T.Vector4()), recognition:u(new T.Vector3()),
@@ -93,6 +93,11 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
   let spray
   const player={root,update,wear,feet,eyes,wrists,action:null,limits:null,wallContacts:wallContacts(table),cadence,pace:hold.pace,
     get outfit(){return worn},
+    // The customizer's studio light (layers.js): this figure only, so
+    // the city and everyone in it keep the hour they are in. Crowd
+    // actors share this uniform object; the preview hides the city and
+    // switches it off on close, before they are seen again.
+    studio(on){uniforms.studio.value=on?1:0},
     toggleDance:groove.toggle,playDance:groove.play,get danceName(){return groove.current},
     get dancing(){return groove.active},get travel(){return groove.travel},
     flipDance:groove.flip,pattern}

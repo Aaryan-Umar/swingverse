@@ -22,12 +22,14 @@ body:has(.ink-controls .customizer)::after {background:#020a14b8}
 }
 .ink-controls .cz-backdrop {
   position:absolute;inset:0;z-index:-1;pointer-events:none;
-  /* Opaque smoke over the menus, clear over the preview window so the
-     live figure stands in it; a soft vignette only at its edges. */
+  /* Opaque smoke over the menus; over the preview window only a whisper
+     of it, because the scene behind is already the studio's clean dark
+     backdrop (main.js framePreview hides the city) and the figure is
+     studio-lit -- no city, hour or weather shows through. */
   background:
     radial-gradient(ellipse 55% 40% at 12% 8%,#1b5a6b66,transparent 70%),
     radial-gradient(ellipse 40% 55% at 94% 90%,#5a0f1e55,transparent 70%),
-    linear-gradient(90deg,#03101df5 0 49%,#03101dbb 54%,#03101d26 60%,#03101d26 70%,#03101dbb 76%,#03101df5 82% 100%),
+    linear-gradient(90deg,#03101df5 0 49%,#03101d99 54%,#03101d14 60%,#03101d14 70%,#03101d99 76%,#03101df5 82% 100%),
     linear-gradient(180deg,#06202ee8,#020a14e8 12%,transparent 22% 84%,#020a14e8 96%);
 }
 /* ---- Top tab bar ---- */
@@ -203,6 +205,9 @@ body:has(.ink-controls .customizer)::after {background:#020a14b8}
 /* ---- Preview window: the live figure shows through here ---- */
 .ink-controls .cz-preview {
   grid-area:preview;position:relative;cursor:grab;touch-action:none;user-select:none;
+  /* A studio vignette and floor glow at the window's edges only, so the
+     figure stands in a pool of light on the dark backdrop. */
+  box-shadow:inset 0 0 90px 30px #020a14cc,inset 0 -70px 60px -30px #19e3e033;
 }
 .ink-controls .cz-preview:active {cursor:grabbing}
 .ink-controls .cz-preview-name {

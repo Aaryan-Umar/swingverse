@@ -14,7 +14,9 @@ test('contextual roll and flip triggers', () => {
 })
 test('swing bank follows lateral velocity and tension', () => {
   const a = swingBank({x:0,z:-20},{x:0,z:0},{x:10,y:-5,z:0},.8)
-  assert.ok(Math.abs(a.bank) > .1)
-  assert.ok(a.lean > 0)
+  // A pose nudge only (see test/swing-feel.test.mjs): the old .38 rad
+  // whole-root bank double-leaned the acrobat's own swing pose.
+  assert.ok(Math.abs(a.bank) > .05 && Math.abs(a.bank) <= .14)
+  assert.ok(a.lean > 0 && a.lean <= .12)
   assert.deepEqual(swingBank(null,{x:0,z:0},{x:0,y:0,z:0},0),{bank:0,lean:0})
 })

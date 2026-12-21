@@ -1,4 +1,4 @@
-import {Texture} from 'three'
+import {Texture,Color} from 'three'
 import {expansionSettings} from './expansion/settings.js'
 import {load,person} from './load.js'
 import {makeStage,makeRenderer} from './render/index.js'
@@ -422,7 +422,8 @@ function realtime(ctx,game,wardrobe){
       const joined=who.look?await join(who):null
       if(who.look&&!joined)return wardrobe.person
       previewPersonId=id
-      const next=game.swap(who.id,joined?.asset,joined?.look)
+      const prev=game.actor,next=game.swap(who.id,joined?.asset,joined?.look)
+      if(previewFrame){prev.studio?.(false);next.studio?.(true)}
       next.wear(previewSet||wardrobe.worn)
       release(ctx,next.root)
       standPose()
@@ -441,34 +442,45 @@ function realtime(ctx,game,wardrobe){
         previewPersonId=null
         const who=wardrobe.person
         const joined=who.look?await join(who):null
-        const next=game.swap(who.id,joined?.asset,joined?.look)
+        const prev=game.actor,next=game.swap(who.id,joined?.asset,joined?.look)
+        if(previewFrame){prev.studio?.(false);next.studio?.(true)}
         next.wear(wardrobe.worn)
         release(ctx,next.root)
       }
       previewPersonId=null
       refresh=true
     },
-    // Frame the figure full-body in the customizer's preview window:
-    // camera in front, aimed a little to its left so the figure stands
-    // right of centre. The game's camera and heading return on close.
+    // Frame the figure full-body in the customizer's preview window, in
+    // a studio instead of the city: everything else in the scene is
+    // hidden over a dark backdrop and the figure takes its own key+rim
+    // light (player/layers.js), bright and true-coloured whatever the
+    // hour or weather. Camera, heading, scene and light return on close.
     framePreview(on){
       const cam=ctx.camera
       if(on){
         if(previewFrame)return
-        previewFrame={pos:cam.position.clone(),quat:cam.quaternion.clone(),yaw:game.motor.yaw}
+        const hidden=ctx.scene.children.map(o=>[o,o.visible])
+        for(const [o] of hidden)o.visible=o===game.actor.root
+        previewFrame={pos:cam.position.clone(),quat:cam.quaternion.clone(),yaw:game.motor.yaw,
+          hidden,background:ctx.scene.background}
+        ctx.scene.background=new Color(0x050b14)
+        game.actor.studio?.(true)
         standPose()
         const p=game.actor.root.position,yaw=game.motor.yaw
         const fwd={x:Math.sin(yaw),z:Math.cos(yaw)}
         const right={x:fwd.z,z:-fwd.x}
-        const dist=cam.aspect<1?5.6:4.3
-        cam.position.set(p.x+fwd.x*dist-right.x*.55,p.y+1.35,p.z+fwd.z*dist-right.z*.55)
-        cam.lookAt(p.x-right.x*1.05,p.y+.92,p.z-right.z*1.05)
+        const dist=cam.aspect<1?5.8:4.4
+        cam.position.set(p.x+fwd.x*dist-right.x*.55,p.y+1.30,p.z+fwd.z*dist-right.z*.55)
+        cam.lookAt(p.x-right.x*1.05,p.y+.90,p.z-right.z*1.05)
         refresh=true
       }else if(previewFrame){
         cam.position.copy(previewFrame.pos)
         cam.quaternion.copy(previewFrame.quat)
         game.motor.yaw=previewFrame.yaw
         game.actor.root.rotation.y=previewFrame.yaw
+        game.actor.studio?.(false)
+        for(const [o,visible] of previewFrame.hidden)o.visible=visible
+        ctx.scene.background=previewFrame.background
         previewFrame=null
         refresh=true
       }
@@ -483,7 +495,8 @@ function realtime(ctx,game,wardrobe){
       if(who.look&&!joined)return wardrobe.cast(game.playing)
       if(wardrobe.person!==who)return wardrobe.person
       previewPersonId=null
-      const next=game.swap(who.id,joined?.asset,joined?.look)
+      const prev=game.actor,next=game.swap(who.id,joined?.asset,joined?.look)
+      if(previewFrame){prev.studio?.(false);next.studio?.(true)}
       // Their own outfit, unless the player has picked one.
       next.wear(previewSet||wardrobe.worn)
       standPose()

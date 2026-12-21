@@ -6,6 +6,7 @@
 import {fleet,kerbBody} from '../../world/street/fleet.js'
 import {optics} from '../../world/street/light.js'
 import {traffic} from './routes.js'
+import {createNativeTraffic} from './react.js'
 import {onPhone} from '../plan.js'
 import {TILE} from '../format.js'
 
@@ -51,6 +52,16 @@ export function kerbBodies(cars) {
 export function islandTraffic(ctx,plan) {
   const lights = optics()
   ctx.mapTraffic = traffic(ctx.low ? onPhone(plan) : plan)
+  // Native cars brake/honk/stop for the player and obey the traffic
+  // density setting (./react.js): the fleet below captures the wrapped
+  // positions, so renderer, colliders and headlights all agree. The
+  // expansion fills ctx.streetLifeTraffic with the player, density and
+  // a honk once it starts; until then traffic runs exactly as native.
+  ctx.streetLifeTraffic ??= {player:null,density:1,honk:null}
+  const reaction = createNativeTraffic({cars:ctx.mapTraffic.cars,
+    positions:ctx.mapTraffic.positions,shared:ctx.streetLifeTraffic})
+  ctx.mapTraffic.positions = reaction.positions
+  ctx.mapTraffic.reaction = reaction
   // A parked car's bodies join the streamed tiles' colliders rather than
   // the fixed ones: the fleet makes none of them (lent), and each tile's
   // are made as the tile comes (kerbBodies), not kept for the whole island.
