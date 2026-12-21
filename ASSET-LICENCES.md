@@ -26,21 +26,21 @@ The procedural suit designs, panel layouts, webbing, emblems and
 colours are original work generated in `src/player/layers.js` and
 `src/player/wardrobe.js`.
 
-## Model suits (No Way Home and Across outfits)
 
-The model suits' geometry and textures derive from rigged fan-made
-models supplied by the project owner (Nathan):
+## People (MakeHuman MPFB2 + ICT FaceKit)
 
-- No Way Home outfit: `spider-man-no-way-home-rigged.zip`
-  ("Spider-Man No Way Home - Visiion", Mixamo-rigged FBX), embedded
-  in `src/player/suit-model-data.js`.
-- Across outfit (Spidermiles' default): 
-  `miles-morales-blender-cycles-with-rig.zip` (Rigify-rigged Blender
-  scene), embedded in `src/player/suit-miles-data.js`.
+Playable people other than Rook (Tam, Nia, Kai, Spidermiles, Peter
+Parker) are built by the original repo's `scripts/person.py` from:
 
-Both are processed by `scripts/suit/` (decimation/subdivision,
-bind-pose transfer onto the game skeleton, texture atlas with colour
-correction). The source archives are not committed. These are fan
-assets of Marvel characters: their licence status is unverified, and
-public deployment carries the usual fan-work IP risk. They are
-included at the owner's direction for his own project.
+- **MakeHuman MPFB2** data (`src/mpfb/data`: base mesh, body targets,
+  game-engine rig and weights), CC0 1.0.
+  https://github.com/makehumancommunity/mpfb2
+- **ICT FaceKit** FaceXModel OBJ files (identity/expression shapes for
+  scanned heads, used where a person config has a `face` entry), MIT
+  licence, (c) 2020 USC Institute for Creative Technologies.
+  https://github.com/ICT-VGL/ICT-FaceKit
+
+Only the generated person packs ship with the game; the source data
+lives outside the repo. No fan-made character models are used: the
+previously integrated model suits were removed at the owner's
+direction, and suits are procedural designs painted on these bodies.

@@ -1,7 +1,8 @@
 // Spidermiles: a black textured mask with very large white lenses and red
-// trim, worn under the same jacket/hoodie as everyone else. He reuses the
-// base rig (see game/play.js, which clones it before Rook is cut), so no
-// extra model pack is needed. Cosmetic only: same movement as the rest.
+// trim, worn under the same jacket/hoodie as everyone else. His body is
+// built by scripts/person.py (scripts/people/spidermiles.json) on the
+// player's skeleton; every suit and jacket in the customizer fits it.
+// Cosmetic only: same movement as the rest.
 //
 // The hood can be worn up over the mask (expansion/settings.js, `hood`).
 // Geometry is baked when the figure is cut, so the setting is read here,

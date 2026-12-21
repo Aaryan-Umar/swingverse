@@ -5,11 +5,11 @@ import {looks} from '../src/player/people/all.js'
 import {outfit} from '../src/player/wardrobe.js'
 import {looks as recordLooks} from '../src/game/look.js'
 
-test('Spidermiles is selectable like the others, on the base rig', () => {
+test('Spidermiles is selectable like the others, on his own person.py body', () => {
   const miles = person('spidermiles')
   assert.ok(miles)
   assert.equal(miles.name, 'Spidermiles')
-  assert.equal(miles.base, 'rook')
+  assert.equal(miles.base, undefined, 'his own pack loads when chosen')
   assert.equal(people[0].id, 'rook')
   assert.ok(recordLooks.person.includes('spidermiles'))
   const set = outfit(miles.outfit)

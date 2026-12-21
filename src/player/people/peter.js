@@ -1,10 +1,10 @@
 // Peter Parker: fair warm skin and a tousled head of wavy chestnut hair
 // with real volume on top and a fringe falling onto the forehead, worn
 // over the same jacket/hoodie as everyone else. A generic
-// comic young-adult look, no actor's likeness. Like Spidermiles he reuses
-// the base rig (see game/play.js, which clones it before Rook is cut), so
-// no extra model pack is needed; scripts/people/peter.json records the
-// MPFB2 + ICT FaceKit build that would give him a head of his own.
+// comic young-adult look, no actor's likeness. He still reuses the base
+// rig; scripts/people/peter.json records the MPFB2 + ICT FaceKit build
+// (scripts/person.py) that gives him a body and head of his own once the
+// FaceKit data is approved for processing.
 // Cosmetic only: same movement as the rest.
 import {V, PI, TAU, abs, max, min, mix, smooth, sin, cos, rng, COIL} from '../atelier.js'
 import {skull} from './scalp.js'
