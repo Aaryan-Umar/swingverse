@@ -34,7 +34,7 @@ export function strand(geo,body,p,v,action) {
   function release(wait=0) {
     cancel()
     if (action.anchor) {
-      last = action.anchor
+      last = action.anchor.moving ? action.anchor.clone() : action.anchor
       hand = -action.hand
     }
     if (wait <= .31) drift.set(0,0,0)
@@ -42,6 +42,7 @@ export function strand(geo,body,p,v,action) {
     action.hand = 0
     action.tension = 0
     action.anchor = null
+    action.anchorMoving = false
     action.slack = 0
     fast = peak = 0
     solid = -1
@@ -56,7 +57,11 @@ export function strand(geo,body,p,v,action) {
     origin.copy(p).y += 1.28
     const angle = clamp(pitch,-.93,.93)
     aim.copy(heading).multiplyScalar(Math.cos(angle)).y = -Math.sin(angle)
-    const anchor = pick(origin,aim,v,last,hand,power,action.clearance)
+    let anchor = pick(origin,aim,v,last,hand,power,action.clearance)
+    // A moving anchor (the helicopter's skids) wins when the throw is
+    // aimed at it; otherwise buildings keep priority.
+    const moving = geo.swingAnchor?.(origin,aim,v)
+    if (moving && (!anchor || moving.dot > .55 && moving.dist < 100)) anchor = moving.point
     if (!anchor) {
       delay = .065
       return false
@@ -69,6 +74,7 @@ export function strand(geo,body,p,v,action) {
     length = axis.length()
     action.hand = axis.x*course.z-axis.z*course.x > 0 ? 1 : -1
     action.anchor = anchor
+    action.anchorMoving = !!anchor.moving
     action.slack = 0
     catchSpeed()
     return true
@@ -196,6 +202,7 @@ export function strand(geo,body,p,v,action) {
   // grip, or the corner of its own tower. A climb's line sees as it
   // always has.
   function visible(strict) {
+    if (action.anchorMoving) return true
     origin.copy(p).y += 1.28
     return !geo.occluded(origin,action.anchor,strict ? -1 : solid)
   }

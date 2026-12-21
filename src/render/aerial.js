@@ -2,6 +2,8 @@
 // blue fill while the upper stories dissolve into the rose sky.
 export const aerial = /* glsl */`
 uniform vec2 mist;
+uniform vec4 weather, storm, day;
+uniform float real;
 vec3 air(vec3 rgb, vec3 worldPoint){
   vec3 rayB = worldPoint - cameraPosition;
   float reachB = length(rayB);

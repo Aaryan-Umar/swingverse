@@ -36,8 +36,11 @@ const title = word => word[0].toUpperCase()+word.slice(1)
 // false leaves it out where the device cannot do it.
 export const SETTINGS = [
   {do:'toggleSound', name:'Sound', show:onOff('sound','sound','muted')},
-  {do:'toggleNight', name:'Sky', choice:true,
-    show:s=>({on:!!s.night, value:s.night?'Dusk':'Sunset', icon:s.night?'moon':'sun'})},
+  {do:'cycleSky', name:'Sky', label:'Sky and day night cycle', choice:true,
+    show:s=>({value:title(s.sky||'cycle'), icon:s.sky==='night'?'moon':'sun'})},
+  {do:'cycleWeather', name:'Weather', choice:true,
+    show:s=>({value:title(s.weather||'auto'), icon:'cloud'})},
+  {do:'toggleHealth', name:'Health', label:'Health and fall damage', show:onOff('health','heart','heart')},
   {do:'quality', name:'Graphics', choice:true, show:s=>({value:title(s.quality||'auto'), icon:'gauge'})},
   // The camera assist: on, the view turns by itself to follow the player.
   {do:'toggleAssist', name:'Auto cam', label:'Auto camera, follows you', show:onOff('assist','auto','manual')},
@@ -53,6 +56,12 @@ export const SETTINGS = [
   // The music: the radio, or the game's own score where the radio is not
   // offered (radio/index.js names it then), on or off, as M and the switch
   // under the map do.
+  {do:'cycleTraffic', name:'Traffic', label:'Traffic density', choice:true,
+    show:s=>({value:title(s.traffic||'full'), icon:'car'})},
+  {do:'cyclePeople', name:'People', label:'Pedestrian density', choice:true,
+    show:s=>({value:title(s.people||'full'), icon:'people'})},
+  {do:'cycleStyle', name:'Style', label:'Graphics style', choice:true,
+    show:s=>({value:title(s.style||'real'), icon:'gauge'})},
   {do:'toggleMusic', name:'Radio', label:'Radio', show:onOff('music','radio','quiet')}
 ]
 

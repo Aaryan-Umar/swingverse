@@ -105,7 +105,7 @@ body:has(.ink-controls dialog[open]>.panel:not([hidden])>.outfits)::after {backg
   .ink-controls .outfits .swatch.web i {width:28px;height:28px;margin-bottom:1px}
 }
 /* The people: one row, a round portrait each over the name. */
-.ink-controls .people {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;margin-top:2px}
+.ink-controls .people {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;margin-top:2px}
 .ink-controls .outfits .swatch.person {min-height:76px;padding-block:4px 3px}
 .ink-controls .outfits .swatch.person i {
   width:52px;
@@ -116,7 +116,7 @@ body:has(.ink-controls dialog[open]>.panel:not([hidden])>.outfits)::after {backg
   background:#2a2146;
 }
 .ink-controls .outfits .swatch.person img {display:block;width:100%;height:100%;object-fit:cover}
-.ink-controls .outfits .swatch.person b {font-size:14px}
+.ink-controls .outfits .swatch.person b {font-size:13px;white-space:nowrap}
 @media (max-width:539px) and (max-height:700px) {
   .ink-controls .outfits .swatch.person {min-height:66px}
   .ink-controls .outfits .swatch.person i {width:44px;height:44px}

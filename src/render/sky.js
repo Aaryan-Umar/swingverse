@@ -15,7 +15,8 @@ export function firmament(ctx,sky){
         #endif
       }`,
     fragmentShader:`
-      uniform float time,night,paint;
+      uniform float time,night,paint,real;
+      uniform vec4 weather,storm,day;
       uniform sampler2D dye,leeward;
       uniform vec3 sun;
       varying vec3 direction;
@@ -91,9 +92,16 @@ export function firmament(ctx,sky){
           +exp((starward-1.)*85.)*vec3(.406,.195,.055)
           +exp((starward-1.)*570.)*vec3(.531,.34,.116);
         air+=(sunset+disc*vec3(1.88,1.70,1.27))*(1.-night);
-        vec3 real=mix(vec3(.982,.716,.572),vec3(.29,.47,.73),smoothstep(-.04,.65,height));
-        real+=vec3(.9,.65,.37)*(pow(max(0.,starward),70.)+disc);
-        air=mix(real*(1.-.66*night),air,paint);
+        vec3 physical=mix(vec3(.982,.716,.572),vec3(.29,.47,.73),smoothstep(-.04,.65,height));
+        physical+=vec3(.9,.65,.37)*(pow(max(0.,starward),70.)+disc);
+        vec3 daySky=mix(vec3(.78,.84,.90),vec3(.22,.45,.78),smoothstep(-.03,.72,height));
+        daySky=mix(daySky,vec3(.98,.62,.38),pow(max(0.,starward),3.)*(1.-smoothstep(0.,.55,day.x)));
+        daySky+=vec3(1.,.82,.55)*(pow(max(0.,starward),90.)+disc)*smoothstep(-.08,.12,day.x);
+        vec3 nightSky=mix(vec3(.05,.08,.18),vec3(.015,.03,.09),smoothstep(0.,.7,height))+twilight(ray,height);
+        physical=mix(nightSky,daySky,smoothstep(-.22,.28,day.x));
+        physical=mix(physical,vec3(.48,.52,.58)*(.35+.65*smoothstep(-.2,.6,day.x)),storm.y*.72);
+        physical+=storm.z*.55;
+        air=mix(air,physical,real);
         air=mix(air,vec3(.26,.227,.446)*(1.-.68*night),1.-smoothstep(-.16,.012,height));
         gl_FragColor=vec4(air,1.);
       }`,

@@ -36,7 +36,8 @@ export function makeStage(renderer,{sky,art={},low=false,portions=false,pads=fal
   const scene=new T.Scene(),ticks=[],shapes=[]
   const u={time:prop(0),night:prop(0),sun:prop(new T.Vector3(.26,.225,-.94).normalize()),
     focus:prop(4.65),wind:prop(.55),lit:prop(1),paint:prop(1),sunRay:prop(new T.Vector3()),
-    dusk:prop(0),vision:prop(0),weave:prop(swatches(sheets?.shares.weave))}
+    dusk:prop(0),vision:prop(0),real:prop(1),weather:prop(new T.Vector4()),
+    storm:prop(new T.Vector4()),day:prop(new T.Vector4(0,0,0,1)),weave:prop(swatches(sheets?.shares.weave))}
   const ctx={canvas,renderer,scene,camera,low,portions,pads,sheets,u,art,quality,shapes,ticks,
     tick(fn){ticks.push(fn)},
     // Taken out once this frame's have run: a tick may take itself out.

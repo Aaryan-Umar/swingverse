@@ -9,6 +9,9 @@ export const people = [
   {id:'tam', picture:new URL('../../../art/people/tam.webp',import.meta.url).href, name:'Tam', outfit:'tide', look:()=>import('./tam.js').then(m=>m.look)},
   {id:'nia', picture:new URL('../../../art/people/nia.webp',import.meta.url).href, name:'Nia', outfit:'chalk', look:()=>import('./nia.js').then(m=>m.look)},
   {id:'kai', picture:new URL('../../../art/people/kai.webp',import.meta.url).href, name:'Kai', outfit:'moss', look:()=>import('./kai.js').then(m=>m.look)},
+  // Spidermiles reuses Rook's rig (base), cloned before Rook is cut, so he
+  // needs no model pack of his own and is always available.
+  {id:'spidermiles', picture:new URL('../../../art/people/spidermiles.svg',import.meta.url).href, name:'Spidermiles', outfit:'miles', base:'rook', look:()=>import('./spidermiles.js').then(m=>m.look)},
 ]
 export const rook = people[0]
 export const person = id => people.find(p => p.id === id)

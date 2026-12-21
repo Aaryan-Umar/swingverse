@@ -1,6 +1,7 @@
 uniform float time, wind, paint, night, coverage, cutoff;
 uniform vec3 sun;
-uniform vec4 tone, grade;
+uniform vec4 tone, grade, weather, storm, day;
+uniform float real;
 uniform sampler2D strokeSheet;
 #ifdef MEMBRANE
 uniform sampler2D feltWeather;
@@ -290,6 +291,22 @@ void main(){
     lampPool*=1.-.8*tone.x*printed*(1.-smoothstep(r-mesh.z,r+mesh.z,mesh.x));
   }
   lit+=lampPool;
+  // Realistic grade: neutral physical light, wet darkening and gloss,
+  // snow settling on up-facing surfaces, lightning flash.
+  if(real>.001){
+    vec3 physBase=mix(base,vec3(gray(base)),.16);
+    vec3 skyLight=mix(vec3(.16,.19,.30),vec3(.42,.50,.62),smoothstep(-.2,.75,day.x));
+    vec3 sunLight=mix(vec3(1.05,.55,.30),vec3(1.02,.94,.84),smoothstep(0.,.65,day.x));
+    vec3 phys=physBase*(skyLight*(.35+.75*openSky)+bright*facing*sunLight*1.25)
+      +glints*(.65+weather.w*.9)+lampPool+fresnel*.7;
+    lit=mix(lit,phys,real*.84);
+    lit*=1.-.26*weather.w*(1.-glass);
+    float snowUp=smoothstep(.5,.92,N.y)*(1.-glass);
+    lit=mix(lit,vec3(.80,.85,.92)*(.28+.72*openSky)*(.35+.65*smoothstep(-.2,.7,day.x)),
+      storm.w*snowUp*.78);
+    lit+=storm.z*.34*base;
+    lit*=mix(1.,.80+.40*smoothstep(-.25,.8,day.x),real);
+  }
   vec3 raw = base*(vec3(.52,.51,.53)*(.6+.64*openSky)+bright*facing*vec3(.85,.76,.65))+.012+glints*.57;
   lit=mix(raw,lit,paint);
   lit*=grip;

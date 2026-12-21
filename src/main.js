@@ -1,4 +1,5 @@
 import {Texture} from 'three'
+import {expansionSettings} from './expansion/settings.js'
 import {load,person} from './load.js'
 import {makeStage,makeRenderer} from './render/index.js'
 import {openContext,stillborn} from './render/open.js'
@@ -196,7 +197,7 @@ screen.querySelector('button').onclick=()=>location.reload()
 const arrivals=new Map()
 function join(who){
   if(!who.look)return Promise.resolve(null)
-  if(!arrivals.has(who.id))arrivals.set(who.id,Promise.all([person(who.id),who.look()])
+  if(!arrivals.has(who.id))arrivals.set(who.id,Promise.all([who.base?Promise.resolve(null):person(who.id),who.look()])
     .then(([asset,look])=>({id:who.id,asset,look})).catch(()=>{
       arrivals.delete(who.id)
       return null
@@ -252,6 +253,12 @@ function realtime(ctx,game,wardrobe){
   const actions={
     sound,
     toggleNight(){state.night=!state.night;sync()},
+    toggleHealth(){expansionSettings.toggleHealth();sync()},
+    cycleWeather(){expansionSettings.cycle('weather');sync()},
+    cycleSky(){expansionSettings.cycle('sky');sync()},
+    cycleTraffic(){expansionSettings.cycle('traffic');sync()},
+    cyclePeople(){expansionSettings.cycle('people');sync()},
+    cycleStyle(){expansionSettings.cycle('style');sync()},
     togglePause(){
       // The course maker and a course's own cards hold the game until done.
       if(courses?.holds)return
@@ -394,7 +401,7 @@ function realtime(ctx,game,wardrobe){
       return answer
     },
     // Only the people whose models were packed with this build.
-    people:wardrobe.people.filter(p=>!p.look||__PEOPLE__[p.id]),
+    people:wardrobe.people.filter(p=>!p.look||p.base||__PEOPLE__[p.id]),
     get person(){return wardrobe.person},
     // Rook changes at once; anyone else once their model has arrived.
     async cast(id){
@@ -608,7 +615,9 @@ function realtime(ctx,game,wardrobe){
   }
   function sync(){
     ui.sync({...state,sound:sound.on,music:sound.music,assist:assist.on,haptics:pulse.on,multiplayer:online.on,
-      boundary:game.motor.action.boundary,quality:quality.mode,board:board.available})
+      boundary:game.motor.action.boundary,quality:quality.mode,board:board.available,
+      health:expansionSettings.health,weather:expansionSettings.weather,sky:expansionSettings.sky,
+      traffic:expansionSettings.traffic,people:expansionSettings.people,style:expansionSettings.style})
     sound.update(game.listen())
     radio?.sync()
     pending=0;lastStep=prev=performance.now()
