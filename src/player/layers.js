@@ -55,16 +55,22 @@ const vertex = common + /* glsl */`
 attribute vec4 pigment;
 attribute vec4 brush;
 attribute float occlusion;
-// A suit is the jacket shell slimmed to the body, as a pure function of
-// the bind position (millimetres) so the torso and sleeve panels, which
-// only overlap, move together and never tear apart: the torso drawn in
-// to chest/waist/hips with its hem lifted to the hips, each sleeve drawn
-// in toward the arm's axis, fuller at the deltoid and the wrist.
+// A suit is the jacket shell fitted skin-tight to the body, as a pure
+// function of the bind position (millimetres) so the torso and sleeve
+// panels, which only overlap, move together and never tear apart. The
+// jacket pattern is a loose garment -- half-width up to 219mm at the hem,
+// sleeve cross-sections up to 81x106mm -- so the draw-in is strong and
+// height-varying: hips and waist come in far more than the chest, the
+// hem lifts to the hips, and each sleeve is pulled toward the arm's axis
+// (extra in depth, where the sleeve is deepest) to deltoid, bicep,
+// forearm and wrist radii. Measured against the person.py bodies and
+// checked with scripts/suit-bake/render-figure.mjs.
 vec3 suitShape(vec3 p){
   float ax=abs(p.x);
-  float fx=.80+.10*smoothstep(1320.,1470.,p.y)+.05*(1.-smoothstep(900.,1010.,p.y));
-  float fz=.82+.08*smoothstep(1350.,1470.,p.y);
-  vec3 torso=vec3(p.x*fx,p.y+34.*(1.-smoothstep(873.,1010.,p.y)),p.z*fz);
+  float fx=(.70+.04*smoothstep(950.,1100.,p.y)+.06*smoothstep(1150.,1320.,p.y))
+    *(.90+.10*smoothstep(900.,1020.,p.y));
+  float fz=.70+.05*smoothstep(950.,1120.,p.y)+.07*smoothstep(1180.,1350.,p.y);
+  vec3 torso=vec3(p.x*fx,p.y+68.*(1.-smoothstep(873.,1010.,p.y)),p.z*fz);
   // Muscle shaping: pectorals and abdominals in front, lats and the
   // folded waldo ridges behind, all as smooth bind-space bulges.
   float pec=exp(-pow((ax-88.)/74.,2.))*exp(-pow((p.y-1338.)/72.,2.));
@@ -73,24 +79,44 @@ vec3 suitShape(vec3 p){
   torso.z+=sign(p.z)*(15.*pec+8.*absM)*step(0.,p.z);
   torso.z-=13.*lat*step(p.z,0.);
   torso.x+=sign(p.x)*7.*lat;
+  // Flatten the jacket's uneven hem into a suit's waist line.
+  torso.y=mix(torso.y,945.,.75*(1.-smoothstep(900.,980.,p.y)));
+  // The collar becomes a slim neck seal, not a mock-neck band.
+  float neck=smoothstep(1400.,1480.,p.y)*smoothstep(150.,90.,ax);
+  torso.x*=mix(1.,.80,neck);
+  torso.z*=mix(1.,.82,neck);
   float side=p.x<0.?-1.:1.;
   vec3 a=vec3(side*178.,1438.,2.), b=vec3(side*538.,1008.,28.);
   vec3 ab=b-a;
   float t=clamp(dot(p-a,ab)/dot(ab,ab),0.,1.);
   vec3 axis=a+ab*t;
-  float f=.92-.16*smoothstep(.05,.35,t)+.10*smoothstep(.30,.55,t)
-    -.08*smoothstep(.62,.85,t)+.05*smoothstep(.88,1.,t);
-  vec3 arm=axis+(p-axis)*f;
-  return mix(torso,arm,smoothstep(215.,300.,ax));
+  float f=.62-.10*smoothstep(.05,.35,t)+.04*smoothstep(.30,.55,t)
+    -.02*smoothstep(.62,.85,t)+.04*smoothstep(.88,1.,t);
+  vec3 off=p-axis;
+  off.z*=.72;
+  vec3 arm=axis+off*f;
+  return mix(torso,arm,smoothstep(200.,285.,ax));
 }
 vec3 legShape(vec3 p){
-  // Suit legs: denim drawn in to thigh, knee and calf.
+  // Suit legs: the denim is cut slim and was drawn in further, which
+  // left sticks under the torso. A suit leg is athletic -- full thigh
+  // and calf, narrower knee and ankle -- so it is let out, not in.
   float side=p.x<0.?-1.:1.;
   float cx=side*92.;
-  float f=.86+.10*exp(-pow((p.y-720.)/190.,2.))
-    -.07*exp(-pow((p.y-505.)/80.,2.))
-    +.06*exp(-pow((p.y-360.)/110.,2.));
-  return vec3(cx+(p.x-cx)*f,p.y,p.z*(.88+.08*exp(-pow((p.y-700.)/220.,2.))));
+  float f=1.02+.10*exp(-pow((p.y-730.)/200.,2.))
+    -.04*exp(-pow((p.y-505.)/70.,2.))
+    +.09*exp(-pow((p.y-370.)/120.,2.))
+    -.18*smoothstep(380.,280.,p.y)-.12*smoothstep(260.,210.,p.y);
+  float fz=1.02+.05*exp(-pow((p.y-720.)/220.,2.))
+    +.04*exp(-pow((p.y-370.)/120.,2.))
+    -.08*smoothstep(300.,180.,p.y);
+  return vec3(cx+(p.x-cx)*f,p.y,p.z*fz);
+}
+vec3 bootShape(vec3 p){
+  // The baked suit's boot: the sneaker drawn in to a fitted shaft.
+  float side=p.x<0.?-1.:1.;
+  float cx=side*92.;
+  return vec3(cx+(p.x-cx)*.88,p.y,p.z*.94);
 }
 #include <skinning_pars_vertex>
 void main(){
@@ -110,6 +136,8 @@ void main(){
   }else if(kind==SUITLEG||kind==SUITLEGWEB||kind==BAKEDLEG){
     transformed=legShape(rest)*.001;
     objectNormal=normalize(objectNormal*vec3(1.12,1.,1.12));
+  }else if(kind==BAKEDBOOT){
+    transformed=bootShape(rest)*.001;
   }
   #include <skinbase_vertex>
   #include <skinnormal_vertex>

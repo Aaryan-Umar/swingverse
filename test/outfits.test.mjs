@@ -663,3 +663,20 @@ test('Far From Home is the baked reference-projection suit',async()=>{
   const loader=readFileSync(new URL('../src/player/ffh-suit.js',import.meta.url),'utf8')
   assert.ok(loader.includes("import('./ffh-data.js')"),'lazy chunk')
 })
+
+test('suit shell is fitted skin-tight, not a slimmed jacket',()=>{
+  const layers=readFileSync(new URL('../src/player/layers.js',import.meta.url),'utf8')
+  // Torso: hips/waist drawn in far more than the chest, hem flattened.
+  assert.match(layers,/float fx=\(\.70\+/)
+  assert.match(layers,/torso\.y=mix\(torso\.y,945\./)
+  // Sleeves pulled hard toward the arm axis, extra in depth.
+  assert.match(layers,/float f=\.62-\.10\*smoothstep/)
+  assert.match(layers,/off\.z\*=\.72/)
+  // Legs let out to an athletic thigh/calf, ankle cuff tapered.
+  assert.match(layers,/float f=1\.02\+\.10\*exp/)
+  assert.match(layers,/bootShape/)
+  // The render harness mirrors the shader shaping.
+  const harness=readFileSync(new URL('../scripts/suit-bake/render-figure.mjs',import.meta.url),'utf8')
+  assert.match(harness,/const f = \.62 - \.10/)
+  assert.match(harness,/1\.02 \+ \.10/)
+})
