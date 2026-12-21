@@ -14,9 +14,9 @@ export const people = [
   // skeleton, pack loaded only when chosen. The full outfit system
   // (suits, jackets, hood, mask rules) works on his body as on Rook's.
   {id:'spidermiles', picture:new URL('../../../art/people/spidermiles.svg',import.meta.url).href, name:'Spidermiles', outfit:'miles', look:()=>import('./spidermiles.js').then(m=>m.look)},
-  // Peter's FaceKit pack is not built yet (see ASSET-LICENCES.md), so he
-  // still wears Rook's rig with his procedural look until it is.
-  {id:'peter', picture:new URL('../../../art/people/peter.svg',import.meta.url).href, name:'Peter Parker', outfit:'classic', base:'rook', look:()=>import('./peter.js').then(m=>m.look)},
+  // Peter is built by scripts/person.py too (scripts/people/peter.json):
+  // MakeHuman body with an ICT FaceKit head on the player's skeleton.
+  {id:'peter', picture:new URL('../../../art/people/peter.svg',import.meta.url).href, name:'Peter Parker', outfit:'classic', look:()=>import('./peter.js').then(m=>m.look)},
 ]
 export const rook = people[0]
 export const person = id => people.find(p => p.id === id)

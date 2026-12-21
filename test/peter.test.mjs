@@ -7,11 +7,11 @@ import {outfit} from '../src/player/wardrobe.js'
 import {looks as recordLooks} from '../src/game/look.js'
 import {V} from '../src/player/atelier.js'
 
-test('Peter Parker is selectable like the others, on the base rig', () => {
+test('Peter Parker is selectable like the others, on his own person pack', () => {
   const peter = person('peter')
   assert.ok(peter)
   assert.equal(peter.name, 'Peter Parker')
-  assert.equal(peter.base, 'rook')
+  assert.equal(peter.base, undefined, 'no base rig: his person pack is built')
   assert.equal(peter.outfit, 'classic')
   assert.equal(people[0].id, 'rook')
   assert.ok(recordLooks.person.includes('peter'))
@@ -42,7 +42,7 @@ test('Peter look is a fair-skinned face with expressive brown brows and eyes', (
   assert.doesNotMatch(look.portrait, /\b(patch|sample|filter|input|output)\b/)
 })
 
-test('the FaceKit config documents a future build of his own head', () => {
+test('the FaceKit config builds his own head', () => {
   const config = JSON.parse(readFileSync(new URL('../scripts/people/peter.json',import.meta.url)))
   assert.equal(config.macro.gender, 1)
   assert.ok(config.macro.age < 0.5, 'young adult')
