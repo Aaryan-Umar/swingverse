@@ -246,3 +246,10 @@ test('snow params: slow fall, flutter, quality and amount scaling', () => {
   assert.ok(rainParams(.15,.2).drawFraction < .35)
   assert.ok(rainParams(.9,.2).drawFraction > .85)
 })
+
+test('wash shader avoids GLSL reserved words as identifiers', async () => {
+  const {readFileSync} = await import('node:fs')
+  const src = readFileSync(new URL('../src/render/wash.frag', import.meta.url), 'utf8')
+  // 'patch' is reserved in GLSL ES 3.0; using it broke every wash material.
+  assert.doesNotMatch(src, /\b(?:float|int|vec[234])\s+(?:patch|sample|filter|input|output)\b/)
+})

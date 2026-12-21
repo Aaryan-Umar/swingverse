@@ -306,10 +306,10 @@ void main(){
   // cover from atmosphere.js, building/melting over minutes.
   float snowAmt=0.;
   if(storm.w>.01&&glass<.5){
-    float patch=b.r*.5+s.g*.5;
+    float snowPatch=b.r*.5+s.g*.5;
     float slopeThresh=mix(.92,.38,storm.w);
     float slope=smoothstep(slopeThresh-.18,slopeThresh+.12,N.y);
-    snowAmt=storm.w*slope*smoothstep(.16,.58,storm.w+.38*(patch-.5));
+    snowAmt=storm.w*slope*smoothstep(.16,.58,storm.w+.38*(snowPatch-.5));
     // Wind-driven rime clings a little to steep faces in a deep cover.
     snowAmt+=storm.w*.10*smoothstep(.15,.55,abs(N.y))*(1.-slope)
       *clamp(storm.x,0.,1.);
