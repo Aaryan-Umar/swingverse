@@ -286,9 +286,10 @@ test('people: Rook first and by default, each named and kept with the outfit, ne
   for(const p of people){
     assert.match(html,new RegExp('data-person="'+p.id+'"[^>]*><i><img src="'+p.picture.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'" alt="" width="56" height="56" loading="lazy"'))
     const file=fileURLToPath(p.picture)
-    assert.match(file,new RegExp('/art/people/'+p.id+'\\.webp$'))
+    assert.match(file,new RegExp('/art/people/'+p.id+'\\.(webp|svg)$'))
     const bytes=readFileSync(file)
-    assert.equal(bytes.toString('latin1',8,12),'WEBP')
+    if(file.endsWith('.webp')) assert.equal(bytes.toString('latin1',8,12),'WEBP')
+    else assert.match(bytes.toString('utf8'),/<svg[\s>]/)
     assert.ok(bytes.length<=15000,p.id+' portrait is '+bytes.length+' bytes')
   }
 })
