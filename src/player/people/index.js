@@ -11,7 +11,7 @@ export const people = [
   {id:'kai', picture:new URL('../../../art/people/kai.webp',import.meta.url).href, name:'Kai', outfit:'moss', look:()=>import('./kai.js').then(m=>m.look)},
   // Spidermiles reuses Rook's rig (base), cloned before Rook is cut, so he
   // needs no model pack of his own and is always available.
-  {id:'spidermiles', picture:new URL('../../../art/people/spidermiles.svg',import.meta.url).href, name:'Spidermiles', outfit:'miles', base:'rook', look:()=>import('./spidermiles.js').then(m=>m.look)},
+  {id:'spidermiles', picture:new URL('../../../art/people/spidermiles.svg',import.meta.url).href, name:'Spidermiles', outfit:'across', base:'rook', look:()=>import('./spidermiles.js').then(m=>m.look)},
   // Peter Parker likewise reuses Rook's rig (base) with a procedural look,
   // until a FaceKit build (scripts/people/peter.json) gives him his own.
   {id:'peter', picture:new URL('../../../art/people/peter.svg',import.meta.url).href, name:'Peter Parker', outfit:'classic', base:'rook', look:()=>import('./peter.js').then(m=>m.look)},

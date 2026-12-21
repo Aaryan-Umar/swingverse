@@ -265,6 +265,21 @@ vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
     noise(vec2(coord.x*.05,coord.y*.008))*.5;
   dye*=.90+.20*crease;
   dye*=.94+.12*texel.a;
+  // Finer second weave octave and low-frequency wear, so the cloth
+  // does not read as one repeating tile up close.
+  vec4 fine=texture2D(suitFabric,tile*3.7+vec2(.31,.57));
+  dye*=.96+.08*fine.a*microFade;
+  float wear=noise(coord*.004+vec2(7.3,2.9));
+  dye*=1.-.10*ss(.62,.85,wear);
+  // Bend wrinkles: compressed bands where the suit folds -- elbows,
+  // knees, shoulders, hips -- darkened in the groove, lit on the lip.
+  float bend=0.;
+  if(leg) bend=ss(70.,18.,abs(rest.y-505.));
+  else if(!torso) bend=ss(90.,25.,abs(abs(rest.x)-352.));
+  else bend=ss(80.,22.,abs(rest.y-1005.))*.7+ss(70.,20.,abs(abs(arc)-150.))*.6;
+  float folds=sin(coord.y*.55+noise(coord*.02)*6.)*.5+.5;
+  dye*=1.-.16*bend*ss(.55,.9,folds);
+  dye+=vec3(.05)*bend*ss(.45,.1,folds);
   float aa=clamp(.6*max(fwidth(coord.x),fwidth(coord.y)),.35,4.);
   vec3 webCol=kind==EMBLEMRED||kind==SUITLEGWEB?vec3(.72,.02,.09):
     kind==EMBLEMGOLD?vec3(.80,.56,.16):vec3(.015,.015,.02);
@@ -735,6 +750,15 @@ void main(){
     float rimAmt=edge*edge*sat(dot(N,normalize(vec3(-V.z,.3,V.x))));
     c*=1.+.38*studioAmt;
     c+=studioAmt*(dye*keyAmt*vec3(.50,.45,.39)+vec3(.30,.48,.68)*rimAmt*.6);
+    // A softbox environment: suits and masks pick up a broad studio
+    // reflection, strongest on metal and gloss, so they read as
+    // materials under lights rather than flat paint.
+    if(suitKind||maskKind){
+      vec3 refl=reflect(-V,N);
+      float softbox=ss(.15,.75,refl.y)*ss(.9,.2,abs(refl.x-.35));
+      float glossAmt=metal?.85:kind==SUITGLOSS||kind==EMBLEMWHITE?.8:.35;
+      c+=studioAmt*softbox*glossAmt*mix(vec3(.35,.40,.52),dye*1.6,metal?.6:.25);
+    }
   }
   float pressure=hair?.44:skin?.42:metal?.28:.65;
   float grain=1.+.114*tooth+.10*fibre*(1.-.63*ss(.11,.82,lamp));

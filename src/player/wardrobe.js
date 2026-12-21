@@ -69,7 +69,7 @@ export const outfits = [
       gloves:0xc01622, hood:0x14141a, legWeb:false, stripe:null, material:'fabric', webStyle:'fine'}},
   // Across the Spider-Verse Miles: black, red webbing, red spider and stripe.
   {id:'across', name:'Across', jacket:0x101014, lining:0xd90429, trousers:0x0d0d12, shoes:0xb30d24,
-    suit:{mask:0x101014, trim:'red', arms:0x101014, side:0x101014, web:0xc8102e, emblem:0xd90429, back:0xd90429,
+    suit:{model:'miles', mask:0x101014, trim:'red', arms:0x101014, side:0x101014, web:0xc8102e, emblem:0xd90429, back:0xd90429,
       gloves:0x14141a, hood:0x101014, legWeb:true, stripe:0xd90429, material:'fabric', webStyle:'spray'}},
   // Iron Spider-style: metallic red and gold, a gold spider. No waldoes:
   // geometry cannot follow the outfit from here (see the report).
@@ -85,6 +85,11 @@ export const outfits = [
   {id:'symbiote', name:'Symbiote', jacket:0x0a0a0e, lining:0xf2f2f2, trousers:0x08080c, shoes:0x0c0c10,
     suit:{mask:0x0a0a0e, trim:'white', arms:0x0a0a0e, side:0x0a0a0e, web:null, emblem:0xf4f4f6, back:0xf4f4f6,
       gloves:0x0a0a0e, hood:0x0a0a0e, legWeb:false, stripe:null, scale:1.45, material:'gloss', webStyle:'none'}},
+  // No Way Home final suit: the model suit (suit-model.js) replaces the
+  // figure while worn; this spec is the crowd/remote fallback paint.
+  {id:'nowayhome', name:'No Way Home', jacket:0xc01622, lining:0x101014, trousers:0x1a3a8c, shoes:0xc01622,
+    suit:{model:'nowayhome', mask:0xc01622, trim:'dark', arms:0xc01622, side:0x1a3a8c, web:0x101014, emblem:0x101014, back:0xc01622,
+      gloves:0xc01622, hood:0xc01622, legWeb:false, stripe:null, material:'fabric', webStyle:'fine'}},
 ]
 export const dusk = outfits[0]
 export const outfit = id => outfits.find(o=>o.id === id)

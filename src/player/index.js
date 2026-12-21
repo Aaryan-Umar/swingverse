@@ -9,6 +9,7 @@ import { denim, redye } from './denim.js'
 import { suitTextures } from './suit-material.js'
 import { dusk, outfit, dress } from './wardrobe.js'
 import { layers, depth } from './layers.js'
+import { loadSuitModel, suitModelMesh } from './suit-model.js'
 import { droplets } from './wet.js'
 import { wallContacts } from './climb.js'
 import { cadence, poseHold } from './cadence.js'
@@ -107,6 +108,31 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
   // An outfit repaints the colours as cut, once, when it changes. The
   // first change keeps a copy of them; until then the figure is untouched.
   let worn = null, cut = null // null: even Dusk paints once, for its back logo
+  // The model suit (wardrobe `suit.model`) swaps the tailored figure
+  // for the re-skinned model mesh, lazy-loaded on first wear. The
+  // pigment paint below still runs: it is the crowd/remote fallback
+  // and what shows while the model chunk loads.
+  const modelMeshes = new Map()
+  let modelWanted = null
+  function showModel(id) {
+    modelWanted = id || null
+    for (const [key, mesh] of modelMeshes) mesh.visible = key === modelWanted
+    actor.visible = !modelWanted || !modelMeshes.has(modelWanted)
+    if (!modelWanted || modelMeshes.has(modelWanted)) return
+    loadSuitModel(modelWanted).then(built => {
+      if (!modelMeshes.has(id)) {
+        const mesh = suitModelMesh(built, actor, uniforms)
+        mesh.visible = false
+        actor.parent.add(mesh)
+        figureShadows.add(mesh)
+        modelMeshes.set(id, mesh)
+      }
+      if (modelWanted === id) {
+        modelMeshes.get(id).visible = true
+        actor.visible = false
+      }
+    }).catch(() => { /* The painted fallback stays on. */ })
+  }
   function wear(set) {
     if (typeof set === 'string') set = outfit(set)
     set ||= dusk
@@ -119,6 +145,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     pigment.needsUpdate = true
     if (set.trousers !== worn?.trousers) redye(uniforms.twill.value,set)
     worn = set
+    showModel(set.suit?.model)
   }
   // What others drawn as this person share with this one (crowd/actors.js):
   // the tailored mesh, its colours as cut, the rig's bind pose, the wrist

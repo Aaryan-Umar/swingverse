@@ -21,7 +21,7 @@ test('every outfit defines every garment, under a unique id and a name',()=>{
   assert.ok(outfits.length>=13,'the jackets, Miles and six suits')
   assert.equal(new Set(outfits.map(o=>o.id)).size,outfits.length)
   for(const o of outfits){
-    assert.match(o.name,/^[A-Z][a-z]+$/)
+    assert.match(o.name,/^[A-Z][a-z]+( [A-Z][a-z]+)*$/)
     for(const slot of slots)assert.ok(Number.isInteger(o[slot])&&o[slot]>=0&&o[slot]<=0xffffff,o.id+' '+slot)
     assert.ok(o.unlock===undefined||o.unlock in asks)
     assert.equal(outfit(o.id),o)
@@ -316,7 +316,7 @@ test('people: each wears their own outfit until the player picks one, then the p
   for(const p of people){
     assert.ok(outfit(p.outfit)&&!outfit(p.outfit).unlock,p.id+' wears an open outfit of their own')
   }
-  assert.equal(miles.outfit,'miles','a new player starts as Spidermiles in Miles')
+  assert.equal(miles.outfit,'across','a new player starts as Spidermiles in the Across model suit')
   const store=storage()
   const c=closet({store})
   assert.equal(c.worn,start)
@@ -362,9 +362,9 @@ function dressed(set,verts,withPos=true){
 const near=(rgb,hex,what)=>unit(hex).forEach((v,i)=>
   assert.ok(Math.abs(rgb[i]-v)<.03,what+' channel '+i+': '+rgb+' vs '+hex.toString(16)))
 
-test('the six suits are open like Miles, distinct, and fully specified',()=>{
+test('the seven suits are open like Miles, distinct, and fully specified',()=>{
   assert.deepEqual(suits.map(o=>o.id),
-    ['homecoming','upgraded','across','iron','classic','symbiote'])
+    ['homecoming','upgraded','across','iron','classic','symbiote','nowayhome'])
   const c=closet({store:storage()})
   for(const o of suits){
     assert.equal(o.unlock,undefined,o.id+' is open')
@@ -423,7 +423,7 @@ test('a suit paints torso, sides, arms, legs, gloves and boots, with spiders',()
     near(cuff.rgb,o.trousers,o.id+' cuff')
     // The print's bird is not sampled over a suit.
     const emblemKind={homecoming:EMBLEMDARK,upgraded:EMBLEMDARK,across:EMBLEMRED,
-      iron:EMBLEMGOLD,classic:EMBLEMBOLD,symbiote:EMBLEMWHITE}[o.id]
+      iron:EMBLEMGOLD,classic:EMBLEMBOLD,symbiote:EMBLEMWHITE,nowayhome:EMBLEMDARK}[o.id]
     assert.equal(chest.kind,emblemKind,o.id+' torso emblem group')
     assert.equal(leg.kind,o.suit.legWeb?SUITLEGWEB:SUITLEG,o.id+' suit leg group')
   }
@@ -619,4 +619,24 @@ test('layers shader has no ternary sampler or undeclared shoe kind',async()=>{
   const layers=readFileSync(new URL('../src/player/layers.js',import.meta.url),'utf8')
   assert.doesNotMatch(layers,/texture2D\([^)]*\?/)
   assert.doesNotMatch(layers,/\bSHOE\b/)
+})
+
+
+test('the model suit is the No Way Home set, with baked model data',async()=>{
+  const {readFileSync}=await import('node:fs')
+  const model=suits.filter(o=>o.suit.model)
+  assert.deepEqual(model.map(o=>[o.id,o.suit.model]),
+    [['across','miles'],['nowayhome','nowayhome']])
+  for(const load of [()=>import('../src/player/suit-model-data.js').then(m=>m.suitModelData),
+                     ()=>import('../src/player/suit-miles-data.js').then(m=>m.suitMilesData)]){
+    const data=await load()
+    assert.ok(data.vertCount>10000,'model verts')
+    assert.ok(data.indexCount>60000,'model indices')
+    assert.ok(data.bones.includes('hip')&&data.bones.includes('head'))
+    assert.match(data.base,/^data:image\/webp;base64,/)
+    assert.match(data.normal,/^data:image\/webp;base64,/)
+  }
+  const shader=readFileSync(new URL('../src/player/suit-model.js',import.meta.url),'utf8')
+  assert.doesNotMatch(shader,/texture2D\([^)]*\?/)
+  assert.doesNotMatch(shader,/\b(?:float|int|vec[234])\s+(?:patch|sample|filter|input|output)\b/)
 })

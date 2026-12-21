@@ -22,7 +22,25 @@ commercial use and redistribution allowed, attribution not required):
 Licence text: https://creativecommons.org/publicdomain/zero/1.0/
 ambientCG licence page: https://ambientcg.com/license
 
-The suit designs, panel layouts, webbing, emblems and colours are
-original procedural work generated in `src/player/layers.js` and
-`src/player/wardrobe.js`; no Marvel, movie or game textures/models are
-used.
+The procedural suit designs, panel layouts, webbing, emblems and
+colours are original work generated in `src/player/layers.js` and
+`src/player/wardrobe.js`.
+
+## Model suits (No Way Home and Across outfits)
+
+The model suits' geometry and textures derive from rigged fan-made
+models supplied by the project owner (Nathan):
+
+- No Way Home outfit: `spider-man-no-way-home-rigged.zip`
+  ("Spider-Man No Way Home - Visiion", Mixamo-rigged FBX), embedded
+  in `src/player/suit-model-data.js`.
+- Across outfit (Spidermiles' default): 
+  `miles-morales-blender-cycles-with-rig.zip` (Rigify-rigged Blender
+  scene), embedded in `src/player/suit-miles-data.js`.
+
+Both are processed by `scripts/suit/` (decimation/subdivision,
+bind-pose transfer onto the game skeleton, texture atlas with colour
+correction). The source archives are not committed. These are fan
+assets of Marvel characters: their licence status is unverified, and
+public deployment carries the usual fan-work IP risk. They are
+included at the owner's direction for his own project.
