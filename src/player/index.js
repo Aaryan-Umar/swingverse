@@ -98,7 +98,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     flipDance:groove.flip,pattern}
   // An outfit repaints the colours as cut, once, when it changes. The
   // first change keeps a copy of them; until then the figure is untouched.
-  let worn = dusk, cut = null
+  let worn = null, cut = null // null: even Dusk paints once, for its back logo
   function wear(set) {
     if (typeof set === 'string') set = outfit(set)
     set ||= dusk
@@ -109,7 +109,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     const own = actor.userData.accent
     if (own && !set.suit) for (const i of own.at) pigment.array.set(own.own,i)
     pigment.needsUpdate = true
-    if (set.trousers !== worn.trousers) redye(uniforms.twill.value,set)
+    if (set.trousers !== worn?.trousers) redye(uniforms.twill.value,set)
     worn = set
   }
   // What others drawn as this person share with this one (crowd/actors.js):
