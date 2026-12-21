@@ -92,17 +92,109 @@ export function firmament(ctx,sky){
           +exp((starward-1.)*85.)*vec3(.406,.195,.055)
           +exp((starward-1.)*570.)*vec3(.531,.34,.116);
         air+=(sunset+disc*vec3(1.88,1.70,1.27))*(1.-night);
-        vec3 physical=mix(vec3(.982,.716,.572),vec3(.29,.47,.73),smoothstep(-.04,.65,height));
-        physical+=vec3(.9,.65,.37)*(pow(max(0.,starward),70.)+disc);
-        vec3 daySky=mix(vec3(.78,.84,.90),vec3(.22,.45,.78),smoothstep(-.03,.72,height));
-        daySky=mix(daySky,vec3(.98,.62,.38),pow(max(0.,starward),3.)*(1.-smoothstep(0.,.55,day.x)));
-        daySky+=vec3(1.,.82,.55)*(pow(max(0.,starward),90.)+disc)*smoothstep(-.08,.12,day.x);
-        vec3 nightSky=mix(vec3(.05,.08,.18),vec3(.015,.03,.09),smoothstep(0.,.7,height))+twilight(ray,height);
-        physical=mix(nightSky,daySky,smoothstep(-.22,.28,day.x));
-        physical=mix(physical,vec3(.48,.52,.58)*(.35+.65*smoothstep(-.2,.6,day.x)),storm.y*.72);
-        physical+=storm.z*.55;
-        air=mix(air,physical,real);
-        air=mix(air,vec3(.26,.227,.446)*(1.-.68*night),1.-smoothstep(-.16,.012,height));
+        if(real>.001){
+          // Real sky: exponential height falloff (a linear smoothstep ramp
+          // bands and smears at sunset), palettes keyed to true sun
+          // elevation (day.x), and the disc/glow centred on the true sun
+          // direction rather than the comic starward point (fixed y=.156,
+          // which offset and smeared the sunset glow).
+          float elev=day.x;
+          float up=clamp(ray.y,0.,1.);
+          float horizonBand=exp(-up*5.5);
+          float midBand=exp(-up*1.9);
+          float duskAmt=1.-smoothstep(.02,.42,abs(elev+.03));
+          float dayAmt=smoothstep(-.04,.38,elev);
+          float nightAmt=1.-smoothstep(-.28,-.05,elev);
+          vec3 zenith=mix(vec3(.10,.16,.38),vec3(.16,.34,.68),dayAmt);
+          zenith=mix(zenith,vec3(.012,.025,.075),nightAmt);
+          vec3 horizon=mix(vec3(.98,.52,.28),vec3(.74,.82,.90),dayAmt);
+          horizon=mix(horizon,vec3(.05,.08,.17),nightAmt);
+          vec3 physical=mix(zenith,horizon,horizonBand*.92);
+          physical=mix(physical,mix(horizon,zenith,.45),midBand*.35*(1.-horizonBand));
+          // Warm forward-scatter lobe around the sun's azimuth, strongest
+          // in a thin layer at the horizon near sunset.
+          float az=pow(max(0.,glowDir),3.);
+          physical+=vec3(.85,.38,.14)*az*horizonBand*duskAmt*.75;
+          physical+=vec3(.45,.22,.10)*az*midBand*duskAmt*.30;
+          // Sun disc (slightly enlarged, soft limb) plus two glow lobes,
+          // reddening and fading as the sun sets.
+          float cosSun=dot(ray,sun);
+          float sunUp=smoothstep(-.035,.015,elev);
+          vec3 sunTint=mix(vec3(1.15,.42,.16),vec3(1.05,.88,.70),smoothstep(0.,.45,elev));
+          float realDisc=smoothstep(.99982,.99996,cosSun);
+          float glow=exp((cosSun-1.)*18.)*.30+exp((cosSun-1.)*140.)*.55
+            +exp((cosSun-1.)*900.)*.8;
+          physical+=(realDisc*2.6+glow)*sunTint*sunUp*(1.-storm.y*.75);
+          // Cloud cover: reuse the painted sheet's luminance as density,
+          // recoloured neutrally and lit warm from below at dusk, so an
+          // overcast Real sky has structure instead of a flat grey wash.
+          // Rain-bearing cloud is darker and lower: density threshold
+          // drops, the base goes slate, and the underside (near the
+          // horizon) is darker than the tops.
+          float cover=clamp(storm.y,0.,1.);
+          float rainAmt=clamp(weather.x,0.,1.);
+          if(cover>.01){
+            float density=smoothstep(.62-cover*.38-rainAmt*.16,.95,cloud+.28)
+              *(1.-smoothstep(.55,1.15,height));
+            density=clamp(density,0.,1.);
+            vec3 cloudCol=mix(vec3(.30,.32,.38),vec3(.72,.75,.80),dayAmt);
+            cloudCol=mix(cloudCol,vec3(.20,.22,.27),rainAmt*.75);
+            cloudCol=mix(cloudCol,vec3(.04,.05,.09),nightAmt);
+            cloudCol*=(.72+.38*smoothstep(-.02,.55,height));
+            // Sheet structure: the painted channels disagree where the
+            // bank is broken, so shade the deck instead of flattening it.
+            cloudCol*=(.88+.24*clamp(back.g-back.r+.5,0.,1.));
+            cloudCol+=vec3(.55,.24,.08)*az*horizonBand*duskAmt*(1.-rainAmt*.6);
+            // Lightning lights the cloud underside from inside the deck.
+            cloudCol+=vec3(.50,.58,.85)*storm.z*(.25+.75*density)
+              *(1.-smoothstep(.08,.65,height));
+            physical=mix(physical,cloudCol,density*cover*(.85+.13*rainAmt));
+          }
+          // Overcast wash between the banks: dark slate in a storm,
+          // pale in thin daytime cloud, near-black at night.
+          vec3 overcast=mix(vec3(.15,.17,.22),vec3(.44,.48,.54),dayAmt);
+          overcast=mix(overcast,vec3(.24,.27,.33),rainAmt*.7);
+          overcast=mix(overcast,vec3(.025,.035,.07),nightAmt);
+          physical=mix(physical,overcast,cover*(.30+.28*rainAmt));
+          physical+=twilight(ray,height)*nightAmt*(1.-cover*.85);
+          air=mix(air,physical,real);
+        }
+        // Below the horizon: comic violet, or a neutral ground haze in Real.
+        vec3 below=mix(vec3(.26,.227,.446)*(1.-.68*night),
+          vec3(.30,.33,.38)*(.25+.75*smoothstep(-.25,.6,day.x)),real);
+        air=mix(air,below,1.-smoothstep(-.16,.012,height));
+        // Weather fog in the sky itself: the horizon dissolves into the
+        // same colour wash.frag fogs the city toward (horizon palette
+        // desaturated by cloud/fog, whitened by snow, lifted by flash),
+        // strongest in a thin layer at eye level and thinning overhead,
+        // so fog is a depth cue, not a grey wall behind the towers.
+        float fogAmt=clamp(weather.z*1.12+weather.x*.16+weather.y*.34,0.,1.);
+        if(fogAmt>.01){
+          float fDay=smoothstep(-.04,.38,day.x);
+          float fNight=1.-smoothstep(-.28,-.05,day.x);
+          vec3 fogCol=mix(vec3(.98,.52,.28),vec3(.74,.82,.90),fDay);
+          fogCol=mix(fogCol,vec3(.05,.08,.17),fNight);
+          float grey=dot(fogCol,vec3(.30,.55,.15));
+          fogCol=mix(fogCol,vec3(grey),clamp(.22*storm.y+.55*weather.z,0.,1.));
+          fogCol*=1.-.30*storm.y*(1.-.5*weather.z)*smoothstep(-.15,.3,day.x);
+          vec3 white=vec3(.30,.33,.40)+vec3(.52,.53,.52)*smoothstep(-.1,.5,day.x);
+          fogCol=mix(fogCol,white,clamp(weather.y,0.,1.)*.45);
+          fogCol=mix(fogCol,vec3(.72,.80,1.),clamp(storm.z,0.,1.)*.55);
+          float layer=exp(-max(ray.y,0.)*4.2);
+          float fogMix=fogAmt*(layer*.92+(1.-layer)*.14)*mix(.4,1.,real);
+          air=mix(air,fogCol,clamp(fogMix,0.,.96));
+        }
+        // Lightning sky illumination: blue-white, strongest at the
+        // horizon and under cloud, not a flat exposure lift. (The
+        // cloud-deck lighting above is Real-only; this reaches both
+        // styles, gentler in Comic.)
+        if(storm.z>.003){
+          float up2=clamp(ray.y,0.,1.);
+          air+=vec3(.45,.53,.78)*storm.z
+            *(.14+.60*exp(-up2*3.))*(.35+.65*storm.y)*mix(.4,1.,real);
+        }
+        // Ordered-ish dither at 1/255 breaks gradient banding in both styles.
+        air+=(skySeed(vec3(gl_FragCoord.xy,7.))-0.5)/255.;
         gl_FragColor=vec4(air,1.);
       }`,
     side:T.BackSide,depthWrite:false

@@ -4,8 +4,12 @@
 // rolls/flips/wall-climbs in the motor and acrobat remain untouched.
 export const shouldRoll = ({mode,speed,divePressed}) =>
   divePressed && (mode === 'ground' || mode === 'land') && speed > 3
-export const shouldFlip = ({mode,speed,clearance,jumpPressed,anchored}) =>
-  jumpPressed && mode === 'air' && !anchored && speed > 11 && clearance > 11
+// A flip only well clear of the swing that launched it: pressing jump
+// while anchored (or just after release) must never start one, or the
+// body pivots awkwardly around the rope's release point.
+export const shouldFlip = ({mode,speed,clearance,jumpPressed,anchored,releaseAge=Infinity,vy=0}) =>
+  jumpPressed && mode === 'air' && !anchored && releaseAge > .45 && vy < 2 &&
+  speed > 11 && clearance > 11
 export const crawlSpeed = input => 3.4*Math.min(1,Math.hypot(input.x||0,input.y||0))
 export function swingBank(anchor,position,velocity,tension) {
   if (!anchor) return {bank:0,lean:0}
@@ -13,13 +17,19 @@ export function swingBank(anchor,position,velocity,tension) {
   const dist = Math.max(1,Math.hypot(dx,dz))
   const side = (velocity.x*dz-velocity.z*dx)/dist
   return {
-    bank:Math.max(-.62,Math.min(.62,side*.028*(0.4+tension))),
-    lean:Math.max(-.45,Math.min(.55,-velocity.y*.012+tension*.22))
+    bank:Math.max(-.38,Math.min(.38,side*.018*(0.4+tension))),
+    lean:Math.max(-.25,Math.min(.35,-velocity.y*.008+tension*.14))
   }
 }
 
 export function createParkour(ctx,{motor}) {
   let roll = 0, flip = 0, crawl = null, prevDive = false, prevJump = false
+  let bankNow = 0, leanNow = 0, prevPos = null
+  function reset() {
+    roll = flip = 0; crawl = null; bankNow = leanNow = 0
+    const root = ctx.actor?.root
+    if (root) { root.rotation.x = 0; root.rotation.z = 0 }
+  }
   const nearby = []
   function ceilingAt(p) {
     const shapes = motor.geo.query(p.x-2,p.z-2,p.x+2,p.z+2,nearby,p.y+1.2,p.y+3.6)
@@ -34,6 +44,11 @@ export function createParkour(ctx,{motor}) {
   }
   function before(dt,input) {
     const action = motor.action, p = motor.position, v = motor.velocity
+    // A respawn/teleport (R, death, elevator) must not carry a crawl,
+    // roll or flip pose into the new spot: that left the character
+    // inverted after pressing R.
+    if (prevPos && Math.hypot(p.x-prevPos.x,p.y-prevPos.y,p.z-prevPos.z) > 60) reset()
+    prevPos = {x:p.x,y:p.y,z:p.z}
     const divePressed = !!input.dive && !prevDive
     const jumpPressed = !!(input.jumpDown || input.jump) && !prevJump
     prevDive = !!input.dive; prevJump = !!(input.jumpDown || input.jump)
@@ -55,7 +70,8 @@ export function createParkour(ctx,{motor}) {
       v.x += v.x/speed*2.4; v.z += v.z/speed*2.4
       input.dive = false
     } else if (shouldFlip({mode:action.mode,speed:v.length(),
-        clearance:action.clearance,jumpPressed,anchored:!!action.anchor})) {
+        clearance:action.clearance,jumpPressed,anchored:!!action.anchor,
+        releaseAge:action.releaseAge,vy:v.y})) {
       flip = 1
     } else if (input.grip && (action.mode === 'wall' || action.mode === 'air')) {
       const ceiling = ceilingAt(p)
@@ -100,19 +116,24 @@ export function createParkour(ctx,{motor}) {
       return
     }
     if (flip > 0) {
-      root.rotation.x = -(1-flip)*Math.PI*2
+      // Rotate about the body's centre, not the root at the feet:
+      // lift by h(1-cos) so the somersault turns in place.
+      const t = 1-flip, eased = t*t*(3-2*t), angle = -eased*Math.PI*2
+      root.rotation.x = angle
+      root.position.y += .85*(1-Math.cos(angle))
       return
     }
     const action = motor.action
-    if (action.anchor && action.mode === 'swing') {
-      const {bank,lean} = swingBank(action.anchor,motor.position,motor.velocity,action.tension)
-      root.rotation.z = bank
-      root.rotation.x = lean
-    } else {
-      root.rotation.z = 0
-      if (action.mode !== 'wall') root.rotation.x = 0
-    }
+    // Smoothed, gentler bank/lean: snapping the whole root to the raw
+    // values read as pivoting over a fixed point while swinging.
+    let bank = 0, lean = 0
+    if (action.anchor && action.mode === 'swing')
+      ({bank,lean} = swingBank(action.anchor,motor.position,motor.velocity,action.tension))
+    bankNow += (bank-bankNow)*.12
+    leanNow += (lean-leanNow)*.12
+    root.rotation.z = bankNow
+    root.rotation.x = leanNow
   }
-  return {before,after,frame,get crawling(){ return !!crawl },
+  return {before,after,frame,reset,get crawling(){ return !!crawl },
     get rolling(){ return roll > 0 },get flipping(){ return flip > 0 }}
 }

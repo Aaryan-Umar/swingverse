@@ -259,6 +259,9 @@ function realtime(ctx,game,wardrobe){
     cycleTraffic(){expansionSettings.cycle('traffic');sync()},
     cyclePeople(){expansionSettings.cycle('people');sync()},
     cycleStyle(){expansionSettings.cycle('style');sync()},
+    // The raised hood is baked into Spidermiles' figure when cut, so
+    // toggling saves the choice and reloads to re-cut him with it.
+    toggleHood(){expansionSettings.toggleHood();sync();location.reload()},
     togglePause(){
       // The course maker and a course's own cards hold the game until done.
       if(courses?.holds)return
@@ -416,6 +419,9 @@ function realtime(ctx,game,wardrobe){
       refresh=true
       return who
     },
+    get hood(){return expansionSettings.hoodUp},
+    toggleHood(){actions.toggleHood()},
+    rotate(angle){game.actor.root.rotation.y+=angle;game.motor.yaw+=angle;refresh=true},
     webs:webs.map(r=>({id:r.id,name:r.name,swatch:swatch(r)})),
     get web(){return wardrobe.web},
     dye(id){
@@ -617,7 +623,8 @@ function realtime(ctx,game,wardrobe){
     ui.sync({...state,sound:sound.on,music:sound.music,assist:assist.on,haptics:pulse.on,multiplayer:online.on,
       boundary:game.motor.action.boundary,quality:quality.mode,board:board.available,
       health:expansionSettings.health,weather:expansionSettings.weather,sky:expansionSettings.sky,
-      traffic:expansionSettings.traffic,people:expansionSettings.people,style:expansionSettings.style})
+      traffic:expansionSettings.traffic,people:expansionSettings.people,style:expansionSettings.style,
+      hood:expansionSettings.hoodUp})
     sound.update(game.listen())
     radio?.sync()
     pending=0;lastStep=prev=performance.now()

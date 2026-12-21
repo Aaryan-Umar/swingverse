@@ -25,6 +25,21 @@ const kinds={burst:0,lines:1,impact:2}
 // How strongly a run at its peak draws the speed lines.
 const PEAK=.8
 
+// Pure style gating (unit-tested): every printed/comic effect is scaled by
+// `comic` = 1-real, so Real style gets none of them. extra.y carries that
+// comic amount to the finish pass, whose impressionInk blue/red clone
+// (gesture.frag) must be gated on it: extra.x is flourish, extra.z is real.
+// press.z is the doubled-plate ghost gain; it is exactly 0 in Real.
+export function styleGains(gain,paint,real,fovPitch=0){
+  const comic=1-real
+  return {
+    tone:[gain.screen*paint*comic,gain.hatch*paint*comic,fovPitch,gain.rooms*paint],
+    grade:[gain.group*paint*comic,gain.rim*paint*comic,gain.glass*paint,gain.layers*paint*comic],
+    press:[gain.ink*comic,gain.plates*comic,gain.ghost*comic,gain.glow*(1-.45*real)],
+    extra:[gain.flourish*paint*comic,comic,real,0]
+  }
+}
+
 export function look(ctx){
   const {u,camera}=ctx
   const gain={...levels[2]}
@@ -78,7 +93,7 @@ export function look(ctx){
   // allocated and nothing is drawn while no accent is live.
   function flourish(kind,position,strength=1){
     const mark=marks[kinds[kind]]
-    if(!mark||!(strength>0)||gain.flourish<=0)return
+    if(!mark||!(strength>0)||gain.flourish<=0||(u.real?.value??0)>=.5)return
     if(position)mark.at.copy(position)
     else camera.getWorldDirection(mark.at).multiplyScalar(30).add(camera.position)
     mark.start=u.time.value
@@ -114,7 +129,7 @@ export function look(ctx){
       const mark=marks[1]
       mark.at.copy(a.velocity).normalize().multiplyScalar(60).add(camera.position)
       mark.start=u.time.value
-      mark.power=sweep
+      mark.power=sweep*(1-(u.real?.value??0))
     }
     was=a.mode
     fall=a.mode==='swing'?0:Math.max(0,-a.velocity.y)*.6+speed*.4
@@ -135,16 +150,17 @@ export function look(ctx){
     if(dt>0)watch(dt)
     const fov=2*Math.tan(camera.fov*Math.PI/360)
     const real=u.real?.value??0
-    tone.value.set(gain.screen*paint*(1-real),gain.hatch*paint*(1-real),fov*pitch,gain.rooms*paint)
-    grade.value.set(gain.group*paint*(1-real),gain.rim*paint*(1-real),gain.glass*paint,gain.layers*paint*(1-real))
-    press.value.set(gain.ink*(1-real),gain.plates*(1-real),gain.ghost*(1-real),gain.glow)
-    extra.value.set(gain.flourish*paint*(1-real),0,0,0)
+    const gains=styleGains(gain,paint,real,fov*pitch)
+    tone.value.set(...gains.tone)
+    grade.value.set(...gains.grade)
+    press.value.set(...gains.press)
+    extra.value.set(...gains.extra)
     mist.value.set(gain.layers*paint,u.dusk?.value??0)
     for(const mark of marks){
       const age=(t-mark.start)/mark.life
       const live=age>=0&&age<1
       mark.uniform.value.z=live?age:1
-      mark.uniform.value.w=live?mark.power*gain.flourish*paint:0
+      mark.uniform.value.w=live?mark.power*gain.flourish*paint*(1-real):0
       if(live)place(mark)
     }
   })

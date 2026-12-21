@@ -2,12 +2,24 @@
 // trim, worn under the same jacket/hoodie as everyone else. He reuses the
 // base rig (see game/play.js, which clones it before Rook is cut), so no
 // extra model pack is needed. Cosmetic only: same movement as the rest.
-import {V, PI, TAU, abs, max, min, mix, smooth, sin, cos, CLOTH} from '../atelier.js'
+//
+// The hood can be worn up over the mask (expansion/settings.js, `hood`).
+// Geometry is baked when the figure is cut, so the setting is read here,
+// at cut time: toggling it needs the figure re-cut (or the page reloaded)
+// before it shows. Figures cut in the worker have no localStorage and
+// always come out hood-down; the player's own figure is cut on the page.
+import {V, PI, TAU, abs, max, min, mix, smooth, sin, cos, CLOTH, JACKET, HOOD} from '../atelier.js'
 import {skull} from './scalp.js'
 import {portrait} from './spidermiles-features.js'
+import {expansionSettings} from '../../expansion/settings.js'
 
 const skin = 0x0b0b10
 const black = 0x111118, deep = 0x07070b, sheen = 0x23232e, red = 0xc8102e
+// The raised hood is painted in the first outfit's keys, like the tailor's
+// garments, so the wardrobe recolours it with the outfit: shell in the
+// jacket key (JACKET group, no part), rim and lining in the lining key
+// (HOOD group, no part). See paintFor in wardrobe.js.
+const jacketKey = 0x21213f, liningKey = 0xed3523
 const blend = (a, b, t) => [16,8,0].reduce((c,k) => c | Math.round(mix(a>>k&255,b>>k&255,t))<<k, 0)
 const at = (a,e) => V(sin(a)*cos(e),sin(e),cos(a)*cos(e))
 const centre = V(0,1628,6)
@@ -40,10 +52,65 @@ function shaped(table) {
   return {...table, vertex: i => { const p = table.vertex(i); face(p,n,w); return p }}
 }
 
+// The raised hood: a loose shell over the mask, open around the lenses,
+// flaring to the shoulders at the back, with the lining showing as a band
+// inside the opening and a rolled rim round it. Azimuth 0 is the front
+// (+Z); the opening's sides sit just outside the lenses (a = +-1.02) and
+// its brow edge above them (e = .60, the lenses centre near e = -.08).
+// Low at the back it blends toward the neck so a turned head does not
+// tear it off the shoulders. The jacket's folded hood stays behind the
+// neck underneath it; nothing here can take that geometry away.
+export function hoodShell(table) {
+  const {put, panel, cord} = table
+  const head = skull(shaped(table), centre)
+  const shell = (a,e,lift) => head.surface(at(a,e),lift)
+  const weights = e => {
+    const t = .55*smooth(-.35,-1.1,e)
+    return t ? ['head',1-t,'neck',t] : 'head'
+  }
+  const lift = e => 17+13*smooth(.25,-.9,e)
+  // Sides and back, from the shoulders up over the crown.
+  panel(72,30,(u,v) => {
+    const a = mix(1.02,TAU-1.02,u)
+    const back = smooth(.8,2.2,abs(a-PI) < PI ? PI-abs(a-PI) : 0)
+    const e = mix(mix(-.78,-1.18,back),1.44,Math.pow(v,.9))
+    const col = blend(jacketKey,0x2c2c52,.35*smooth(.55,1,v))
+    return put(shell(a,e,lift(e)+3*sin(PI*v)),weights(e),col,JACKET,[10*u,3*v],[3,a])
+  })
+  // The brow band across the forehead, above the lenses.
+  panel(48,12,(u,v) => {
+    const a = mix(-1.28,1.28,u)
+    const e = mix(.60,1.44,Math.pow(v,.85))
+    return put(shell(a,e,18+4*v),'head',blend(jacketKey,0x2c2c52,.4*v),JACKET,[8*u,v],[3,a])
+  })
+  // Lining inside the opening: a band down each side and under the brow,
+  // a little inside the shell so it reads as the hood's inside face.
+  for (const side of [-1,1]) {
+    panel(4,20,(u,v) => {
+      const a = side*mix(.88,1.05,u)
+      const e = mix(-.72,.62,v)
+      return put(shell(a,e,lift(e)-4.5),weights(e),liningKey,HOOD,[u,3*v],[2,a])
+    },{reverse:side<0})
+  }
+  panel(48,3,(u,v) => {
+    const a = mix(-1.28,1.28,u)
+    const e = mix(.50,.64,v)
+    return put(shell(a,e,15),'head',liningKey,HOOD,[8*u,v],[2,a])
+  })
+  // The rolled rim round the opening, up one side, across the brow and
+  // down the other.
+  const rim = []
+  for (let i = 0; i <= 14; i++) rim.push(shell(1.02,mix(-.78,.60,i/14),lift(mix(-.78,.60,i/14))+1))
+  for (let i = 1; i < 24; i++) rim.push(shell(mix(1.02,-1.02,i/24),.60,19))
+  for (let i = 0; i <= 14; i++) rim.push(shell(-1.02,mix(.60,-.78,i/14),lift(mix(.60,-.78,i/14))+1))
+  cord(rim,[5,5],'head',liningKey,HOOD,{n:7,flat:.55})
+}
+
 // The mask shell in place of hair: sides, back and crown in black cloth,
 // leaving the front of the face to the painted lenses. Faint red web seams
-// run over it. The jacket's hood still sits behind the neck.
-function hair(table) {
+// run over it. The jacket's hood still sits behind the neck, unless the
+// hood is worn up, when the raised shell goes over the mask as well.
+function hair(table, up = expansionSettings.hoodUp) {
   const {put, panel, cord} = table
   const head = skull(shaped(table), centre)
   const shell = (a,e,lift=3.6) => head.surface(at(a,e),lift)
@@ -76,6 +143,7 @@ function hair(table) {
     for (let i=0;i<=16;i++) pts.push(shell(a,mix(-.55,1.34,i/16),5.1))
     cord(pts,[.5,.5],'head',red,CLOTH,{n:5,flat:.45})
   }
+  if (up) hoodShell(table)
 }
 
-export const look = {face, hair, skin, portrait, accent:red, height:.985}
+export const look = {face, hair, skin, portrait, accent:red, height:.985, hood:hoodShell}

@@ -27,10 +27,10 @@ test('the card reads: Resume, the six tiles, the settings, then the stub with Ge
   assert(at('class="settings"') < at('<footer class="stub">'))
   assert(at('<footer class="stub">') < at('class="news"'))
   assert(html.trimEnd().endsWith('</small></footer>'))
-  // The tiles' names, in order: Account (once Character), Multiplayer, the
+  // The tiles' names, in order: Customizer (once Account), Multiplayer, the
   // Leaderboard, Map (once the course list), Controls and Restart.
   const tiles = between(html,'class="actions"','class="actions make"')
-  assert.deepEqual([...tiles.matchAll(/<span>([^<]+)<\/span>/g)].map(m=>m[1]),['Account','Multiplayer','Leaderboard','Map','Controls','Restart'])
+  assert.deepEqual([...tiles.matchAll(/<span>([^<]+)<\/span>/g)].map(m=>m[1]),['Customizer','Multiplayer','Leaderboard','Map','Controls','Restart'])
   // Restart and the Leaderboard have their keys.
   assert.match(tiles,/data-do="reset"[^>]*aria-keyshortcuts="R"[\s\S]*<span>Restart<\/span><kbd>R<\/kbd>/)
   assert.match(tiles,/data-do="board"[^>]*aria-keyshortcuts="Tab"[\s\S]*<span>Leaderboard<\/span><kbd>Tab<\/kbd>/)
@@ -113,11 +113,11 @@ test('each setting shows only to the players it is for, where the device can do 
   assert.equal(SETTINGS.at(-1).do,'toggleMusic')
   // What each player is offered with everything the device can do.
   const shown = (mode, device) => SETTINGS.filter(s=>offered(s,mode,device)).map(s=>s.name)
-  assert.deepEqual(shown('touch',everything),['Sound','Sky','Weather','Health','Graphics','Auto cam','Vibrate','Traffic','People','Style','Radio'])
-  assert.deepEqual(shown('touch',{pulse:false, fullscreen:true}),['Sound','Sky','Weather','Health','Graphics','Auto cam','Traffic','People','Style','Radio'])
-  assert.deepEqual(shown('keys',{...everything, rumble:true}),['Sound','Sky','Weather','Health','Graphics','Auto cam','Fullscreen','Traffic','People','Style','Radio'])
-  assert.deepEqual(shown('controller',{...everything, rumble:true}),['Sound','Sky','Weather','Health','Graphics','Auto cam','Vibrate','Fullscreen','Traffic','People','Style','Radio'])
-  assert.deepEqual(shown('controller',{...everything, rumble:false}),['Sound','Sky','Weather','Health','Graphics','Auto cam','Fullscreen','Traffic','People','Style','Radio'])
+  assert.deepEqual(shown('touch',everything),['Sound','Sky','Weather','Health','Graphics','Auto cam','Vibrate','Traffic','People','Style','Hood','Radio'])
+  assert.deepEqual(shown('touch',{pulse:false, fullscreen:true}),['Sound','Sky','Weather','Health','Graphics','Auto cam','Traffic','People','Style','Hood','Radio'])
+  assert.deepEqual(shown('keys',{...everything, rumble:true}),['Sound','Sky','Weather','Health','Graphics','Auto cam','Fullscreen','Traffic','People','Style','Hood','Radio'])
+  assert.deepEqual(shown('controller',{...everything, rumble:true}),['Sound','Sky','Weather','Health','Graphics','Auto cam','Vibrate','Fullscreen','Traffic','People','Style','Hood','Radio'])
+  assert.deepEqual(shown('controller',{...everything, rumble:false}),['Sound','Sky','Weather','Health','Graphics','Auto cam','Fullscreen','Traffic','People','Style','Hood','Radio'])
   // The card starts as the first player sees it.
   const hidden = (card, name) => new RegExp('data-do="'+name+'"[^>]* hidden>').test(card)
   const keys = markup({state:{}, device:everything, mode:'keys'})

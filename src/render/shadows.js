@@ -15,11 +15,16 @@ uniform float solar_skew;
 
 float solar_pcf(highp sampler2DShadow depthMap, vec3 p, float radius) {
   if (solar_low) return texture(depthMap,p);
+  // Same four taps as before (no extra cost at any quality tier), but on a
+  // grid rotated ~26.6 degrees: an axis-aligned 2x2 box aliases along
+  // diagonal shadow edges, the rotated kernel is near-isotropic and reads
+  // noticeably smoother on eaves and street furniture.
   vec2 r=vec2(radius)/vec2(textureSize(depthMap,0));
-  return .25*(texture(depthMap,p+vec3( r.x, r.y,0.))+
-              texture(depthMap,p+vec3(-r.x, r.y,0.))+
-              texture(depthMap,p+vec3( r.x,-r.y,0.))+
-              texture(depthMap,p+vec3(-r.x,-r.y,0.)));
+  vec2 a=vec2(.8944,.4472)*r, b=vec2(-.4472,.8944)*r;
+  return .25*(texture(depthMap,p+vec3( a,0.))+
+              texture(depthMap,p+vec3(-a,0.))+
+              texture(depthMap,p+vec3( b,0.))+
+              texture(depthMap,p+vec3(-b,0.)));
 }
 
 vec3 solar_project(vec3 q, vec3 offset, vec4 eye, vec3 scale) {
@@ -78,19 +83,19 @@ float sunlit(vec3 wp, vec3 worldNormal, out float sky) {
   vec3 p=solar_project(q,offset,solar_roofsEye,solar_roofsScale);
   float edge=solar_edge(p);
   float value=1.;
-  if (edge<1. && p.z>0. && p.z<1.) value=solar_pcf(solar_roofs,p,.39);
+  if (edge<1. && p.z>0. && p.z<1.) value=solar_pcf(solar_roofs,p,.5);
   if (edge>0. && solar_expanded) {
     p=solar_project(q,offset,solar_coreEye,solar_coreScale);
     float fringe=solar_edge(p);
     if (fringe<1. && p.z>0. && p.z<1.)
-      value=mix(value,solar_pcf(solar_core,p,.33),edge);
+      value=mix(value,solar_pcf(solar_core,p,.42),edge);
     edge*=fringe;
   }
   if (edge>0.) {
     p=solar_project(q,offset,solar_cityEye,solar_cityScale);
     float outer=solar_edge(p);
     if (outer<1. && p.z>0. && p.z<1.)
-      value=mix(value,mix(solar_pcf(solar_city,p,.33),1.,outer),edge);
+      value=mix(value,mix(solar_pcf(solar_city,p,.42),1.,outer),edge);
   }
   sky=value;
   if (solar_active>1) {

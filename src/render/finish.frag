@@ -271,7 +271,9 @@ void main(){
     work+=figure*orange*vec3(.064,.012,.0);
   }
   work=edgeActor(work,p,z);
-  work=impressionInk(work,p,q,dots,grain);
+  // The blue/red silhouette clone is a comic-print effect: extra.y is
+  // the comic amount, exactly 0 in Real style.
+  if(extra.y>.001)work=impressionInk(work,p,q,dots,grain);
   if(extra.x>.001)work=flourishes(work,p,grain);
   col=mix(col,work,paint);
   gl_FragColor=vec4(filmic(max(col,vec3(0.))),1.);

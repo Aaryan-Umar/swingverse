@@ -62,6 +62,7 @@ export const SETTINGS = [
     show:s=>({value:title(s.people||'full'), icon:'people'})},
   {do:'cycleStyle', name:'Style', label:'Graphics style', choice:true,
     show:s=>({value:title(s.style||'real'), icon:'gauge'})},
+  {do:'toggleHood', name:'Hood', label:'Hood up or down', show:onOff('hood','sun','moon')},
   {do:'toggleMusic', name:'Radio', label:'Radio', show:onOff('music','radio','quiet')}
 ]
 
@@ -93,7 +94,7 @@ export function markup({signup=false, state={}, device={}, mode='keys'}={}) {
           ${button('resume','Resume','play','Esc')}
         </header>
         <div class="actions" role="group" aria-label="Menu">
-          ${tile('entry','Account','swatch')}
+          ${tile('entry','Customizer','swatch')}
           ${tile('crowd','Multiplayer','people')}
           ${button('board','Leaderboard','trophy','Tab')}
           ${tile('map','Map','map')}

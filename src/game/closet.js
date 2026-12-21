@@ -56,20 +56,23 @@ export function closet({store = browser, best = ()=>null} = {}) {
   try { fastest = best() } catch { /* No record to read. */ }
   for (const w of earned(fastest)) won.add(w)
   let line = web(saved.rope) || plain, dyed = !!saved.rope
-  let who = person(saved.person) || rook
+  // Spidermiles is who a fresh player starts as; anyone picked stays picked.
+  const fallback = person('spidermiles') || rook
+  let who = person(saved.person) || fallback
   // Each person has an outfit of their own, worn until the player picks one;
   // a picked outfit then stays on whoever plays.
   const own = p => { const set = outfit(p.outfit); return set && open(set,won) ? set : dusk }
   let worn = outfit(saved.outfit)
   let picked = !!worn && open(worn,won)
   if (!picked) worn = own(who)
-  // Rook is not written down, so a record from before people stays the same;
-  // nor is an outfit or a rope color nobody picked.
+  // The default person is not written down, so a record from before people
+  // stays the same; anyone else picked (Rook included) is, so they stick.
+  // Nor is an outfit or a rope color nobody picked.
   const keep = () => {
     const record = {won:[...won]}
     if (picked) record.outfit = worn.id
     if (dyed) record.rope = line.id
-    if (who !== rook) record.person = who.id
+    if (who !== fallback) record.person = who.id
     try { store.set(closetKey,JSON.stringify(record)) } catch { /* This page only. */ }
   }
   // Write back only what this browser has learnt since: no key for a player

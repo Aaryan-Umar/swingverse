@@ -105,9 +105,9 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     if (set === worn) return
     const pigment = actor.geometry.getAttribute('pigment')
     cut ??= pigment.array.slice()
-    dress(pigment.array,cut,actor.userData.parts,set)
+    dress(pigment.array,cut,actor.userData.parts,set,actor.geometry.getAttribute('position').array)
     const own = actor.userData.accent
-    if (own) for (const i of own.at) pigment.array.set(own.own,i)
+    if (own && !set.suit) for (const i of own.at) pigment.array.set(own.own,i)
     pigment.needsUpdate = true
     if (set.trousers !== worn.trousers) redye(uniforms.twill.value,set)
     worn = set

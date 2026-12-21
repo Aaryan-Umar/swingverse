@@ -61,7 +61,7 @@ export function strand(geo,body,p,v,action) {
     // A moving anchor (the helicopter's skids) wins when the throw is
     // aimed at it; otherwise buildings keep priority.
     const moving = geo.swingAnchor?.(origin,aim,v)
-    if (moving && (!anchor || moving.dot > .55 && moving.dist < 100)) anchor = moving.point
+    if (moving && (!anchor || moving.dot > .45 && moving.dist < 210)) anchor = moving.point
     if (!anchor) {
       delay = .065
       return false

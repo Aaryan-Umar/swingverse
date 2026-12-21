@@ -207,7 +207,11 @@ const outputs={
   production:'build',
   test:'test',
   capture:'capture',
-  edge:'edge'
+  edge:'edge',
+  // Plain static hosting (a local folder, GitHub Pages, itch.io): no Worker,
+  // so the scene blocks are served as ordinary files instead of encrypted
+  // POST responses only the Worker can produce.
+  static:'static'
 }
 
 export default defineConfig(({command,mode})=>{
@@ -244,7 +248,7 @@ export default defineConfig(({command,mode})=>{
     envDir:false,
     publicDir:false,
     define:{
-      __SCENE_PARTS__:JSON.stringify(parts),__PEOPLE__:JSON.stringify(people),__CAPTURE__:capture,__EDGE__:!capture,
+      __SCENE_PARTS__:JSON.stringify(parts),__PEOPLE__:JSON.stringify(people),__CAPTURE__:capture,__EDGE__:!(capture||target==='static'),
       // Where the game lives and what it is called, for the race's share card.
       __SITE__:JSON.stringify({origin:site.origin,title:site.title}),
       // Origin allowed to report play counts, e.g. https://example.com. Empty disables it.

@@ -6,6 +6,10 @@ test('contextual roll and flip triggers', () => {
   assert.equal(shouldRoll({mode:'air',speed:8,divePressed:true}),false)
   assert.equal(shouldFlip({mode:'air',speed:20,clearance:30,jumpPressed:true,anchored:false}),true)
   assert.equal(shouldFlip({mode:'air',speed:20,clearance:30,jumpPressed:true,anchored:true}),false)
+  // Jump pressed during/just after a swing never flips (awkward pivot).
+  assert.equal(shouldFlip({mode:'swing',speed:20,clearance:30,jumpPressed:true,anchored:true,releaseAge:0}),false)
+  assert.equal(shouldFlip({mode:'air',speed:20,clearance:30,jumpPressed:true,anchored:false,releaseAge:.2}),false)
+  assert.equal(shouldFlip({mode:'air',speed:20,clearance:30,jumpPressed:true,anchored:false,releaseAge:1,vy:-4}),true)
   assert.ok(crawlSpeed({x:1,y:0}) > 3)
 })
 test('swing bank follows lateral velocity and tension', () => {

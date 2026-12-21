@@ -16,10 +16,10 @@ test('the land mask answers inside and out',() => {
   assert.ok(!land(-50,10) && !land(1200,10))
 })
 
-test('the map is Manhattan, and the address does not change it',() => {
-  assert.equal(chosenMap(''),'manhattan')
-  assert.equal(chosenMap('?map=sunset'),'manhattan')
-  assert.equal(chosenMap('?map=atlantis'),'manhattan')
+test('the map defaults to Sunset City, and the address does not change it',() => {
+  assert.equal(chosenMap(''),'sunset')
+  assert.equal(chosenMap('?map=manhattan'),'sunset')
+  assert.equal(chosenMap('?map=atlantis'),'sunset')
 })
 
 test('a tile builds into three geometries and collision boxes on its footprints',() => {

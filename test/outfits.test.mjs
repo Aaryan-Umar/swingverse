@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {register} from 'node:module'
 import {fileURLToPath} from 'node:url'
 import {readFileSync} from 'node:fs'
-import {outfits,outfit,dusk,slots,tailoring,dress,restain,garment,COAT,SHOE,CUFF,NONE} from '../src/player/wardrobe.js'
+import {outfits,outfit,dusk,slots,tailoring,dress,restain,garment,spiderCoverage,webCoverage,COAT,SHOE,CUFF,NONE} from '../src/player/wardrobe.js'
 import {closet,closetKey,earned,parse,goldTime,asks} from '../src/game/closet.js'
 
 import {webs,web,white,plain,swatch} from '../src/game/fiber/webs.js'
@@ -18,7 +18,7 @@ const INK=1,METAL=2,JACKET=9,HOOD=10,FACE=6
 const unit=hex=>[(hex>>16)/255,(hex>>8&255)/255,(hex&255)/255]
 
 test('every outfit defines every garment, under a unique id and a name',()=>{
-  assert.ok(outfits.length>=5&&outfits.length<=8)
+  assert.ok(outfits.length>=13,'the jackets, Miles and six suits')
   assert.equal(new Set(outfits.map(o=>o.id)).size,outfits.length)
   for(const o of outfits){
     assert.match(o.name,/^[A-Z][a-z]+$/)
@@ -64,13 +64,17 @@ test('an outfit moves the garments and leaves skin, ink, metal and the small det
   for(const o of outfits.slice(1)){
     const paint=tailoring(o)
     const shell=paint(COAT,JACKET,unit(0x21213f))
-    // The key colour lands on the outfit's own, within rounding.
-    unit(o.jacket).forEach((v,i)=>assert.ok(Math.abs(shell[i]-v)<.01,o.id+' jacket'))
-    unit(o.shoes).forEach((v,i)=>assert.ok(Math.abs(paint(SHOE,0,unit(0xf44828))[i]-v)<.01,o.id+' shoes'))
+    // The key colour lands on the outfit's own, within rounding: a suit's
+    // sleeves are its arms colour, its boots toned from the shoe leather.
+    unit(o.suit?o.suit.arms:o.jacket).forEach((v,i)=>assert.ok(Math.abs(shell[i]-v)<.01,o.id+' jacket'))
+    if(!o.suit)unit(o.shoes).forEach((v,i)=>assert.ok(Math.abs(paint(SHOE,0,unit(0xf44828))[i]-v)<.01,o.id+' shoes'))
+    else assert.ok(paint(SHOE,0,unit(0xf44828)).every(v=>Number.isFinite(v)&&v>=0),o.id+' boots')
     for(const c of [0x9f1a26,0x777498,0x2c102b,0xff8452])
       for(const kind of [JACKET,HOOD])for(const v of paint(COAT,kind,unit(c))??[0])assert.ok(Number.isFinite(v)&&v>=0,o.id)
-    // Ink lines stay ink.
-    assert.equal(paint(COAT,INK,unit(0x0c0b1a)),null)
+    // Ink lines stay ink on a jacket; on a suit the seams take the web colour.
+    if(o.suit)unit(o.suit.web??0x23232c).forEach((v,i)=>
+      assert.ok(Math.abs(paint(COAT,INK,unit(0x0c0b1a))[i]-v)<.01,o.id+' seams'))
+    else assert.equal(paint(COAT,INK,unit(0x0c0b1a)),null)
   }
 })
 
@@ -93,8 +97,9 @@ function storage(initial={}){
   return {data,get:k=>k in data?data[k]:null,set:(k,v)=>{data[k]=String(v)}}
 }
 const goldSet=outfits.find(o=>o.unlock==='gold'),finishSet=outfits.find(o=>o.unlock==='finish')
-// What a new player wears: Rook's own outfit.
-const start=outfit(rook.outfit)
+// What a new player wears: Spidermiles, the default person, in his own outfit.
+const miles=person('spidermiles')
+const start=outfit(miles.outfit)
 const free=outfits.find(o=>!o.unlock&&o!==start)
 
 test('without a finish, the locked sets stay locked and say what they ask',()=>{
@@ -253,7 +258,7 @@ test('rope colors: white first, blue by default, each named, kept with the outfi
   assert.match(html,/data-web="gold" aria-pressed="true"/)
 })
 
-test('people: Rook first and by default, each named and kept with the outfit, never written for Rook',()=>{
+test('people: Rook first, Spidermiles by default, each named and kept, default never written',()=>{
   assert.equal(people[0],rook)
   assert.equal(rook.id,'rook')
   assert.ok(!rook.look,'Rook comes with the scene, not a pack of their own')
@@ -266,8 +271,9 @@ test('people: Rook first and by default, each named and kept with the outfit, ne
   }
   const store=storage()
   const c=closet({store})
-  assert.equal(c.person,rook)
-  assert.equal(c.cast('rook'),rook)
+  assert.equal(c.person,miles)
+  assert.equal(miles.name,'Spidermiles')
+  assert.equal(c.cast('spidermiles'),miles)
   assert.deepEqual(store.data,{})
   const other=people[1]
   assert.equal(c.cast(other.id),other)
@@ -275,8 +281,11 @@ test('people: Rook first and by default, each named and kept with the outfit, ne
   assert.equal(JSON.parse(store.data[closetKey]).person,other.id)
   assert.equal(closet({store}).person,other)
   c.cast('rook')
+  assert.equal(JSON.parse(store.data[closetKey]).person,'rook','an explicit Rook pick sticks')
+  assert.equal(closet({store}).person,rook)
+  c.cast('spidermiles')
   assert.equal(JSON.parse(store.data[closetKey]).person,undefined)
-  assert.equal(closet({store:storage({[closetKey]:'{"person":"nobody"}'})}).person,rook)
+  assert.equal(closet({store:storage({[closetKey]:'{"person":"nobody"}'})}).person,miles)
   assert.deepEqual(parse('{"person":"'+other.id+'"}'),{outfit:null,rope:null,won:[],person:other.id})
   const html=personMarkup(people,other.id)
   assert.equal((html.match(/data-person=/g)||[]).length,people.length)
@@ -298,7 +307,7 @@ test('people: each wears their own outfit until the player picks one, then the p
   for(const p of people){
     assert.ok(outfit(p.outfit)&&!outfit(p.outfit).unlock,p.id+' wears an open outfit of their own')
   }
-  assert.equal(rook.outfit,'tide','a new player starts in Tide')
+  assert.equal(miles.outfit,'miles','a new player starts as Spidermiles in Miles')
   const store=storage()
   const c=closet({store})
   assert.equal(c.worn,start)
@@ -308,6 +317,8 @@ test('people: each wears their own outfit until the player picks one, then the p
   assert.equal(JSON.parse(store.data[closetKey]).outfit,undefined,'nothing picked, nothing written')
   assert.equal(closet({store}).worn,outfit(other.outfit))
   c.cast('rook')
+  assert.equal(c.worn,outfit(rook.outfit))
+  c.cast('spidermiles')
   assert.equal(c.worn,start)
   // Picking the outfit a person already wears still counts as a pick.
   c.choose(start.id)
@@ -326,4 +337,120 @@ test('the look a record carries names the people, outfits and ropes the game has
   assert.deepEqual(looks.rope,webs.map(r=>r.id))
   assert.deepEqual(lookOf({person:people[2],worn:outfits[0],web:webs[1]}),
     {person:people[2].id,outfit:outfits[0].id,rope:webs[1].id})
+})
+
+const PRINT=11,DENIM=8,HAND=7
+const suits=outfits.filter(o=>o.suit)
+// Dress synthetic vertices: [part,kind,colour,posMm] in, colours and kinds out.
+function dressed(set,verts,withPos=true){
+  const source=Float32Array.from(verts.flatMap(([,kind,hex])=>[...unit(hex),kind]))
+  const parts=Uint8Array.from(verts.map(v=>v[0]))
+  const positions=withPos?Float32Array.from(verts.flatMap(v=>v[3].map(n=>n/1000))):null
+  const target=source.slice()
+  dress(target,source,parts,set,positions)
+  return verts.map((_,i)=>({rgb:[target[4*i],target[4*i+1],target[4*i+2]],kind:target[4*i+3]}))
+}
+const near=(rgb,hex,what)=>unit(hex).forEach((v,i)=>
+  assert.ok(Math.abs(rgb[i]-v)<.03,what+' channel '+i+': '+rgb+' vs '+hex.toString(16)))
+
+test('the six suits are open like Miles, distinct, and fully specified',()=>{
+  assert.deepEqual(suits.map(o=>o.id),
+    ['homecoming','upgraded','across','iron','classic','symbiote'])
+  const c=closet({store:storage()})
+  for(const o of suits){
+    assert.equal(o.unlock,undefined,o.id+' is open')
+    assert.deepEqual(c.choose(o.id),{set:o},o.id+' can be worn at once')
+    for(const field of ['arms','side','emblem','back','gloves','hood'])
+      assert.ok(Number.isInteger(o.suit[field]),o.id+' '+field)
+    assert.ok(o.suit.web===null||Number.isInteger(o.suit.web),o.id+' web')
+    assert.ok(o.suit.stripe===null||Number.isInteger(o.suit.stripe),o.id+' stripe')
+  }
+  // No two sets share a trousers colour: the leg cloth repaints on change.
+  assert.equal(new Set(outfits.map(o=>o.trousers)).size,outfits.length)
+  // Distinct colour stories, not one suit recoloured.
+  const story=o=>[o.jacket,o.suit.side,o.suit.web,o.suit.emblem,o.suit.back].join()
+  assert.equal(new Set(suits.map(story)).size,suits.length)
+  const byId=id=>outfit(id)
+  assert.equal(byId('homecoming').suit.side,byId('homecoming').trousers,'blue sides and legs')
+  assert.equal(byId('upgraded').suit.arms,byId('upgraded').suit.side,'black arms and sides')
+  assert.ok(byId('across').suit.legWeb&&byId('across').suit.web!==null,'red webbing to the legs')
+  assert.ok(byId('iron').suit.metallic,'iron is metallic')
+  assert.equal(byId('classic').suit.back,byId('classic').jacket,'a red spider on the back')
+  assert.equal(byId('symbiote').suit.web,null,'no webbing on the symbiote')
+  assert.ok(byId('symbiote').suit.scale>1,'one large white spider')
+})
+
+test('a spider and webbing, as coverage',()=>{
+  assert.equal(spiderCoverage(0,0),1)
+  assert.ok(spiderCoverage(88,50)>.8,'a leg tip')
+  assert.equal(spiderCoverage(-88,50),spiderCoverage(88,50),'symmetric')
+  assert.equal(spiderCoverage(220,0),0)
+  assert.ok(spiderCoverage(107,-133,1.45)>.8&&spiderCoverage(107,-133,1)===0,'scale grows it')
+  assert.equal(webCoverage(29,0),1,'on a line')
+  assert.equal(webCoverage(0,0),0,'between lines')
+})
+
+test('a suit paints torso, sides, arms, legs, gloves and boots, with spiders',()=>{
+  for(const o of suits){
+    const [chest,back,side,sleeve,hand,leg,cuff]=dressed(o,[
+      [COAT,PRINT,0x21213f,[0,1290,140]],
+      [COAT,PRINT,0x21213f,[0,1275,-140]],
+      [COAT,PRINT,0x21213f,[175,1150,0]],
+      [COAT,JACKET,0x21213f,[420,1120,0]],
+      [NONE,HAND,0xb95841,[560,1010,40]],
+      [NONE,DENIM,0x312e54,[95,600,60]],
+      [CUFF,0,0x333359,[95,210,50]],
+    ])
+    near(chest.rgb,o.suit.emblem,o.id+' chest spider')
+    near(back.rgb,o.suit.back,o.id+' back spider')
+    near(side.rgb,o.suit.side,o.id+' side')
+    // A sleeve may carry webbing over the arms colour, never another hue family.
+    assert.ok(sleeve.rgb.every(v=>Number.isFinite(v)&&v>=0),o.id+' sleeve')
+    near(hand.rgb,o.suit.gloves,o.id+' gloves')
+    near(leg.rgb,o.trousers,o.id+' legs')
+    near(cuff.rgb,o.trousers,o.id+' cuff')
+    // The print's bird is not sampled over a suit.
+    assert.equal(chest.kind,o.suit.metallic?METAL:JACKET,o.id+' torso group')
+  }
+  // Webbing crosses the torso where the suit has it, and not where it has none.
+  const across=outfit('across')
+  const [on,off]=dressed(across,[
+    [COAT,PRINT,0x21213f,[0,1045,140]],[COAT,PRINT,0x21213f,[0,1074,140]]])
+  assert.ok(on.rgb[0]>.55&&off.rgb[0]<.15,'red web on black: '+on.rgb+' / '+off.rgb)
+  const [plain]=dressed(outfit('symbiote'),[[COAT,PRINT,0x21213f,[0,1045,140]]])
+  assert.ok(Math.max(...plain.rgb)<.12,'the symbiote stays plain black')
+  // Without positions a suit still colour-blocks; only the pattern waits.
+  const [flat]=dressed(across,[[COAT,PRINT,0x21213f,[0,1290,140]]],false)
+  near(flat.rgb,across.jacket,'no positions, torso colour')
+  assert.equal(flat.kind,JACKET)
+})
+
+test('Miles wears a red spider on his back instead of the print',()=>{
+  const milesSet=outfit('miles')
+  const [back,front]=dressed(milesSet,[
+    [COAT,PRINT,0x21213f,[0,1275,-140]],[COAT,PRINT,0x21213f,[0,1275,140]]])
+  near(back.rgb,0xd90429,'back spider')
+  assert.equal(back.kind,JACKET,'the bird is not sampled')
+  near(front.rgb,milesSet.jacket,'the front stays the black jacket')
+  // Other jackets keep their print group, and Dusk restores everything.
+  const [tideBack]=dressed(outfit('tide'),[[COAT,PRINT,0x21213f,[0,1275,-140]]])
+  assert.equal(tideBack.kind,PRINT)
+})
+
+test('suit legs: webbing and stripe painted into the cloth, banded or whole',()=>{
+  const canvas=()=>{const px=new Uint8ClampedArray(1024*1024*4)
+    for(let i=0;i<px.length;i+=4){px[i]=0x33;px[i+1]=0x33;px[i+2]=0x59;px[i+3]=255}return px}
+  const at=(px,x,y)=>[px[(y*1024+x)*4],px[(y*1024+x)*4+1],px[(y*1024+x)*4+2]]
+  const across=outfit('across')
+  const whole=restain(canvas(),across)
+  assert.deepEqual(at(whole,80,0),[0x0d,0x0d,0x12],'black leg')
+  assert.ok(at(whole,96,0)[0]>0x90,'red web line: '+at(whole,96,0))
+  assert.ok(at(whole,24,40)[0]>0x90,'red outer stripe: '+at(whole,24,40))
+  // denim.js dyes a band of rows at a time; the web must not shift.
+  const banded=canvas(),rows=128*1024*4
+  restain(banded.subarray(rows,2*rows),across)
+  assert.deepEqual([...banded.subarray(rows,2*rows)],[...whole.subarray(rows,2*rows)])
+  // Blue legs without webbing stay blue where a web line would fall.
+  const home=restain(canvas(),outfit('homecoming'))
+  assert.deepEqual(at(home,96,0),[0x1d,0x3f,0x8f])
 })

@@ -340,8 +340,9 @@ export function actors({scene,cast,size=12,renderer=null,camera=null,webs=null,s
   // character's that is not the person's own.
   function colours(P,o){
     const array=Float32Array.from(P.cut)
-    dress(array,P.cut,P.parts,outfitOf(looks.outfit[o]))
-    if(P.accent)for(const i of P.accent.at)array.set(P.accent.own,i)
+    const set=outfitOf(looks.outfit[o])
+    dress(array,P.cut,P.parts,set,P.mesh.geometry.getAttribute('position').array)
+    if(P.accent && !set?.suit)for(const i of P.accent.at)array.set(P.accent.own,i)
     return array
   }
   function pigment(P,o){

@@ -56,7 +56,7 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
     document.body.append(flash,hud,note)
   }
 
-  let prevMode = 'ground', prevSpeed = 0, hurtCooldown = 0, carCooldown = 0
+  let prevMode = 'ground', prevSpeed = 0, hurtCooldown = 0, carCooldown = 0, prevPos = null
   let deadFor = 0, flashLevel = 0, bloodLevel = 0
   const nearby = []
 
@@ -116,6 +116,15 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
 
   function after(t,dt) {
     const action = motor.action, p = motor.position
+    // Respawn/teleport (R to summit, death, elevator): clear pose state
+    // and restore health so the character spawns upright and whole.
+    if (prevPos && Math.hypot(p.x-prevPos.x,p.y-prevPos.y,p.z-prevPos.z) > 60 && freeRoam()) {
+      parkour.reset()
+      if (!health.dead) health.revive()
+      flashLevel = bloodLevel = 0
+      if (note) note.style.opacity = 0
+    }
+    prevPos = {x:p.x,y:p.y,z:p.z}
     hurtCooldown -= dt; carCooldown -= dt
     if (settings.health && freeRoam() && !health.dead) {
       // Landing / splash.

@@ -63,16 +63,29 @@ export function outfitPanel({wardrobe, name = null}) {
   node.className = 'outfits'
   node.setAttribute('role','group')
   node.setAttribute('aria-labelledby','outfit-title')
-  node.innerHTML = '<header><h2 id="outfit-title">Account</h2>'+
+  node.innerHTML = '<header><h2 id="outfit-title">Customizer</h2>'+
     `<button type="button" class="back">${arrow}<span>Back</span></button></header>`+
-    '<h3 id="person-head">Person</h3>'+
-    '<div class="people" role="group" aria-labelledby="person-head"></div>'+
-    '<h3 id="outfit-head">Outfit</h3>'+
-    '<div class="wardrobe" role="group" aria-labelledby="outfit-head"></div>'+
+    '<div class="preview" aria-label="Character preview: drag to rotate">'+
+    '<button type="button" class="spin" data-spin="-1" aria-label="Rotate preview left">&#8249;</button>'+
+    '<span>Drag to rotate preview</span>'+
+    '<button type="button" class="spin" data-spin="1" aria-label="Rotate preview right">&#8250;</button></div>'+
+    '<div class="tabs" role="tablist" aria-label="Customizer sections">'+
+    ['Character','Jackets','Suits','Extras'].map((t,i)=>
+      `<button type="button" role="tab" data-tab="${t.toLowerCase()}" aria-selected="${i===0}">${t}</button>`).join('')+
+    '</div>'+
+    '<section data-section="character"><h3 id="person-head">Character</h3>'+
+    '<div class="people" role="group" aria-labelledby="person-head"></div></section>'+
+    '<section data-section="jackets" hidden><h3 id="jacket-head">Jackets</h3>'+
+    '<div class="wardrobe jackets" role="group" aria-labelledby="jacket-head"></div></section>'+
+    '<section data-section="suits" hidden><h3 id="suit-head">Suits</h3>'+
+    '<div class="wardrobe suits" role="group" aria-labelledby="suit-head"></div></section>'+
     '<div class="outfit-say" role="status"></div>'+
+    '<section data-section="extras" hidden><h3 id="hood-head">Hood</h3>'+
+    '<button type="button" class="hood-toggle" aria-pressed="false">Hood: Down</button>'+
     '<h3 id="rope-head">Rope color</h3>'+
-    '<div class="webs" role="group" aria-labelledby="rope-head"></div>'
-  const grid = node.querySelector('.wardrobe'), say = node.querySelector('.outfit-say')
+    '<div class="webs" role="group" aria-labelledby="rope-head"></div></section>'
+  const grid = node.querySelector('.jackets'), suitGrid = node.querySelector('.suits')
+  const say = node.querySelector('.outfit-say')
   const lines = node.querySelector('.webs'), cast = node.querySelector('.people')
   lines.innerHTML = webMarkup(wardrobe.webs,wardrobe.web.id)
   cast.innerHTML = personMarkup(wardrobe.people,wardrobe.person.id)
@@ -91,15 +104,22 @@ export function outfitPanel({wardrobe, name = null}) {
     if (key !== drawn) {
       drawn = key
       const focused = document.activeElement?.dataset?.outfit
-      grid.innerHTML = markup(wardrobe.list,worn)
-      if (focused) grid.querySelector(`[data-outfit="${focused}"]`)?.focus()
+      grid.innerHTML = markup(wardrobe.list.filter(o=>!o.set.suit),worn)
+      suitGrid.innerHTML = markup(wardrobe.list.filter(o=>o.set.suit),worn)
+      if (focused) node.querySelector(`[data-outfit="${focused}"]`)?.focus()
     }
-    for (const b of grid.children) b.setAttribute('aria-pressed',String(b.dataset.outfit === worn))
+    for (const b of node.querySelectorAll('[data-outfit]'))
+      b.setAttribute('aria-pressed',String(b.dataset.outfit === worn))
+    const hood = node.querySelector('.hood-toggle')
+    if (hood) {
+      hood.setAttribute('aria-pressed',String(!!wardrobe.hood))
+      hood.textContent = 'Hood: '+(wardrobe.hood ? 'Up' : 'Down')
+    }
     for (const b of lines.children) b.setAttribute('aria-pressed',String(b.dataset.web === wardrobe.web.id))
     for (const b of cast.children) b.setAttribute('aria-pressed',String(b.dataset.person === wardrobe.person.id))
   }
-  const swatches = () => [...grid.children]
-  const worn = () => grid.querySelector('[aria-pressed="true"]')
+  const swatches = () => [...node.querySelectorAll('[data-outfit]')]
+  const worn = () => node.querySelector('[data-outfit][aria-pressed="true"]')
 
   function choose(button) {
     const {set,locked} = wardrobe.choose(button.dataset.outfit)
@@ -121,6 +141,17 @@ export function outfitPanel({wardrobe, name = null}) {
   }
   node.addEventListener('click',e=>{
     if (e.target.closest('.back')) return back()
+    const tab = e.target.closest('[data-tab]')
+    if (tab) {
+      for (const b of node.querySelectorAll('[data-tab]'))
+        b.setAttribute('aria-selected',String(b === tab))
+      for (const sec of node.querySelectorAll('[data-section]'))
+        sec.hidden = sec.dataset.section !== tab.dataset.tab
+      return
+    }
+    const spin = e.target.closest('[data-spin]')
+    if (spin) return wardrobe.rotate?.(Number(spin.dataset.spin)*.6)
+    if (e.target.closest('.hood-toggle')) return wardrobe.toggleHood?.()
     const person = e.target.closest('[data-person]')
     if (person) return call(person.dataset.person)
     const line = e.target.closest('[data-web]')
@@ -132,6 +163,23 @@ export function outfitPanel({wardrobe, name = null}) {
     const button = e.target.closest('.swatch')
     if (button) choose(button)
   })
+  // Dragging the preview strip turns the live figure behind the panel,
+  // so the back logo, hood and suit emblems can be inspected.
+  const preview = node.querySelector('.preview')
+  let dragX = null
+  preview.addEventListener('pointerdown',e=>{
+    if (e.target.closest('[data-spin]')) return
+    dragX = e.clientX
+    preview.setPointerCapture?.(e.pointerId)
+  })
+  preview.addEventListener('pointermove',e=>{
+    if (dragX === null) return
+    wardrobe.rotate?.((e.clientX-dragX)*.012)
+    dragX = e.clientX
+  })
+  const endDrag = () => { dragX = null }
+  preview.addEventListener('pointerup',endDrag)
+  preview.addEventListener('pointercancel',endDrag)
   // The arrows move through the outfits, then down to the rope colors (a
   // row of their own) and up again to Back.
   function move(by) {
@@ -200,7 +248,7 @@ export function outfitPanel({wardrobe, name = null}) {
   }
   return {node, open, paint, navigate,
     // For the menu's entry: its words, and the portrait of the person playing.
-    label:'Account',
+    label:'Customizer',
     swatch() {
       return `center/cover url("${wardrobe.person.picture}")`
     }}

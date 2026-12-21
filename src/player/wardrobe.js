@@ -10,10 +10,32 @@
 //             match it: the warm accent that keeps her readable in a dark street
 //   trousers  the denim and the cuffs over the shoes
 //   shoes     the coloured leather of the sneakers
+//
+// A set with a `suit` is a full suit instead of a jacket over denim, an
+// original procedural interpretation painted by dress()/restain() below:
+// the slots then read as torso (jacket), accent (lining, the swatch's
+// second colour), legs (trousers) and boots (shoes), and `suit` adds
+//   arms, side   sleeve and torso-side colours (side blends in at |x| > 115mm)
+//   web          web-line colour, or null for no webbing (the symbiote)
+//   emblem, back spider colours, chest and back; `scale` sizes both
+//   gloves, hood glove and folded-hood colours
+//   legWeb       webbing painted into the leg cloth (restain), in `web`
+//   stripe       an outer-leg stripe colour, or null
+//   metallic     torso and sleeves take the shader's metal paint group
+// A set with `backEmblem` (Miles) drops the jacket's back print for a
+// spider in that colour. Both need vertex positions for the emblem and
+// the torso webbing: dress() takes them as an optional fifth argument
+// (the geometry's position array, metres, bind space). Without them a
+// suit still colour-blocks torso/arms/legs/gloves/boots, its seams take
+// the web colour, and the legs keep their painted webbing; only the
+// emblems, torso webbing and side panels wait for the positions.
 export const slots = ['jacket','lining','trousers','shoes']
 
 // `unlock` names what the race asks for: 'finish', any finish of the race;
-// 'gold', a finish under 1:30.00. A set without one is always there.
+// 'gold', a finish under 1:30.00. A set without one is always there. The
+// suits are all open, like Miles. Every suit's trousers differ from every
+// other set's: the leg cloth is only repainted when the trousers change
+// (player/index.js, denim.js), and the crowd keys its cloth by them.
 export const outfits = [
   {id:'dusk', name:'Dusk', jacket:0x21213f, lining:0xed3523, trousers:0x333359, shoes:0xf44828},
   {id:'tide', name:'Tide', jacket:0x1f6478, lining:0xffc48e, trousers:0x28304a, shoes:0xffb27a},
@@ -21,7 +43,34 @@ export const outfits = [
   {id:'chalk', name:'Chalk', jacket:0xd6cdc8, lining:0x9a5cff, trousers:0x252a48, shoes:0x9a6cff},
   {id:'ember', name:'Ember', jacket:0xa4502a, lining:0xffb238, trousers:0x2b2433, shoes:0xffb238, unlock:'finish'},
   {id:'gold', name:'Gold', jacket:0xc7861a, lining:0x3a1838, trousers:0x1f2038, shoes:0xe9a52a, unlock:'gold'},
-  {id:'miles', name:'Miles', jacket:0x14141c, lining:0xd90429, trousers:0x101016, shoes:0xd90429},
+  {id:'miles', name:'Miles', jacket:0x14141c, lining:0xd90429, trousers:0x101016, shoes:0xd90429,
+    backEmblem:0xd90429},
+  // Homecoming-style: red torso and arms, blue sides and legs, black webbing.
+  {id:'homecoming', name:'Homecoming', jacket:0xb5121b, lining:0x14141c, trousers:0x1d3f8f, shoes:0xb5121b,
+    suit:{arms:0xb5121b, side:0x1d3f8f, web:0x101014, emblem:0x101014, back:0x101014,
+      gloves:0xb5121b, hood:0xb5121b, legWeb:false, stripe:null}},
+  // Far From Home-style upgraded suit: red chest, black arms, sides and legs.
+  {id:'upgraded', name:'Upgraded', jacket:0xc01622, lining:0x101014, trousers:0x17171f, shoes:0x1a1a20,
+    suit:{arms:0x14141a, side:0x14141a, web:0x0c0c10, emblem:0x0c0c10, back:0x0c0c10,
+      gloves:0xc01622, hood:0x14141a, legWeb:false, stripe:null}},
+  // Across the Spider-Verse Miles: black, red webbing, red spider and stripe.
+  {id:'across', name:'Across', jacket:0x101014, lining:0xd90429, trousers:0x0d0d12, shoes:0xb30d24,
+    suit:{arms:0x101014, side:0x101014, web:0xc8102e, emblem:0xd90429, back:0xd90429,
+      gloves:0x14141a, hood:0x101014, legWeb:true, stripe:0xd90429}},
+  // Iron Spider-style: metallic red and gold, a gold spider. No waldoes:
+  // geometry cannot follow the outfit from here (see the report).
+  {id:'iron', name:'Iron', jacket:0xa8121c, lining:0xd9a441, trousers:0x8f1018, shoes:0xb8862e,
+    suit:{arms:0xa8121c, side:0x8f1018, web:0xd9a441, emblem:0xe3b34e, back:0xe3b34e,
+      gloves:0xc9973f, hood:0xa8121c, legWeb:true, stripe:0xd9a441, metallic:true, scale:1.1}},
+  // Classic: red torso and arms, blue sides and legs, black chest spider,
+  // a red one on the back.
+  {id:'classic', name:'Classic', jacket:0xc1272d, lining:0x24408e, trousers:0x1e3678, shoes:0xc1272d,
+    suit:{arms:0xc1272d, side:0x24408e, web:0x14141c, emblem:0x14141c, back:0xc1272d,
+      gloves:0xc1272d, hood:0xc1272d, legWeb:false, stripe:null}},
+  // Black symbiote-style: plain black, one large white spider, no webbing.
+  {id:'symbiote', name:'Symbiote', jacket:0x0a0a0e, lining:0xf2f2f2, trousers:0x08080c, shoes:0x0c0c10,
+    suit:{arms:0x0a0a0e, side:0x0a0a0e, web:null, emblem:0xf4f4f6, back:0xf4f4f6,
+      gloves:0x0a0a0e, hood:0x0a0a0e, legWeb:false, stripe:null, scale:1.45}},
 ]
 export const dusk = outfits[0]
 export const outfit = id => outfits.find(o=>o.id === id)
@@ -33,7 +82,8 @@ export const css = hex => '#'+hex.toString(16).padStart(6,'0')
 export const NONE = 0, COAT = 1, SHOE = 2, CUFF = 3
 
 // Paint groups, as atelier.js numbers them.
-const INK = 1, METAL = 2, STROKE = 5, HOOD = 10
+const CLOTH = 0, INK = 1, METAL = 2, RIB = 3, COIL = 4, STROKE = 5
+const FACE = 6, HAND = 7, DENIM = 8, JACKET = 9, HOOD = 10, PRINT = 11
 
 // The hood's dye is lit through a crimson filter (layers.js). A lining is
 // matched as it is seen, so its dye is worked out behind that filter.
@@ -42,6 +92,9 @@ const filter = [1,.31/.57,.58/.57]
 const linear = c => c <= .04045 ? c/12.92 : ((c+.055)/1.055)**2.4
 const encode = c => c <= .0031308 ? 12.92*c : 1.055*c**(1/2.4)-.055
 const split = hex => [(hex>>16)/255,(hex>>8&255)/255,(hex&255)/255]
+const clamp01 = v => Math.min(1,Math.max(0,v))
+const ss = (a,b,v) => { const t = clamp01((v-a)/(b-a)); return t*t*(3-2*t) }
+const mixRgb = (a,b,t) => a.map((v,i)=>v+(b[i]-v)*t)
 
 // Oklab, as lightness, chroma and hue in radians.
 export function lch([r,g,b]) {
@@ -106,50 +159,243 @@ function shift(from,to,lens) {
   }
 }
 
-// A function from a painted colour, its part and its paint group to the
-// colour the given set paints it, or null where it stays as cut.
-export function tailoring(set) {
-  if (!set || set === dusk) return () => null
-  const moves = {}
-  for (const slot of slots) moves[slot] = set[slot] === dusk[slot] ? null : shift(dusk[slot],set[slot])
-  const hood = set.lining === dusk.lining ? null : shift(dusk.lining,set.lining,filter)
-  return (part,kind,colour) => {
-    const slot = garment(part,kind,colour)
-    if (!slot) return null
-    const move = slot === 'lining' && kind === HOOD ? hood : moves[slot]
-    return move ? move(colour) : null
+// A spider, as coverage 0..1 at (x,y) millimetres from its centre: a body,
+// a head and four bent legs a side, each a tapered two-segment stroke.
+// About 185mm across and 205mm tall at scale 1, legs included.
+const LEGS = [
+  [[12,30],[54,60],[88,50]], [[14,18],[62,34],[90,10]],
+  [[14,-2],[64,-6],[92,-34]], [[10,-24],[48,-52],[74,-92]],
+]
+function segDist(x,y,[ax,ay],[bx,by]) {
+  const dx = bx-ax, dy = by-ay
+  const t = clamp01(((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy))
+  return [Math.hypot(x-ax-dx*t,y-ay-dy*t),t]
+}
+export function spiderCoverage(x,y,scale=1) {
+  x /= scale; y /= scale
+  const ax = Math.abs(x)
+  // Body and head as ellipses, distance approximated at their waist.
+  let d = Math.min(
+    (Math.hypot(x/17,(y+6)/42)-1)*17,
+    (Math.hypot(x/13,(y-48)/16)-1)*13)
+  for (const leg of LEGS) {
+    const [d0,t0] = segDist(ax,y,leg[0],leg[1])
+    const [d1,t1] = segDist(ax,y,leg[1],leg[2])
+    d = Math.min(d,d0-(7-2.5*t0),d1-(4.5-1.5*t1))
   }
+  return ss(4,-4,d)
+}
+
+// Webbing as coverage: two diagonal families of lines, `spacing` apart
+// along each axis, softened for the figure's vertex spacing. Coordinates
+// are millimetres on the torso and arms, canvas pixels on the legs.
+export function webCoverage(u,v,spacing=58,half=5) {
+  const line = s => Math.abs(((s/spacing)%1+1)%1-.5)*spacing/Math.SQRT2
+  return ss(half+3.5,half-3.5,Math.min(line(u+v),line(u-v)))
+}
+
+// The painter for one set: (part, kind, colour, pos) to [colour, kind] or
+// null to keep the vertex as cut. `pos` is [x,y,z] millimetres in bind
+// space, or null where the caller has no positions. A suit recolours by
+// region rather than by the colour families above: torso, arms, sides,
+// legs, gloves and boots, the jacket's ink seams in the web colour, and
+// (with positions) webbing and spiders over the torso. The torso panel
+// leaves the PRINT group for JACKET (or METAL), so the back print's bird
+// is not sampled over a suit or over Miles' back spider; the drape and
+// wind in the shaders treat JACKET as they treated PRINT.
+function paintFor(set) {
+  if (!set || set === dusk) return null
+  const shifters = new Map(), toned = new Map()
+  const tone = (from,to,colour,lens) => {
+    const key = from+'/'+to+(lens?'/f':'')
+    let move = shifters.get(key)
+    if (!move) shifters.set(key,move = shift(from,to,lens))
+    // Colours repeat across the figure; with positions dress() cannot
+    // memoise whole vertices, so memoise the shift itself.
+    const at = key+'/'+colour.map(v=>Math.round(v*255)).join()
+    let out = toned.get(at)
+    if (!out) toned.set(at,out = move(colour))
+    return out
+  }
+  const S = set.suit
+  if (!S) {
+    const moves = {}
+    for (const slot of slots) moves[slot] = set[slot] === dusk[slot] ? null : shift(dusk[slot],set[slot])
+    const hood = set.lining === dusk.lining ? null : shift(dusk.lining,set.lining,filter)
+    const shifted = new Map()
+    const apply = (move,colour) => {
+      const at = colour.map(v=>Math.round(v*255)).join()
+      let out = shifted.get(move)?.get(at)
+      if (!out) {
+        if (!shifted.has(move)) shifted.set(move,new Map())
+        shifted.get(move).set(at,out = move(colour))
+      }
+      return out
+    }
+    return (part,kind,colour,pos) => {
+      // The raised hood (spidermiles.js) is cut with no part: its shell
+      // follows the jacket, its rim the lining.
+      if (part === NONE && (kind === JACKET || kind === HOOD)) {
+        const move = kind === HOOD ? hood : moves.jacket
+        return move ? [apply(move,colour),kind] : null
+      }
+      const slot = garment(part,kind,colour)
+      if (!slot) return null
+      const move = slot === 'lining' && kind === HOOD ? hood : moves[slot]
+      if (!move && !(kind === PRINT && set.backEmblem)) return null
+      let out = move ? apply(move,colour) : colour
+      let group = kind
+      if (kind === PRINT && set.backEmblem) {
+        group = JACKET
+        if (pos && pos[2] < -35)
+          out = mixRgb(out,split(set.backEmblem),spiderCoverage(pos[0],pos[1]-1275,1.25))
+      }
+      return [out,group]
+    }
+  }
+  const torso = set.jacket, legs = set.trousers, boots = set.shoes
+  const seam = S.web ?? 0x23232c
+  return (part,kind,colour,pos) => {
+    if (kind === FACE || kind === COIL) return null
+    if (part === SHOE)
+      return [kind === RIB ? tone(dusk.trousers,legs,colour) : tone(0x9a6a58,boots,colour),kind]
+    if (part === CUFF)
+      return [kind === INK || kind === STROKE ? split(seam) : tone(dusk.trousers,legs,colour),kind]
+    if (kind === DENIM) return [tone(0x312e54,legs,colour),kind]
+    if (kind === HAND) return [tone(0xb95841,S.gloves,colour),kind]
+    if (kind === PRINT) {
+      let out = tone(dusk.jacket,torso,colour)
+      if (pos) {
+        const [x,y,z] = pos
+        const side = ss(115,150,Math.abs(x))*ss(1360,1270,y)
+        out = mixRgb(out,tone(dusk.jacket,S.side,colour),side)
+        const hem = ss(1005,965,y)
+        out = mixRgb(out,tone(dusk.jacket,legs,colour),hem)
+        if (S.web !== null) {
+          const arc = Math.atan2(x,z)*185
+          out = mixRgb(out,split(S.web),webCoverage(arc,y-900)*(1-side)*(1-hem)*.92)
+        }
+        const scale = S.scale ?? 1
+        if (z > 35) out = mixRgb(out,split(S.emblem),spiderCoverage(x,y-1290,scale))
+        else if (z < -35) out = mixRgb(out,split(S.back),spiderCoverage(x,y-1275,scale*1.18))
+      }
+      return [out,S.metallic ? METAL : JACKET]
+    }
+    if (part === COAT) {
+      if (kind === HOOD) return [tone(dusk.lining,S.hood,colour,filter),kind]
+      if (kind === RIB) return [tone(dusk.jacket,torso,colour),kind]
+      if (kind === INK) return [split(seam),kind]
+      if (kind === METAL || kind === STROKE) return [split(S.emblem),kind]
+      if (kind === JACKET) {
+        const [,C,h] = lch(colour)
+        if (warm(C,h)) return [split(S.emblem),kind]
+        const onTorso = pos && Math.abs(pos[0]) < 205 && pos[1] > 830
+        let out = tone(dusk.jacket,onTorso ? torso : S.arms,colour)
+        if (pos && !onTorso && S.web !== null)
+          out = mixRgb(out,split(S.web),
+            webCoverage(Math.abs(pos[0]),pos[1]+Math.abs(pos[0])*.35)*.85)
+        return [out,S.metallic && !onTorso ? METAL : kind]
+      }
+      return null
+    }
+    if (part === NONE) {
+      if (kind === JACKET) return [tone(dusk.jacket,torso,colour),kind]
+      if (kind === HOOD) return [tone(dusk.lining,S.emblem,colour,filter),kind]
+      // The mask's web seams, a beanie, paint on a cuff: the accent.
+      // The mask shell itself is near-black and stays, lenses and all.
+      if (kind === CLOTH) {
+        const [,C,h] = lch(colour)
+        return warm(C,h) ? [split(S.emblem),kind] : null
+      }
+    }
+    return null
+  }
+}
+
+// A function from a painted colour, its part and its paint group to the
+// colour the given set paints it, or null where it stays as cut. Without
+// positions, so a suit's emblems and torso webbing are not in it.
+export function tailoring(set) {
+  const paint = paintFor(set)
+  if (!paint) return () => null
+  return (part,kind,colour) => paint(part,kind,colour,null)?.[0] ?? null
 }
 
 // Repaint the figure's colour channel from the colours as cut. Four floats
 // a vertex: red, green, blue and the paint group. Runs once per change.
-export function dress(target,source,parts,set) {
+// `positions`, where the caller has it, is the geometry's position array
+// (or the attribute) in metres; it places a suit's webbing and spiders
+// and Miles' back spider. The paint group may change (PRINT to JACKET or
+// METAL, above); the source is never written, so changing back restores it.
+export function dress(target,source,parts,set,positions=null) {
   if (!set || set === dusk) {
     target.set(source)
     return target
   }
-  const paint = tailoring(set)
-  const memo = new Map()
+  const paint = paintFor(set)
+  const at = positions?.array ?? positions
+  const memo = at ? null : new Map()
   for (let i = 0, n = parts.length; i < n; i++) {
     const o = 4*i
     const r = Math.round(source[o]*255), g = Math.round(source[o+1]*255), b = Math.round(source[o+2]*255)
     const kind = Math.round(source[o+3])
-    const key = parts[i]*2**28+kind*2**24+(r<<16|g<<8|b)
-    let c = memo.get(key)
-    if (c === undefined) memo.set(key,c = parts[i] === NONE ? null : paint(parts[i],kind,[r/255,g/255,b/255]))
+    let c
+    if (memo) {
+      const key = parts[i]*2**28+kind*2**24+(r<<16|g<<8|b)
+      c = memo.get(key)
+      if (c === undefined) memo.set(key,c = paint(parts[i],kind,[r/255,g/255,b/255],null))
+    } else {
+      const pos = [at[3*i]*1000,at[3*i+1]*1000,at[3*i+2]*1000]
+      c = paint(parts[i],kind,[r/255,g/255,b/255],pos)
+    }
     if (c) {
-      target[o] = c[0]; target[o+1] = c[1]; target[o+2] = c[2]
+      target[o] = c[0][0]; target[o+1] = c[0][1]; target[o+2] = c[0][2]
+      target[o+3] = c[1]
     } else {
       target[o] = source[o]; target[o+1] = source[o+1]; target[o+2] = source[o+2]
+      target[o+3] = source[o+3]
     }
-    target[o+3] = source[o+3]
   }
   return target
 }
 
-// Recolour the denim's painted canvas: its blues follow the trousers.
+// Recolour the denim's painted canvas: its blues follow the trousers. For
+// a suit the canvas is the legs themselves: the suit colour shaded by the
+// cloth's own light and dark, webbing over it where the suit has it, and
+// an outer stripe. The webbing is periodic every 64 pixels both ways, so
+// the banded dyeing in denim.js (a band of rows at a time, its offset
+// unknown here) paints the same web as the whole canvas at once.
 export function restain(pixels,set) {
-  if (!set || set.trousers === dusk.trousers) return pixels
+  if (!set) return pixels
+  if (set.suit) {
+    const S = set.suit, base = split(set.trousers)
+    const key = .2126*(dusk.trousers>>16)/255+.7152*(dusk.trousers>>8&255)/255+.0722*(dusk.trousers&255)/255
+    const tile = new Float32Array(64*64)
+    if (S.legWeb && S.web !== null)
+      for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++)
+        tile[y*64+x] = webCoverage(x,y,64,4.5)*.92
+    const web = S.web !== null ? split(S.web) : null
+    const stripe = S.stripe !== null ? split(S.stripe) : null
+    for (let i = 0, p = 0; i < pixels.length; i += 4, p++) {
+      const x = p%1024, y = (p/1024)|0
+      const luma = (.2126*pixels[i]+.7152*pixels[i+1]+.0722*pixels[i+2])/255
+      const shade = Math.min(1.7,Math.max(.3,luma/key))
+      let r = base[0]*shade, g = base[1]*shade, b = base[2]*shade
+      const cov = tile[(y%64)*64+x%64]
+      if (cov) { r += (web[0]-r)*cov; g += (web[1]-g)*cov; b += (web[2]-b)*cov }
+      if (stripe) {
+        const local = x%512
+        if ((local > 14 && local < 34) || (local > 478 && local < 498)) {
+          r += (stripe[0]-r)*.9; g += (stripe[1]-g)*.9; b += (stripe[2]-b)*.9
+        }
+      }
+      pixels[i] = Math.round(Math.min(1,r)*255)
+      pixels[i+1] = Math.round(Math.min(1,g)*255)
+      pixels[i+2] = Math.round(Math.min(1,b)*255)
+    }
+    return pixels
+  }
+  if (set.trousers === dusk.trousers) return pixels
   const move = shift(dusk.trousers,set.trousers)
   const memo = new Map()
   for (let i = 0; i < pixels.length; i += 4) {

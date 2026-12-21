@@ -30,9 +30,9 @@ export function chosenMap(search=here(),hash=fragment()) {
     if (room) return room.city
     const stored = typeof localStorage === 'undefined' ? null : localStorage.getItem(key)
     if (names.includes(stored)) return stored
-    return asked?.has('proof') ? 'sunset' : 'manhattan'
+    return 'sunset'
   } catch {
-    return 'manhattan'
+    return 'sunset'
   }
 }
 

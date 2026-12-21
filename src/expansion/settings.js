@@ -5,8 +5,11 @@ export const WEATHERS = ['auto','clear','rain','storm','fog','snow','wind']
 export const SKIES = ['cycle','day','sunset','night']
 export const DENSITIES = ['full','medium','low','off']
 export const STYLES = ['real','comic']
+// Spidermiles' hood, up over the mask or down behind the neck. Read when
+// his figure is cut (people/spidermiles.js), so a change needs a re-cut.
+export const HOODS = ['down','up']
 
-const defaults = {health:true, weather:'auto', sky:'cycle', traffic:'full', people:'full', style:'real'}
+const defaults = {health:true, weather:'auto', sky:'cycle', traffic:'full', people:'full', style:'real', hood:'down'}
 const key = 'swing-expansion'
 
 function valid(value) {
@@ -18,6 +21,7 @@ function valid(value) {
   if (DENSITIES.includes(value.traffic)) out.traffic = value.traffic
   if (DENSITIES.includes(value.people)) out.people = value.people
   if (STYLES.includes(value.style)) out.style = value.style
+  if (HOODS.includes(value.hood)) out.hood = value.hood
   return out
 }
 
@@ -34,7 +38,7 @@ export function createExpansionSettings(store) {
       else globalThis.localStorage?.setItem(key,raw)
     } catch { /* this page only */ }
   }
-  const lists = {weather:WEATHERS, sky:SKIES, traffic:DENSITIES, people:DENSITIES, style:STYLES}
+  const lists = {weather:WEATHERS, sky:SKIES, traffic:DENSITIES, people:DENSITIES, style:STYLES, hood:HOODS}
   return {
     get values(){ return values },
     get health(){ return values.health },
@@ -43,12 +47,15 @@ export function createExpansionSettings(store) {
     get traffic(){ return values.traffic },
     get people(){ return values.people },
     get style(){ return values.style },
+    get hood(){ return values.hood },
+    get hoodUp(){ return values.hood === 'up' },
     set(name,value) {
       values = valid({...values,[name]:value})
       save()
       return values[name]
     },
     toggleHealth() { return this.set('health',!values.health) },
+    toggleHood() { return this.set('hood',values.hood === 'up' ? 'down' : 'up') },
     cycle(name) {
       const list = lists[name]
       if (!list) return values[name]
