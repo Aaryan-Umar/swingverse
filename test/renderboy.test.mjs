@@ -35,6 +35,11 @@ test('loading shows the link under the percentage, and play in the corner',()=>{
   assert.equal(dawn,corner.replace('id="made-with"','id="dawn-made"'))
   assert(page.indexOf('id="dawn-percent"') < page.indexOf('id="dawn-stage"'))
   assert(page.indexOf('id="dawn-stage"') < page.indexOf('id="dawn-made"'))
+  // "Made by Kronos" sits tastefully above it on the loading screen,
+  // the RenderBoy credit kept in full under it.
+  assert(page.includes('<div id="dawn-by">Made by <b>Kronos</b></div>'))
+  assert(page.indexOf('id="dawn-stage"') < page.indexOf('id="dawn-by"'))
+  assert(page.indexOf('id="dawn-by"') < page.indexOf('id="dawn-made"'))
   assert(page.indexOf('id="dawn-made"') < page.indexOf('src="/src/main.js"'))
   const main = read('src/main.js')
   assert.doesNotMatch(main,/signup-loading|stub\(/)
@@ -44,7 +49,8 @@ test('loading shows the link under the percentage, and play in the corner',()=>{
   const css = read('src/screen.css')
   const live = read('src/game/live.js')
   assert.doesNotMatch(css,/#dawn>\.stub/)
-  assert.match(css,/#dawn-made\{margin-top:1\.1em;/)
+  assert.match(css,/#dawn-by\{margin-top:1\.1em;/)
+  assert.match(css,/#dawn-made\{margin-top:\.35em;/)
   assert.match(css,/#dawn:not\(\.ready,\[hidden\]\)~#made-with\{visibility:hidden\}/)
   // It stays put while paused, as the rest of the HUD does.
   assert.doesNotMatch(css,/dialog\[open\]\) #made-with/)

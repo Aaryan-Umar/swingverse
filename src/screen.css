@@ -94,12 +94,15 @@ input,textarea,[contenteditable]:not([contenteditable="false"]){
 @media(hover:hover){#made-with.folded:is(:hover,:focus-visible){padding:6px 13px 6px 9px}#made-with.folded:is(:hover,:focus-visible) span{max-width:11em;margin-left:7px;opacity:1}}
 #made-with:focus-visible{outline:2px solid #ef6161;outline-offset:3px}
 @media(hover:hover){#made-with:hover{background:rgba(22,19,40,.92)}}
-/* On the loading screen it sits under the percentage instead. */
-#dawn-made{margin-top:1.1em;font:italic 800 17px/1 'Barlow Condensed',sans-serif;letter-spacing:.02em;text-transform:uppercase;color:#fff3dc;opacity:.85}
+/* On the loading screen the credits sit under the percentage instead:
+   who made this version, then the RenderBoy link under it. */
+#dawn-by{margin-top:1.1em;font:italic 800 17px/1 'Barlow Condensed',sans-serif;letter-spacing:.02em;text-transform:uppercase;color:#fff3dc;opacity:.85}
+#dawn-by b{color:#ffbd75;font-weight:inherit}
+#dawn-made{margin-top:.35em;font:italic 800 17px/1 'Barlow Condensed',sans-serif;letter-spacing:.02em;text-transform:uppercase;color:#fff3dc;opacity:.85}
 #dawn-made b{color:#ffbd75}
 #dawn-made:is(:hover,:focus-visible){opacity:1}
-#dawn:not([data-type]) #dawn-made{visibility:hidden}
-#dawn[data-type="plain"] #dawn-made{font-family:'Arial Narrow',sans-serif;font-stretch:condensed}
+#dawn:not([data-type]) :is(#dawn-by,#dawn-made){visibility:hidden}
+#dawn[data-type="plain"] :is(#dawn-by,#dawn-made){font-family:'Arial Narrow',sans-serif;font-stretch:condensed}
 #dawn:not(.ready,[hidden])~#made-with{visibility:hidden}
 body:has(.ink-controls.touch):has(#dawn:is(.ready,[hidden])) #made-with{display:none}
 body:has(>#open-full) #made-with{display:none}

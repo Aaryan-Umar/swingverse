@@ -12,6 +12,20 @@ import {V, PI, TAU, abs, max, min, mix, smooth, sin, cos, CLOTH, JACKET, HOOD} f
 import {skull} from './scalp.js'
 import {portrait} from './spidermiles-features.js'
 import {expansionSettings} from '../../expansion/settings.js'
+import {outfit} from '../wardrobe.js'
+
+// Suits and jackets share one slot and the hood belongs to a jacket:
+// over a suit the raised shell is never cut, whatever the stored hood
+// preference says. The worn outfit is read from the closet record the
+// page keeps (game/closet.js); in the worker there is none, and the
+// figure comes out hood-down anyway.
+function hoodWorn() {
+  if (!expansionSettings.hoodUp) return false
+  try {
+    const saved = JSON.parse(globalThis.localStorage?.getItem('swing-character') || '{}')
+    return !outfit(saved.outfit)?.suit
+  } catch { return false }
+}
 
 const skin = 0x0b0b10
 const black = 0x111118, deep = 0x07070b, sheen = 0x23232e, red = 0xc8102e
@@ -110,7 +124,7 @@ export function hoodShell(table) {
 // leaving the front of the face to the painted lenses. Faint red web seams
 // run over it. The jacket's hood still sits behind the neck, unless the
 // hood is worn up, when the raised shell goes over the mask as well.
-function hair(table, up = expansionSettings.hoodUp) {
+function hair(table, up = hoodWorn()) {
   const {put, panel, cord} = table
   const head = skull(shaped(table), centre)
   const shell = (a,e,lift=3.6) => head.surface(at(a,e),lift)

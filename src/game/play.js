@@ -17,11 +17,17 @@ export function play(ctx,asset,first){
   const {scene,u,camera}=ctx
   // Each person is built once, when first chosen, and kept for a change back.
   const cast=new Map()
-  // Spidermiles wears Rook's rig with a different look. Clone the scan
-  // before anyone is cut from it: cutting replaces the scan in its scene,
-  // so the original cannot be cut a second time.
+  // Spidermiles and Peter Parker wear Rook's rig with a different look.
+  // Clone the scan before anyone is cut from it: cutting replaces the scan
+  // in its scene, so the original cannot be cut a second time. The spare
+  // stays pristine as the template; each of them is cut from a clone of it.
   const spare={scene:cloneRig(asset.scene)}
-  const baseFor=id=>id==='spidermiles'?spare:asset
+  const clones=new Map()
+  const baseFor=id=>{
+    if(id!=='spidermiles'&&id!=='peter')return asset
+    if(!clones.has(id))clones.set(id,{scene:cloneRig(spare.scene)})
+    return clones.get(id)
+  }
   const build=(id,model,look,sewn=null)=>{
     if(!cast.has(id))cast.set(id,makePlayer(model||baseFor(id),u,look,sewn))
     return cast.get(id)
@@ -51,8 +57,8 @@ export function play(ctx,asset,first){
       if(!made||made===actor)continue
       const body=made.root.getObjectByProperty('isSkinnedMesh',true)
       body?.geometry.dispose()
-      // Rook and Spidermiles share the city's one scan/clone: keep both.
-      if(id==='rook'||id==='spidermiles')continue
+      // Rook, Spidermiles and Peter share the city's one scan: keep them.
+      if(id==='rook'||id==='spidermiles'||id==='peter')continue
       others.delete(id)
       // Its paint, cloth and bones are its own; a texture the player is
       // drawn with too is left.

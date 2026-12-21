@@ -260,8 +260,10 @@ function realtime(ctx,game,wardrobe){
     cyclePeople(){expansionSettings.cycle('people');sync()},
     cycleStyle(){expansionSettings.cycle('style');sync()},
     // The raised hood is baked into Spidermiles' figure when cut, so
-    // toggling saves the choice and reloads to re-cut him with it.
-    toggleHood(){expansionSettings.toggleHood();sync();location.reload()},
+    // toggling saves the choice and reloads to re-cut him with it. The
+    // hood belongs to a jacket: over a suit it cannot be raised, and the
+    // stored jacket preference is left as it was for the next jacket.
+    toggleHood(){if(wardrobe.worn.suit)return;expansionSettings.toggleHood();sync();location.reload()},
     togglePause(){
       // The course maker and a course's own cards hold the game until done.
       if(courses?.holds)return
@@ -489,7 +491,7 @@ function realtime(ctx,game,wardrobe){
       refresh=true
       return who
     },
-    get hood(){return expansionSettings.hoodUp},
+    get hood(){return expansionSettings.hoodUp&&!wardrobe.worn.suit},
     toggleHood(){actions.toggleHood()},
     get style(){return expansionSettings.style},
     toggleStyle(){actions.cycleStyle();refresh=true},
@@ -696,7 +698,7 @@ function realtime(ctx,game,wardrobe){
       boundary:game.motor.action.boundary,quality:quality.mode,board:board.available,
       health:expansionSettings.health,weather:expansionSettings.weather,sky:expansionSettings.sky,
       traffic:expansionSettings.traffic,people:expansionSettings.people,style:expansionSettings.style,
-      hood:expansionSettings.hoodUp})
+      hood:expansionSettings.hoodUp&&!wardrobe.worn.suit})
     sound.update(game.listen())
     radio?.sync()
     pending=0;lastStep=prev=performance.now()

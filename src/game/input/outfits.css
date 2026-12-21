@@ -90,6 +90,26 @@ body:has(.ink-controls .customizer)::after {background:#020a14b8}
   letter-spacing:.07em;text-transform:uppercase;
 }
 .ink-controls .cz-progress {color:var(--cz-dim);font:700 12.5px/1 Barlow,sans-serif;letter-spacing:.09em;text-transform:uppercase}
+/* Suits and jackets share the one worn slot; the note and the group
+   headings in the one grid say so where the choice is made. */
+.ink-controls .cz-note {
+  margin:0;padding:8px 16px;color:var(--cz-dim);font-size:13.5px;
+  background:#04121fd9;border-inline:1.5px solid var(--cz-line);
+}
+.ink-controls .customizer .cz-group {
+  grid-column:1/-1;margin:2px 0 0;color:var(--cz-cyan);
+  font:italic 800 16px/1 'Barlow Condensed',sans-serif;
+  letter-spacing:.09em;text-transform:uppercase;
+}
+.ink-controls .customizer .cz-group:first-child {margin-top:0}
+.ink-controls .customizer .card .kind {
+  padding:2px 9px;border:1px solid var(--cz-line);color:var(--cz-cyan);
+  font:700 10.5px/1.2 Barlow,sans-serif;letter-spacing:.14em;text-transform:uppercase;
+}
+.ink-controls .customizer .card[data-kind="jacket"] .kind {color:var(--cz-dim)}
+.ink-controls .cz-sum-kind {color:var(--cz-dim);font-size:12px;text-align:center}
+.ink-controls .cz-extra.disabled {opacity:.55}
+.ink-controls .cz-extra.disabled span {color:var(--cz-dim)}
 .ink-controls .customizer .wardrobe,.ink-controls .customizer .people,.ink-controls .customizer .webs {
   display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;
   padding:14px;background:#04121fd9;border:1.5px solid var(--cz-line);
@@ -275,7 +295,7 @@ body:has(.ink-controls .customizer)::after {background:#020a14b8}
     grid-template-rows:52px minmax(0,1fr) 42px;
     grid-template-areas:"top top" "main preview" "hints hints";
   }
-  .ink-controls .cz-brand h2,.ink-controls .cz-count,.ink-controls .cz-bumper {display:none}
+  .ink-controls .cz-brand h2,.ink-controls .cz-count,.ink-controls .cz-bumper,.ink-controls .cz-hint-slot {display:none}
   .ink-controls .cz-tabs [role="tab"] {padding:0 13px;font-size:16px}
   .ink-controls .customizer .wardrobe,.ink-controls .customizer .people,.ink-controls .customizer .webs {
     grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;padding:9px;

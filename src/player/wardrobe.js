@@ -22,13 +22,17 @@
 //   legWeb       webbing painted into the leg cloth (restain), in `web`
 //   stripe       an outer-leg stripe colour, or null
 //   metallic     torso and sleeves take the shader's metal paint group
-// A set with `backEmblem` (Miles) drops the jacket's back print for a
-// spider in that colour. Both need vertex positions for the emblem and
-// the torso webbing: dress() takes them as an optional fifth argument
-// (the geometry's position array, metres, bind space). Without them a
-// suit still colour-blocks torso/arms/legs/gloves/boots, its seams take
-// the web colour, and the legs keep their painted webbing; only the
-// emblems, torso webbing and side panels wait for the positions.
+// Every jacket set drops the back print for a large spider logo centred
+// on the upper-mid back (jacketLogo below): the elongated red spider on
+// dark jackets, the chunky black one on light jackets, chosen by the
+// jacket colour's lightness. A set with `backEmblem` (Miles) keeps its
+// own logo colour. Suits keep their suit emblems instead. Both need
+// vertex positions for the emblem and the torso webbing: dress() takes
+// them as an optional fifth argument (the geometry's position array,
+// metres, bind space). Without them a suit still colour-blocks
+// torso/arms/legs/gloves/boots, its seams take the web colour, and the
+// legs keep their painted webbing; only the emblems, torso webbing and
+// side panels wait for the positions.
 export const slots = ['jacket','lining','trousers','shoes']
 
 // `unlock` names what the race asks for: 'finish', any finish of the race;
@@ -186,6 +190,103 @@ export function spiderCoverage(x,y,scale=1) {
   return ss(4,-4,d)
 }
 
+// The jacket-back logos, traced procedurally from Nathan's references
+// (the rasters have a checkerboard baked in, so nothing is embedded).
+// Each is a signed-distance shape in millimetres from the body's centre,
+// y up: tapered two/three-segment leg strokes (points, then the radius
+// at each point) over a polygon abdomen. The torso panel's vertices sit
+// roughly 11mm apart vertically and 15mm round the back, so the legs are
+// cut 20-26mm wide at the root -- the old emblem's 6-14mm legs mostly
+// fell between vertices -- and the coverage edge is kept to a 6mm band,
+// so interpolation across a triangle draws a crisp straight edge rather
+// than a blur. Only the tapering tips, thinner than the vertex spacing,
+// fade out as they narrow, which reads as the reference's points.
+//
+// Elongated (red, on dark jackets): tall upper legs sweeping up and in,
+// a wide third pair whose elbows throw the longest legs far down the
+// back, a fourth pair inside them, and a pointed teardrop abdomen.
+// About 300mm across and 430mm tall.
+const ELONGATED_LEGS = [
+  [[[24,30],[88,72],[100,150],[84,214]],[13,11,8,.6]],
+  [[[18,44],[56,88],[70,146],[46,198]],[11,9,6.5,.6]],
+  [[[24,18],[94,34],[150,62],[128,-58],[94,-214]],[12,11,9,6,.6]],
+  [[[22,-24],[84,-20],[106,-38],[86,-120],[62,-180]],[11,10,9,6,.6]],
+]
+const ELONGATED_ABDOMEN = [[0,4],[29,-18],[33,-56],[19,-106],[0,-140],
+  [-19,-106],[-33,-56],[-29,-18]]
+// Chunky (black, on light jackets): a round head over a hexagonal
+// abdomen, and angular bracket legs -- near-vertical bars joined to the
+// body by diagonals. About 305mm across and 285mm tall.
+const CHUNKY_LEGS = [
+  [[[86,34],[120,64],[120,150]],[12,13,13]],
+  [[[50,16],[76,48],[76,128]],[10,11,11]],
+  [[[50,16],[100,-18],[100,-104]],[10,10,8]],
+  [[[86,34],[140,-8],[140,-130]],[12,12,9]],
+]
+const CHUNKY_ABDOMEN = [[-66,26],[66,26],[72,-62],[0,-128],[-72,-62]]
+
+// Signed distance to a polygon: nearest edge, negative inside.
+function polygonDist(x,y,points) {
+  let d = Infinity, inside = false
+  for (let i = 0, j = points.length-1; i < points.length; j = i++) {
+    const [xi,yi] = points[i], [xj,yj] = points[j]
+    d = Math.min(d,segDist(x,y,points[j],points[i])[0])
+    if ((yi > y) !== (yj > y) && x < (xj-xi)*(y-yi)/(yj-yi)+xi) inside = !inside
+  }
+  return inside ? -d : d
+}
+function logoDist(shape,x,y) {
+  const ax = Math.abs(x)
+  let d
+  if (shape === 'chunky') {
+    d = Math.min(Math.hypot(x,y-72)-42,polygonDist(x,y,CHUNKY_ABDOMEN))
+    for (const [points,radii] of CHUNKY_LEGS)
+      for (let i = 1; i < points.length; i++) {
+        const [dist,t] = segDist(ax,y,points[i-1],points[i])
+        d = Math.min(d,dist-(radii[i-1]+(radii[i]-radii[i-1])*t))
+      }
+  } else {
+    d = Math.min(
+      (Math.hypot(x/28,(y-28)/42)-1)*28,
+      (Math.hypot(x/23,(y-72)/26)-1)*23,
+      polygonDist(x,y,ELONGATED_ABDOMEN))
+    for (const [points,radii] of ELONGATED_LEGS)
+      for (let i = 1; i < points.length; i++) {
+        const [dist,t] = segDist(ax,y,points[i-1],points[i])
+        d = Math.min(d,dist-(radii[i-1]+(radii[i]-radii[i-1])*t))
+      }
+  }
+  return d
+}
+// Coverage 0..1 of a logo shape at (x,y) millimetres from its centre,
+// `scale` sizing the whole shape. The edge band stays 6mm wide in the
+// caller's millimetres whatever the scale.
+export function logoCoverage(shape,x,y,scale=1) {
+  return ss(3,-3,logoDist(shape,x/scale,y/scale)*scale)
+}
+
+// The logo a jacket set wears on its back, or null for a suit (suits
+// keep their suit emblems). Dark jackets get the elongated spider in
+// red, light ones the chunky spider in black; the split is the jacket
+// colour's Oklab lightness, which puts Chalk and Gold on the light side
+// and Ember and everything darker on the red side. `centre` is the
+// logo's centre height in bind-space millimetres -- upper-mid back,
+// the body below the folded hood's point, the long legs reaching
+// toward the hem -- and `coverage` takes bind-space millimetres.
+export function jacketLogo(set) {
+  if (!set || set.suit) return null
+  const light = lch(split(set.jacket))[0] >= .6
+  const shape = light ? 'chunky' : 'elongated'
+  const centre = light ? 1215 : 1185
+  const scale = light ? 1.08 : 1
+  return {
+    shape,
+    colour: set.backEmblem ?? (light ? 0x101014 : 0xd90429),
+    centre,
+    coverage: (x,y) => logoCoverage(shape,x,y-centre,scale),
+  }
+}
+
 // Webbing as coverage: two diagonal families of lines, `spacing` apart
 // along each axis, softened for the figure's vertex spacing. Coordinates
 // are millimetres on the torso and arms, canvas pixels on the legs.
@@ -201,10 +302,11 @@ export function webCoverage(u,v,spacing=58,half=5) {
 // legs, gloves and boots, the jacket's ink seams in the web colour, and
 // (with positions) webbing and spiders over the torso. The torso panel
 // leaves the PRINT group for JACKET (or METAL), so the back print's bird
-// is not sampled over a suit or over Miles' back spider; the drape and
-// wind in the shaders treat JACKET as they treated PRINT.
+// is not sampled over a suit or over a jacket's back logo; the drape and
+// wind in the shaders treat JACKET as they treated PRINT. Dusk, the set
+// as first cut, still paints: its colours stay, its back gains the logo.
 function paintFor(set) {
-  if (!set || set === dusk) return null
+  if (!set) return null
   const shifters = new Map(), toned = new Map()
   const tone = (from,to,colour,lens) => {
     const key = from+'/'+to+(lens?'/f':'')
@@ -232,6 +334,7 @@ function paintFor(set) {
       }
       return out
     }
+    const logo = jacketLogo(set)
     return (part,kind,colour,pos) => {
       // The raised hood (spidermiles.js) is cut with no part: its shell
       // follows the jacket, its rim the lining.
@@ -240,15 +343,17 @@ function paintFor(set) {
         return move ? [apply(move,colour),kind] : null
       }
       const slot = garment(part,kind,colour)
-      if (!slot) return null
-      const move = slot === 'lining' && kind === HOOD ? hood : moves[slot]
-      if (!move && !(kind === PRINT && set.backEmblem)) return null
+      const move = slot ? (slot === 'lining' && kind === HOOD ? hood : moves[slot]) : null
+      // The torso panel always repaints: it leaves PRINT so the bird is
+      // not sampled, and its back vertices take the logo. Without
+      // positions only the group changes; the logo waits for them.
+      if (!move && kind !== PRINT) return null
       let out = move ? apply(move,colour) : colour
       let group = kind
-      if (kind === PRINT && set.backEmblem) {
+      if (kind === PRINT) {
         group = JACKET
         if (pos && pos[2] < -35)
-          out = mixRgb(out,split(set.backEmblem),spiderCoverage(pos[0],pos[1]-1275,1.25))
+          out = mixRgb(out,split(logo.colour),logo.coverage(pos[0],pos[1]))
       }
       return [out,group]
     }
@@ -277,7 +382,12 @@ function paintFor(set) {
         }
         const scale = S.scale ?? 1
         if (z > 35) out = mixRgb(out,split(S.emblem),spiderCoverage(x,y-1290,scale))
-        else if (z < -35) out = mixRgb(out,split(S.back),spiderCoverage(x,y-1275,scale*1.18))
+        // The back spider is the elongated logo shape, sized down from
+        // the jacket's; a large-scale suit (the symbiote) grows it only
+        // so far before its legs would reach the neck and hem.
+        else if (z < -35)
+          out = mixRgb(out,split(S.back),
+            logoCoverage('elongated',x,y-1245,.78*Math.min(scale,1.28)))
       }
       return [out,S.metallic ? METAL : JACKET]
     }
@@ -325,10 +435,11 @@ export function tailoring(set) {
 // a vertex: red, green, blue and the paint group. Runs once per change.
 // `positions`, where the caller has it, is the geometry's position array
 // (or the attribute) in metres; it places a suit's webbing and spiders
-// and Miles' back spider. The paint group may change (PRINT to JACKET or
-// METAL, above); the source is never written, so changing back restores it.
+// and a jacket's back logo. The paint group may change (PRINT to JACKET
+// or METAL, above); the source is never written, so changing back
+// restores it -- Dusk included, whose back logo is the one change it makes.
 export function dress(target,source,parts,set,positions=null) {
-  if (!set || set === dusk) {
+  if (!set) {
     target.set(source)
     return target
   }

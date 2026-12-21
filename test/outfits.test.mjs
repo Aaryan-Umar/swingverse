@@ -12,7 +12,7 @@ import {looks,lookOf} from '../src/game/look.js'
 
 // The panel imports its own style sheet, which Node does not read.
 register('data:text/javascript,export async function load(u,c,n){return u.endsWith(".css")?{format:"module",source:"",shortCircuit:true}:n(u,c)}')
-const {markup,webMarkup,personMarkup,step,COLUMNS,TABS,tabStep,coloursOf,torso}=await import('../src/game/input/outfits.js')
+const {markup,webMarkup,personMarkup,step,COLUMNS,TABS,tabStep,coloursOf,torso,kindOf,orderedOutfits,hoodState}=await import('../src/game/input/outfits.js')
 
 const INK=1,METAL=2,JACKET=9,HOOD=10,FACE=6
 const unit=hex=>[(hex>>16)/255,(hex>>8&255)/255,(hex&255)/255]
@@ -173,26 +173,34 @@ test('storage: a round trip, garbage, blocked, and a stored set that is locked o
   assert.deepEqual(c.finish(8000),[finishSet,goldSet])
 })
 
-test('the Outfit swatches: one a set, named, locks showing their requirement, the worn set pressed',()=>{
+test('the Outfit swatches: suits then jackets in one grid, each labelled, locks showing their requirement, the worn set pressed',()=>{
   const c=closet({store:storage()})
   const html=markup(c.list,c.worn.id)
   const buttons=html.match(/<button[^>]*>/g)
   assert.equal(buttons.length,outfits.length)
-  outfits.forEach((o,i)=>{
+  // One grid, grouped: every suit first, then every jacket.
+  const ordered=orderedOutfits(c.list).map(o=>o.set)
+  assert.deepEqual(ordered,[...outfits.filter(o=>o.suit),...outfits.filter(o=>!o.suit)])
+  assert.deepEqual([...html.matchAll(/<h4 class="cz-group">([^<]+)<\/h4>/g)].map(m=>m[1]),['Suits','Jackets'])
+  assert.ok(html.indexOf('>Suits<')<html.indexOf('data-outfit="'+ordered[0].id+'"'))
+  assert.ok(html.indexOf('>Jackets<')>html.lastIndexOf('data-kind="suit"'))
+  ordered.forEach((o,i)=>{
     assert.match(buttons[i],new RegExp(`data-outfit="${o.id}"`))
+    assert.match(buttons[i],new RegExp(`data-kind="${o.suit?'suit':'jacket'}"`))
     assert.match(buttons[i],/type="button"/)
     assert.match(buttons[i],new RegExp(`aria-pressed="${o===start}"`))
     if(o.unlock){
       assert.match(buttons[i],/aria-disabled="true"/)
-      assert.match(buttons[i],new RegExp(`aria-label="${o.name}, locked: ${asks[o.unlock]}"`))
+      assert.match(buttons[i],new RegExp(`aria-label="${o.name}, ${kindOf(o)}, locked: ${asks[o.unlock]}"`))
     }else{
       assert.doesNotMatch(buttons[i],/aria-disabled/)
-      assert.match(buttons[i],new RegExp(`aria-label="${o.name}"`))
+      assert.match(buttons[i],new RegExp(`aria-label="${o.name}, ${kindOf(o)}"`))
     }
     assert.match(buttons[i],/--main:#[\da-f]{6};--accent:#[\da-f]{6}/)
   })
-  // The name under every swatch, and the requirement in words under a locked one.
-  assert.deepEqual([...html.matchAll(/<b>([^<]+)<\/b>/g)].map(m=>m[1]),outfits.map(o=>o.name))
+  // The name and kind under every swatch, and the requirement in words under a locked one.
+  assert.deepEqual([...html.matchAll(/<b>([^<]+)<\/b>/g)].map(m=>m[1]),ordered.map(o=>o.name))
+  assert.deepEqual([...html.matchAll(/<span class="kind">([^<]+)<\/span>/g)].map(m=>m[1]),ordered.map(o=>kindOf(o)))
   assert.deepEqual([...html.matchAll(/<small>([^<]+)<\/small>/g)].map(m=>m[1]),['Finish the race','Finish under 1:30'])
   assert.equal((html.match(/class="lock"/g)||[]).length,2)
   // Earned, the locks go.
@@ -265,7 +273,7 @@ test('people: Rook first, Spidermiles by default, each named and kept, default n
   assert.equal(new Set(people.map(p=>p.id)).size,people.length)
   for(const p of people){
     assert.match(p.id,/^[a-z]+$/)
-    assert.match(p.name,/^[A-Z][a-z]+$/)
+    assert.match(p.name,/^[A-Z][a-z]+( [A-Z][a-z]+)?$/)
     assert.equal(person(p.id),p)
     if(p!==rook)assert.equal(typeof p.look,'function')
   }
@@ -428,13 +436,14 @@ test('a suit paints torso, sides, arms, legs, gloves and boots, with spiders',()
 test('Miles wears a red spider on his back instead of the print',()=>{
   const milesSet=outfit('miles')
   const [back,front]=dressed(milesSet,[
-    [COAT,PRINT,0x21213f,[0,1275,-140]],[COAT,PRINT,0x21213f,[0,1275,140]]])
+    [COAT,PRINT,0x21213f,[0,1185,-140]],[COAT,PRINT,0x21213f,[0,1185,140]]])
   near(back.rgb,0xd90429,'back spider')
   assert.equal(back.kind,JACKET,'the bird is not sampled')
   near(front.rgb,milesSet.jacket,'the front stays the black jacket')
-  // Other jackets keep their print group, and Dusk restores everything.
-  const [tideBack]=dressed(outfit('tide'),[[COAT,PRINT,0x21213f,[0,1275,-140]]])
-  assert.equal(tideBack.kind,PRINT)
+  // Every jacket drops the print for its back logo now.
+  const [tideBack]=dressed(outfit('tide'),[[COAT,PRINT,0x21213f,[0,1185,-140]]])
+  assert.equal(tideBack.kind,JACKET)
+  near(tideBack.rgb,0xd90429,'dark jacket, red elongated logo')
 })
 
 test('suit legs: webbing and stripe painted into the cloth, banded or whole',()=>{
@@ -456,12 +465,31 @@ test('suit legs: webbing and stripe painted into the cloth, banded or whole',()=
 })
 
 
-test('customizer tabs wrap with Q/E and bumpers, suits first',()=>{
-  assert.deepEqual(TABS.map(t=>t.id),['suits','characters','jackets','extras'])
-  assert.equal(tabStep('suits',1),'characters')
-  assert.equal(tabStep('suits',-1),'extras')
-  assert.equal(tabStep('extras',1),'suits')
-  assert.equal(tabStep('jackets',-1),'characters')
+test('customizer tabs wrap with Q/E and bumpers, Outfits first, no separate Suits/Jackets tabs',()=>{
+  assert.deepEqual(TABS.map(t=>t.id),['outfits','characters','extras'])
+  assert.deepEqual(TABS.map(t=>t.label),['Outfits','Characters','Extras'])
+  assert.equal(tabStep('outfits',1),'characters')
+  assert.equal(tabStep('outfits',-1),'extras')
+  assert.equal(tabStep('extras',1),'outfits')
+  assert.equal(tabStep('characters',-1),'outfits')
+})
+
+test('suit and jacket are mutually exclusive, and the hood is jacket-only',()=>{
+  const c=closet({store:storage()})
+  const suit=outfits.find(o=>o.suit),jacket=outfits.find(o=>!o.suit&&!o.unlock)
+  // Equipping either replaces the other: one worn outfit, one check.
+  c.choose(suit.id)
+  assert.equal(c.worn,suit)
+  assert.equal((markup(c.list,c.worn.id).match(/class="check"/g)||[]).length,1)
+  c.choose(jacket.id)
+  assert.equal(c.worn,jacket)
+  assert.equal((markup(c.list,c.worn.id).match(/class="check"/g)||[]).length,1)
+  // Over a suit the hood is forced down and disabled whatever the stored
+  // preference; the preference itself is untouched, so a jacket restores it.
+  assert.deepEqual(hoodState(suit,true),{up:false,disabled:true})
+  assert.deepEqual(hoodState(suit,false),{up:false,disabled:true})
+  assert.deepEqual(hoodState(jacket,true),{up:true,disabled:false})
+  assert.deepEqual(hoodState(jacket,false),{up:false,disabled:false})
 })
 
 test('customizer cards carry suit colours and a spider, jackets a zip',()=>{

@@ -1,6 +1,8 @@
-// The character customizer: a full-screen suits screen offered to the
-// pause menu (overlay.js offer). Top tabs (Suits, Characters, Jackets,
-// Extras), a summary column, a grid of angular cards, the live figure
+// The character customizer: a full-screen outfits screen offered to the
+// pause menu (overlay.js offer). Top tabs (Outfits, Characters, Extras):
+// suits and jackets share the one Outfits grid and the one worn slot, so
+// equipping either replaces the other. A summary column, a grid of
+// angular cards, the live figure
 // framed on the right behind the screen's clear preview window, and a
 // detail panel for the highlighted choice. Browsing previews on the
 // figure at once; selecting equips and persists through the closet
@@ -24,11 +26,22 @@ const check = '<span class="check" aria-hidden="true">&#10003;</span>'
 // Cards a row in the grid, for the arrow keys and the D-pad.
 export const COLUMNS = 4
 export const TABS = [
-  {id:'suits', label:'Suits'},
+  {id:'outfits', label:'Outfits'},
   {id:'characters', label:'Characters'},
-  {id:'jackets', label:'Jackets'},
   {id:'extras', label:'Extras'},
 ]
+
+// A set is a suit or a jacket, never both; only one outfit is worn.
+export const kindOf = set => set.suit ? 'Suit' : 'Jacket'
+// The one grid's order: every suit first, then every jacket, each group
+// keeping the wardrobe's own order.
+export const orderedOutfits = list =>
+  [...list.filter(o=>o.set.suit),...list.filter(o=>!o.set.suit)]
+// The hood belongs to a jacket: over a suit it is forced down and its
+// toggle disabled, without touching the stored preference, so wearing a
+// jacket again brings the preference back as it was.
+export const hoodState = (worn,up) =>
+  worn?.suit ? {up:false,disabled:true} : {up:!!up,disabled:false}
 
 // The colours a set's card and detail block are painted with.
 export function coloursOf(set) {
@@ -53,14 +66,22 @@ export function torso(set) {
     (set.suit || set.backEmblem ? spider(c.emblem) : '<span class="zip"></span>')+'</i>'
 }
 
-// One card a set: torso swatch, name, equipped check, and for a locked
-// set its lock and what it asks. Locked sets stay focusable, to say so.
+// One card a set: torso swatch, name, its kind (Suit or Jacket), the
+// equipped check, and for a locked set its lock and what it asks. Suits
+// come first under their heading, then jackets under theirs, all in the
+// one grid; the headings are not cards, so arrow navigation walks the
+// cards alone. Locked sets stay focusable, to say so.
 export function markup(list, worn) {
-  return list.map(({set,open,ask})=>{
-    const label = set.name+(open ? '' : ', locked: '+ask)
-    return `<button type="button" class="swatch card" data-outfit="${set.id}" aria-pressed="${set.id === worn}"`+
+  let headed = null
+  return orderedOutfits(list).map(({set,open,ask})=>{
+    const kind = kindOf(set)
+    const head = kind === headed ? '' :
+      `<h4 class="cz-group">${kind}s</h4>`
+    headed = kind
+    const label = set.name+', '+kind+(open ? '' : ', locked: '+ask)
+    return head+`<button type="button" class="swatch card" data-outfit="${set.id}" data-kind="${kind.toLowerCase()}" aria-pressed="${set.id === worn}"`+
       `${open ? '' : ' aria-disabled="true"'} aria-label="${label}" title="${label}" style="${vars(set)}">`+
-      torso(set)+`<b>${set.name}</b>${set.id === worn ? check : ''}`+
+      torso(set)+`<b>${set.name}</b><span class="kind">${kind}</span>${set.id === worn ? check : ''}`+
       `${open ? '' : lock+`<small>${ask}</small>`}</button>`
   }).join('')
 }
@@ -111,23 +132,22 @@ export function outfitPanel({wardrobe, name = null}) {
     '<div class="cz-top">'+
       '<span class="cz-bumper" aria-hidden="true">L1</span>'+
       '<nav class="cz-tabs" role="tablist" aria-label="Customizer sections">'+
-      TABS.map(t=>`<button type="button" role="tab" data-tab="${t.id}" aria-selected="${t.id === 'suits'}">${t.label}</button>`).join('')+
+      TABS.map(t=>`<button type="button" role="tab" data-tab="${t.id}" aria-selected="${t.id === 'outfits'}">${t.label}</button>`).join('')+
       '</nav>'+
       '<span class="cz-bumper" aria-hidden="true">R1</span>'+
       '<div class="cz-brand"><h2 id="outfit-title">Customizer</h2><span class="cz-count"></span></div>'+
     '</div>'+
     '<aside class="cz-summary" aria-label="Currently equipped">'+
-      '<button type="button" class="cz-sum" data-jump="suits"><span class="cz-sum-head">Suit</span><span class="cz-sum-body"></span></button>'+
+      '<button type="button" class="cz-sum" data-jump="outfits"><span class="cz-sum-head">Outfit</span><span class="cz-sum-body"></span></button>'+
       '<button type="button" class="cz-sum" data-jump="characters"><span class="cz-sum-head">Character</span><span class="cz-sum-body"></span></button>'+
       '<button type="button" class="cz-sum" data-jump="extras"><span class="cz-sum-head">Extras</span><span class="cz-sum-body"></span></button>'+
     '</aside>'+
     '<main class="cz-main">'+
-      '<section data-section="suits"><header class="cz-grid-head"><h3>Suits</h3><span class="cz-progress"></span></header>'+
-      '<div class="wardrobe suits" role="group" aria-label="Suits"></div></section>'+
+      '<section data-section="outfits"><header class="cz-grid-head"><h3>Outfits</h3><span class="cz-progress"></span></header>'+
+      '<p class="cz-note">Suits and jackets share one slot &mdash; equipping one replaces the other.</p>'+
+      '<div class="wardrobe outfits" role="group" aria-label="Outfits: suits, then jackets"></div></section>'+
       '<section data-section="characters" hidden><header class="cz-grid-head"><h3>Characters</h3><span class="cz-progress"></span></header>'+
       '<div class="people" role="group" aria-label="Characters"></div></section>'+
-      '<section data-section="jackets" hidden><header class="cz-grid-head"><h3>Jackets</h3><span class="cz-progress"></span></header>'+
-      '<div class="wardrobe jackets" role="group" aria-label="Jackets"></div></section>'+
       '<section data-section="extras" hidden><header class="cz-grid-head"><h3>Extras</h3></header>'+
       '<div class="cz-extras">'+
         '<button type="button" class="cz-extra hood-toggle" aria-pressed="false"><b>Hood</b><span>Down</span></button>'+
@@ -150,15 +170,16 @@ export function outfitPanel({wardrobe, name = null}) {
       '<div class="outfit-say" role="status"></div>'+
     '</aside>'+
     '<footer class="cz-hints">'+
+      '<span class="cz-hint-slot">One outfit at a time</span>'+
       '<span><kbd>R</kbd> Rotate</span><span><kbd>Q</kbd>/<kbd>E</kbd> Tabs</span>'+
       '<span><kbd>Enter</kbd> Select</span>'+
       '<button type="button" class="back"><kbd>Esc</kbd> Close</button>'+
     '</footer>'
   const $ = q => node.querySelector(q)
-  const grid = $('.jackets'), suitGrid = $('.suits'), cast = $('.people'), lines = $('.webs')
+  const grid = $('.outfits'), cast = $('.people'), lines = $('.webs')
   const say = $('.outfit-say'), detail = $('.cz-detail')
   if (name) $('.cz-name').append(name.node)
-  let drawn = '', back = () => {}, tab = 'suits', open_ = false
+  let drawn = '', back = () => {}, tab = 'outfits', open_ = false
   // The highlighted choice per kind; browsing previews it, selecting equips.
   let selected = {kind:'outfit', id:null}
 
@@ -175,11 +196,11 @@ export function outfitPanel({wardrobe, name = null}) {
   function paintDetail() {
     const nameEl = $('.cz-detail-name'), art = $('.cz-detail-art')
     const status = $('.cz-detail-status'), state = $('.cz-detail-state'), equip = $('.cz-equip')
-    let title = '', locked = null
+    let title = '', locked = null, unavailable = null
     if (selected.kind === 'outfit') {
       const entry = entryOf(selected.id) || entryOf(wardrobe.worn.id)
       if (!entry) return
-      title = entry.set.name+(entry.set.suit ? ' Suit' : ' Jacket')
+      title = entry.set.name+' '+kindOf(entry.set)
       art.innerHTML = torso(entry.set)
       art.style.cssText = vars(entry.set)
       locked = entry.open ? null : entry.ask
@@ -194,38 +215,46 @@ export function outfitPanel({wardrobe, name = null}) {
       art.innerHTML = `<i class="rope-art" style="--main:${r.swatch}"></i>`
       art.style.cssText = ''
     } else {
+      const hood = hoodState(wardrobe.worn,wardrobe.hood)
       title = selected.id === 'hood' ? 'Hood' : 'Style'
-      art.innerHTML = `<i class="extra-art">${selected.id === 'hood' ? 'Hood '+(wardrobe.hood ? 'Up' : 'Down') : (wardrobe.style === 'comic' ? 'Comic' : 'Real')}</i>`
+      art.innerHTML = `<i class="extra-art">${selected.id === 'hood' ? 'Hood '+(hood.up ? 'Up' : 'Down') : (wardrobe.style === 'comic' ? 'Comic' : 'Real')}</i>`
       art.style.cssText = ''
+      if (selected.id === 'hood' && hood.disabled)
+        unavailable = 'Jackets only &mdash; the hood stays down over a suit. '+
+          'Your hood choice returns when you wear a jacket again.'
     }
     nameEl.textContent = title
     const isEquipped = equipped()
     status.textContent = locked ? 'Locked' : 'Ready'
     status.classList.toggle('locked',!!locked)
     state.innerHTML = locked ? `<span class="cz-locked">${locked}</span>` :
-      isEquipped ? '<span class="cz-equipped">&#10003; Equipped</span>' :
-      '<span class="cz-ready">Previewing</span>'
-    equip.textContent = locked ? 'Locked' : isEquipped ? 'Equipped' : 'Equip'
-    equip.disabled = !!locked || isEquipped
+      unavailable ? `<span class="cz-locked">${unavailable}</span>` :
+      isEquipped ? '<span class="cz-equipped">&#10003; Equipped'+
+        (selected.kind === 'outfit' ? ' &mdash; the only outfit worn' : '')+'</span>' :
+      selected.kind === 'outfit' ?
+        `<span class="cz-ready">Previewing &mdash; equip to replace ${wardrobe.worn.name} ${kindOf(wardrobe.worn)}</span>` :
+        '<span class="cz-ready">Previewing</span>'
+    equip.textContent = locked ? 'Locked' : unavailable ? 'Unavailable' :
+      isEquipped ? 'Equipped' : 'Equip'
+    equip.disabled = !!locked || !!unavailable || isEquipped
     $('.cz-preview-name').textContent = wardrobe.person.name+' · '+wardrobe.worn.name
   }
 
   function paintSummary() {
     const bodies = node.querySelectorAll('.cz-sum-body')
     const worn = wardrobe.worn
-    bodies[0].innerHTML = torso(worn)+`<b>${worn.name}</b>`
+    bodies[0].innerHTML = torso(worn)+`<b>${worn.name}</b><span class="cz-sum-kind">${kindOf(worn)} &mdash; only outfit worn</span>`
     bodies[1].innerHTML = `<i class="portrait"><img src="${wardrobe.person.picture}" alt=""></i><b>${wardrobe.person.name}</b>`
-    bodies[2].innerHTML = `<span class="cz-sum-extra">Hood ${wardrobe.hood ? 'Up' : 'Down'}<br>${wardrobe.web.name} rope</span>`
+    const hood = hoodState(worn,wardrobe.hood)
+    bodies[2].innerHTML = `<span class="cz-sum-extra">Hood ${hood.up ? 'Up' : 'Down'}${hood.disabled ? ' (jacket only)' : ''}<br>${wardrobe.web.name} rope</span>`
     const openCount = wardrobe.list.filter(o=>o.open).length
     $('.cz-count').textContent = openCount+' / '+wardrobe.list.length+' outfits'
     for (const sec of node.querySelectorAll('[data-section]')) {
       const prog = sec.querySelector('.cz-progress')
       if (!prog) continue
       if (sec.dataset.section === 'characters') prog.textContent = wardrobe.people.length+' characters'
-      else {
-        const list = wardrobe.list.filter(o=>sec.dataset.section === 'suits' ? o.set.suit : !o.set.suit)
-        prog.textContent = list.filter(o=>o.open).length+' / '+list.length+' unlocked'
-      }
+      else prog.textContent = wardrobe.list.filter(o=>o.open).length+' / '+
+        wardrobe.list.length+' unlocked'
     }
   }
 
@@ -237,31 +266,32 @@ export function outfitPanel({wardrobe, name = null}) {
     if (key !== drawn) {
       drawn = key
       const focused = document.activeElement?.dataset
-      grid.innerHTML = markup(wardrobe.list.filter(o=>!o.set.suit),worn)
-      suitGrid.innerHTML = markup(wardrobe.list.filter(o=>o.set.suit),worn)
+      grid.innerHTML = markup(wardrobe.list,worn)
       cast.innerHTML = personMarkup(wardrobe.people,wardrobe.person.id)
       lines.innerHTML = webMarkup(wardrobe.webs,wardrobe.web.id)
       if (focused?.outfit) node.querySelector(`[data-outfit="${focused.outfit}"]`)?.focus({preventScroll:true})
       else if (focused?.person) node.querySelector(`[data-person="${focused.person}"]`)?.focus({preventScroll:true})
     }
-    for (const b of node.querySelectorAll('[data-outfit]')) {
-      const on = b.dataset.outfit === worn
+    // The equipped check follows the worn outfit at once, suit or jacket:
+    // exactly one card carries it.
+    const mark = (b,on) => {
       b.setAttribute('aria-pressed',String(on))
       b.classList.toggle('equipped',on)
+      const tick = b.querySelector('.check')
+      if (on && !tick) b.insertAdjacentHTML('beforeend',check)
+      else if (!on && tick) tick.remove()
     }
-    for (const b of cast.children) {
-      const on = b.dataset.person === wardrobe.person.id
-      b.setAttribute('aria-pressed',String(on))
-      b.classList.toggle('equipped',on)
-    }
-    for (const b of lines.children) {
-      const on = b.dataset.web === wardrobe.web.id
-      b.setAttribute('aria-pressed',String(on))
-      b.classList.toggle('equipped',on)
-    }
-    const hood = $('.hood-toggle')
-    hood.setAttribute('aria-pressed',String(!!wardrobe.hood))
-    hood.querySelector('span').textContent = wardrobe.hood ? 'Up' : 'Down'
+    for (const b of node.querySelectorAll('[data-outfit]'))
+      mark(b,b.dataset.outfit === worn)
+    for (const b of cast.children) mark(b,b.dataset.person === wardrobe.person.id)
+    for (const b of lines.children) mark(b,b.dataset.web === wardrobe.web.id)
+    const hood = $('.hood-toggle'), hoodNow = hoodState(wardrobe.worn,wardrobe.hood)
+    hood.setAttribute('aria-pressed',String(hoodNow.up))
+    hood.setAttribute('aria-disabled',String(hoodNow.disabled))
+    hood.classList.toggle('disabled',hoodNow.disabled)
+    hood.title = hoodNow.disabled ? 'Hood: jackets only, down over a suit' : 'Hood up or down'
+    hood.querySelector('span').textContent =
+      hoodNow.disabled ? 'Down · Jacket only' : hoodNow.up ? 'Up' : 'Down'
     const style = $('.style-toggle')
     style.setAttribute('aria-pressed',String(wardrobe.style === 'comic'))
     style.querySelector('span').textContent = wardrobe.style === 'comic' ? 'Comic' : 'Real'
@@ -276,11 +306,8 @@ export function outfitPanel({wardrobe, name = null}) {
     for (const sec of node.querySelectorAll('[data-section]'))
       sec.hidden = sec.dataset.section !== id
     // Highlight the equipped item of the new tab and preview it.
-    if (id === 'suits' || id === 'jackets') {
-      const inTab = wardrobe.list.filter(o=>id === 'suits' ? o.set.suit : !o.set.suit)
-      const current = inTab.find(o=>o.set.id === wardrobe.worn.id) || inTab[0]
-      if (current) select('outfit',current.set.id)
-    } else if (id === 'characters') select('person',wardrobe.person.id)
+    if (id === 'outfits') select('outfit',wardrobe.worn.id)
+    else if (id === 'characters') select('person',wardrobe.person.id)
     else select('extra','hood')
     if (focusCard) focusSelected()
   }
@@ -317,7 +344,7 @@ export function outfitPanel({wardrobe, name = null}) {
     if (selected.kind === 'outfit') {
       const {set,locked} = wardrobe.choose(selected.id)
       if (locked) tell(set.name+' · '+locked,true)
-      else tell('Wearing '+set.name)
+      else tell('Wearing '+set.name+' '+kindOf(set)+' — the only outfit worn')
     } else if (selected.kind === 'person') {
       const id = selected.id
       asked = id
@@ -329,8 +356,13 @@ export function outfitPanel({wardrobe, name = null}) {
     } else if (selected.kind === 'web') {
       wardrobe.dye(selected.id)
       tell('Rope color: '+wardrobe.web.name)
-    } else if (selected.id === 'hood') wardrobe.toggleHood?.()
-    else wardrobe.toggleStyle?.()
+    } else if (selected.id === 'hood') {
+      // Over a suit the hood stays down and the stored jacket preference
+      // is left untouched, to return with the next jacket.
+      if (hoodState(wardrobe.worn,wardrobe.hood).disabled)
+        tell('Hood is for jackets — it stays down over a suit',true)
+      else wardrobe.toggleHood?.()
+    } else wardrobe.toggleStyle?.()
     paint()
   }
 
@@ -417,7 +449,7 @@ export function outfitPanel({wardrobe, name = null}) {
     move(by)
   })
 
-  // Into the menu's panel: frame the figure, Suits first, on the worn set.
+  // Into the menu's panel: frame the figure, Outfits first, on the worn set.
   function open(panel, done) {
     back = done
     open_ = true
@@ -426,7 +458,7 @@ export function outfitPanel({wardrobe, name = null}) {
     paint()
     tell('')
     wardrobe.framePreview?.(true)
-    showTab('suits',true)
+    showTab('outfits',true)
   }
   // Leaving by any route: the equipped look goes back on and the camera
   // returns to the game.
