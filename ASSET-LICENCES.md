@@ -88,3 +88,12 @@ PBR + projected emblems/webbing). Generator:
 scripts/suit-bake/method-hybrid.py; binary suit-data/l-*.bin and
 ffh-l-*.webp are regenerable from it plus out/methods/fbx and
 out/methods/decal intermediates. Fan-work IP risk as F.
+
+## FFH M-Q lens variations
+
+Lens-focus hybrids derived from L (F geometry, fan-IP flag as above):
+M LensGeo, N Super, O RimFill, P DecalLens, Q LensFinal. Radial
+webbing repainted over the K clean base atlas (CC0 ambientCG PBR).
+Generator: scripts/suit-bake/method-lens.py; binary
+suit-data/[m-q]-*.bin and ffh-[m-q]-*.webp are regenerable from it
+plus out/methods/hybrid and out/methods/decal intermediates.

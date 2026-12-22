@@ -108,6 +108,46 @@ const loaders = {
     spidermiles: () => fetchSuit('l-spidermiles'),
     peter: () => fetchSuit('l-peter'),
   },
+  m: {
+    rook: () => fetchSuit('m-rook'),
+    tam: () => fetchSuit('m-tam'),
+    nia: () => fetchSuit('m-nia'),
+    kai: () => fetchSuit('m-kai'),
+    spidermiles: () => fetchSuit('m-spidermiles'),
+    peter: () => fetchSuit('m-peter'),
+  },
+  n: {
+    rook: () => fetchSuit('n-rook'),
+    tam: () => fetchSuit('n-tam'),
+    nia: () => fetchSuit('n-nia'),
+    kai: () => fetchSuit('n-kai'),
+    spidermiles: () => fetchSuit('n-spidermiles'),
+    peter: () => fetchSuit('n-peter'),
+  },
+  o: {
+    rook: () => fetchSuit('o-rook'),
+    tam: () => fetchSuit('o-tam'),
+    nia: () => fetchSuit('o-nia'),
+    kai: () => fetchSuit('o-kai'),
+    spidermiles: () => fetchSuit('o-spidermiles'),
+    peter: () => fetchSuit('o-peter'),
+  },
+  p: {
+    rook: () => fetchSuit('p-rook'),
+    tam: () => fetchSuit('p-tam'),
+    nia: () => fetchSuit('p-nia'),
+    kai: () => fetchSuit('p-kai'),
+    spidermiles: () => fetchSuit('p-spidermiles'),
+    peter: () => fetchSuit('p-peter'),
+  },
+  q: {
+    rook: () => fetchSuit('q-rook'),
+    tam: () => fetchSuit('q-tam'),
+    nia: () => fetchSuit('q-nia'),
+    kai: () => fetchSuit('q-kai'),
+    spidermiles: () => fetchSuit('q-spidermiles'),
+    peter: () => fetchSuit('q-peter'),
+  },
 }
 
 // Base dye per region, seen until the baked textures land (and in the

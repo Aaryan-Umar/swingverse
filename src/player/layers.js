@@ -693,10 +693,10 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
   vec3 trim=kind==MASKRED?vec3(.78,.03,.10):kind==MASKGOLD?vec3(.85,.62,.22):
     kind==MASKWHITE?vec3(.90,.90,.94):vec3(.03,.03,.045);
   float seam=min(abs(sin(x*.055+(y-1510.)*.012)),abs(sin(x*.055-(y-1510.)*.012)));
-  c=mix(c,trim*(.35+.65*light),ss(.16,.02,seam)*(kind==MASKWHITE?.10:.34));
+  c=mix(c,trim*(.35+.65*light),ss(.16,.02,seam)*(kind==MASKWHITE?.10:ffhMethod>12.5?.06:.34));
   // Radial webbing from between the lenses, plus sourced fabric grain.
   float webD=webLines(vec2(p.x,y),vec2(0.,1622.),(kind==BAKEDMASK||kind==SHELLMASK)?31.:34.);
-  c=mix(c,trim*(.30+.55*light),ss(2.2+aa,1.-aa,webD)*(kind==MASKWHITE?.12:(kind==BAKEDMASK||kind==SHELLMASK)?.18:.55));
+  c=mix(c,trim*(.30+.55*light),ss(2.2+aa,1.-aa,webD)*(kind==MASKWHITE?.12:(kind==BAKEDMASK||kind==SHELLMASK)?(ffhMethod>12.5?.05:.18):.55));
   c+=vec3(.06)*ss(4.6+aa,2.8-aa,webD)*ss(1.6-aa,3.+aa,webD);
   vec4 grain=texture2D(suitFabric,vec2(p.x,y)/62.);
   if(kind==MASKGOLD) grain=texture2D(suitMetal,vec2(p.x,y)/62.);
@@ -705,6 +705,39 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
   float narrow=sat(.45*look.w+.55*ss(1.4,3.2,motion.w));
   float open=(1.-.92*blink)*(1.-.38*narrow)+.10*recognition.y;
   bool bakedMask=kind==BAKEDMASK||kind==SHELLMASK;
+  // FFH M-O lens variants: angular F polygon / superellipse teardrop
+  // with a true black frame, replacing the round oval fill. P bakes
+  // its lens into the atlas and never reaches here (call site skips).
+  if(bakedMask&&ffhMethod>12.5&&(ffhMethod<15.5||ffhMethod>16.5)){
+    float blinkL=sat(look.z);
+    float narrowL=sat(.45*look.w+.55*ss(1.4,3.2,motion.w));
+    float openL=max(.18,(1.-.92*blinkL)*(1.-.38*narrowL)+.10*recognition.y);
+    vec2 lp=vec2(x-37.-look.x*2.2,(y-1628.-look.y*2.5)/openL);
+    float sdL; float frameL;
+    if(ffhMethod>13.5&&ffhMethod<14.5){ // N Super: superellipse
+      vec2 qL=mat2(cos(.50),sin(.50),-sin(.50),cos(.50))*lp;
+      float innerL=ss(6.,-14.,qL.x);
+      qL.x+=.34*innerL*ss(4.,-25.,qL.y)*10.;
+      qL.y-=.26*innerL*ss(2.,23.,qL.y)*14.;
+      float rxL=qL.x<0.?13.5:17.5;
+      float ryL=qL.y<0.?25.:23.;
+      float rL=pow(pow(abs(qL.x)/rxL,3.2)+pow(abs(qL.y)/ryL,3.2),1./3.2);
+      sdL=(rL-1.)*13.5; frameL=4.2;
+    }else{ // M LensGeo / O RimFill: F angular polygon
+      float scL=ffhMethod>16.5?1.04:ffhMethod>14.5?.92:1.;
+      sdL=lensD(lp/scL)*scL;
+      frameL=ffhMethod>16.5?6.:ffhMethod>14.5?7.5:5.;
+    }
+    float ringL=ss(frameL+aa,frameL-aa,sdL)*ss(-aa,aa,sdL);
+    float lensL=ss(aa,-aa,sdL);
+    vec3 whiteL=mix(vec3(.62,.74,.90),vec3(1.05,1.03,1.0),sat(.30+.70*light));
+    whiteL*=.82+.36*ss(38.,-38.,lp.y);
+    whiteL+=vec3(.16)*ss(3.,0.,abs(sdL+3.)); // inner bevel catch-light
+    c=mix(c,vec3(.02,.02,.03)*(.35+.65*light),ringL);
+    c=mix(c,whiteL,lensL);
+    c*=1.-.30*lineAA(y-1549.,.8,aa)*ss(24.,8.,x);
+    return c;
+  }
   vec2 centre=bakedMask?vec2(37.+look.x*2.2,1628.+look.y*2.5)
     :vec2(34.+look.x*2.2,1618.+look.y*2.5);
   vec2 q=vec2(x-centre.x,y-centre.y);
@@ -1022,7 +1055,7 @@ void main(){
   if(kind==PRINT) c+=dye*pigment*(.29+.13*nightAmt)*signal;
   c=mix(base,c,paint);
   if(kind==FACE && rest.z>53.) c=portrait(c,mark,lamp,sky);
-  if(maskKind && rest.z>40.) c=maskPaint(c,mark,lamp,sky,kind);
+  if(maskKind && rest.z>40. && !(ffhMethod>15.5&&ffhMethod<16.5&&(kind==BAKEDMASK||kind==SHELLMASK))) c=maskPaint(c,mark,lamp,sky,kind);
 
   if(kind==HAND){
     float a=clamp(.45*max(fwidth(mark.x),fwidth(mark.y)),.005,2.);
