@@ -54,7 +54,23 @@ for (const person of PEOPLE) {
       return hi - lo
     }
     assert.ok(widthAt(1600) > 150 && widthAt(1600) < 210, `head ${widthAt(1600)}`)
-    assert.ok(widthAt(850) > 300 && widthAt(850) < 420, `hips ${widthAt(850)}`)
+    // Heroic ratio, not long/narrow: torso-only chest wider than waist,
+    // shoulders/traps broad against the ~1.73m height.
+    const torsoWidthAt = y => {
+      let lo = 1e9, hi = -1e9
+      for (let i = 0; i < verts; i++)
+        if (kind[i] === SHELLTORSO && Math.abs(pos[3*i+1] - y) < 25) {
+          lo = Math.min(lo, pos[3*i]); hi = Math.max(hi, pos[3*i])
+        }
+      return hi - lo
+    }
+    assert.ok(torsoWidthAt(1420) > torsoWidthAt(1150) + 45,
+      `shoulders ${torsoWidthAt(1420)} vs waist ${torsoWidthAt(1150)}`)
+    assert.ok(torsoWidthAt(1350) > torsoWidthAt(1150) - 12,
+      `chest ${torsoWidthAt(1350)} vs waist ${torsoWidthAt(1150)}`)
+    assert.ok(torsoWidthAt(1420) > 330, `shoulders ${torsoWidthAt(1420)}`)
+    assert.ok(torsoWidthAt(1480) > 280, `traps ${torsoWidthAt(1480)}`)
+    assert.ok(widthAt(850) > 300 && widthAt(850) < 440, `hips ${widthAt(850)}`)
     assert.ok(widthAt(720) > 290 && widthAt(720) < 400, `thighs ${widthAt(720)}`)
     assert.ok(widthAt(505) > 270 && widthAt(505) < 360, `knees ${widthAt(505)}`)
     let minY = 1e9, maxY = -1e9
@@ -84,4 +100,5 @@ test('baked suit swaps the shell in; other outfits keep the figure', () => {
   for (const person of PEOPLE)
     assert.ok(loader.includes(`import('./suit-shell-${person}.js')`), `${person} lazy chunk`)
   assert.match(loader, /mesh\.bind\(actor\.skeleton/, 'shares the actor skeleton')
+  assert.match(loader, /one kind per triangle/, 'no kind interpolation streaks')
 })

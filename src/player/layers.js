@@ -295,9 +295,15 @@ vec2 ffhUV(int kind){
   }
   // Each chart clamps to its own rect: shell vertices can sit outside
   // the range the tailored figure spanned (clavicles inside |x| 130).
-  if(kind==BAKEDARM)
-    return vec2((512.+(clamp(abs(rest.x),130.,650.)-130.)/520.*512.)/1024.,
-      1.-(400.+(90.-clamp(rest.z,-90.,90.))/180.*400.)/1024.);
+  if(kind==BAKEDARM){
+    // Angle around the bind arm axis, so inner-arm detail is not
+    // compressed the way a flat z chart compressed it.
+    float ax=clamp(abs(rest.x),130.,650.);
+    float axisY=mix(1438.,1008.,clamp((ax-190.)/348.,0.,1.));
+    float ang=atan(rest.y-axisY,rest.z-14.);
+    return vec2((512.+(ax-130.)/520.*512.)/1024.,
+      1.-(400.+(3.14159-ang)/6.28318*400.)/1024.);
+  }
   if(kind==BAKEDGLOVE)
     return vec2((512.+(clamp(abs(rest.x),430.,660.)-430.)/230.*256.)/1024.,
       1.-(800.+(1120.-clamp(rest.y,840.,1120.))/280.*224.)/1024.);
@@ -316,12 +322,18 @@ vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
     vec3 baked=texture2D(ffhMap,fuv).rgb;
     vec4 fnorm=texture2D(ffhNorm,fuv);
     float microFade=ss(14.,3.,length(toEye));
-    N=perturbN(N,V,fuv*3.,fnorm.rgb*2.-1.,.45*microFade);
+    N=perturbN(N,V,fuv*3.,fnorm.rgb*2.-1.,.62*microFade);
     // Sourced fabric weave over the bake, as the procedural suits get.
     vec4 weaveTex=texture2D(suitFabric,vec2(rest.x,rest.y)/70.);
     baked*=.95+.10*weaveTex.a*microFade;
     if(kind==BAKEDBOOT||kind==SHELLBOOT) baked*=mix(.25,1.,ss(8.,30.,rest.y)); // sole
-    suitMat=vec2(fnorm.a,mix(.30,.06,fnorm.a));
+    // Bend wrinkles over the bake at elbows, knees, hips, shoulders.
+    float bendB=ss(64.,16.,abs(rest.y-505.))*step(abs(rest.x),220.)+
+      ss(80.,22.,abs(abs(rest.x)-365.))*ss(300.,360.,abs(rest.x))+
+      ss(70.,20.,abs(rest.y-985.))*.7;
+    float foldsB=sin(rest.y*.5+noise(rest.xy*.02)*6.)*.5+.5;
+    baked*=1.-.13*clamp(bendB,0.,1.)*ss(.55,.9,foldsB);
+    suitMat=vec2(fnorm.a,mix(.42,.10,fnorm.a));
     return baked;
   }
   if(bakedKind(kind)){
@@ -446,7 +458,7 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
   float seam=min(abs(sin(x*.055+(y-1510.)*.012)),abs(sin(x*.055-(y-1510.)*.012)));
   c=mix(c,trim*(.35+.65*light),ss(.16,.02,seam)*(kind==MASKWHITE?.10:.34));
   // Radial webbing from between the lenses, plus sourced fabric grain.
-  float webD=webLines(vec2(p.x,y),vec2(0.,1618.),34.);
+  float webD=webLines(vec2(p.x,y),vec2(0.,1622.),(kind==BAKEDMASK||kind==SHELLMASK)?22.:34.);
   c=mix(c,trim*(.30+.55*light),ss(2.2+aa,1.-aa,webD)*(kind==MASKWHITE?.12:(kind==BAKEDMASK||kind==SHELLMASK)?.18:.55));
   c+=vec3(.06)*ss(4.6+aa,2.8-aa,webD)*ss(1.6-aa,3.+aa,webD);
   vec4 grain=texture2D(suitFabric,vec2(p.x,y)/62.);
@@ -455,12 +467,16 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
   float blink=sat(look.z);
   float narrow=sat(.45*look.w+.55*ss(1.4,3.2,motion.w));
   float open=(1.-.92*blink)*(1.-.38*narrow)+.10*recognition.y;
-  vec2 centre=vec2(34.+look.x*2.2,1618.+look.y*2.5);
+  bool bakedMask=kind==BAKEDMASK||kind==SHELLMASK;
+  vec2 centre=bakedMask?vec2(35.+look.x*2.2,1622.+look.y*2.5)
+    :vec2(34.+look.x*2.2,1618.+look.y*2.5);
   vec2 q=vec2(x-centre.x,y-centre.y);
-  float tilt=-.15;
+  float tilt=bakedMask?-.28:-.15;
   q=mat2(cos(tilt),-sin(tilt),sin(tilt),cos(tilt))*q;
-  float taper=1.+.32*ss(8.,-48.,q.y)+.14*ss(18.,48.,q.y);
-  float d=length(vec2(q.x*taper/25.5,q.y/(47.*max(.08,open))))-1.;
+  float taper=bakedMask?1.+.55*ss(6.,-42.,q.y)+.30*ss(14.,42.,q.y)
+    :1.+.32*ss(8.,-48.,q.y)+.14*ss(18.,48.,q.y);
+  float d=bakedMask?length(vec2(q.x*taper/18.,q.y/(34.*max(.08,open))))-1.
+    :length(vec2(q.x*taper/25.5,q.y/(47.*max(.08,open))))-1.;
   float ring=ss(.17,.04,d)*ss(-.05,-.17,d);
   float lens=ss(.015,-.035,d);
   vec3 white=mix(vec3(.62,.74,.90),vec3(1.05,1.03,1.0),sat(.30+.70*light));
@@ -827,7 +843,7 @@ void main(){
     float glaze=ss(.48,.59,N.y+.33*edge+.17*cool+.094*tooth);
     float shine=ss(.86,.93,N.y+.3*rim+.14*tooth);
     float slick=ss(.904,.973,spec+.032*tooth)*hot;
-    float varnish=wet*(hair?.33:skin?.21:ink?.12:.68)*exposure;
+    float varnish=wet*(hair?.33:skin?.21:ink?.12:suitKind||maskKind?.88:.68)*exposure;
     vec3 sheen=mix(vec3(.46,.57,.85),vec3(.19,.38,.81),night);
     c*=1.-.17*varnish;
     c+=varnish*(sheen*(.13*glaze+.24*shine)+.66*slick*vec3(1.13,.75,.36));
@@ -849,7 +865,7 @@ void main(){
     if(suitKind||maskKind){
       vec3 refl=reflect(-V,N);
       float softbox=ss(.15,.75,refl.y)*ss(.9,.2,abs(refl.x-.35));
-      float glossAmt=metal?.85:kind==SUITGLOSS||kind==EMBLEMWHITE?.8:.35;
+      float glossAmt=metal?.85:kind==SUITGLOSS||kind==EMBLEMWHITE?.8:bakedKind(kind)?.55:.35;
       c+=studioAmt*softbox*glossAmt*mix(vec3(.35,.40,.52),dye*1.6,metal?.6:.25);
     }
   }

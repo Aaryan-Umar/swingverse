@@ -95,7 +95,7 @@ def normals(Pts, tris):
         np.add.at(N, tris[:, k], fn)
     return N / (np.linalg.norm(N, axis=1, keepdims=True) + 1e-12)
 
-def smooth_weights(Wn, tris, passes=2, keep=0.55):
+def smooth_weights(Wn, tris, passes=3, keep=0.5):
     """Blur skin weights over mesh edges: joints bend, not pinch."""
     W = Wn.copy()
     edges = np.vstack([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
@@ -119,7 +119,7 @@ def classify(Pts, dominant):
             kind[i] = GLOVE
         elif d.startswith(('shoulder', 'upperarm', 'lowerarm')):
             kind[i] = ARM
-        elif d.startswith(('foot', 'ball')) or (d.startswith('lowerleg') and y[i] < 385):
+        elif y[i] < 205 and d.startswith(('foot', 'ball', 'lowerleg')):
             kind[i] = BOOT
         elif d.startswith(('upperleg', 'lowerleg')):
             kind[i] = LEG
@@ -168,10 +168,10 @@ def lens_rims(Pts, tris, Wn, kind, bones):
         ring, seg = [], 28
         for i in range(seg):
             a = i / seg * 2 * np.pi
-            lx, ly = np.cos(a) * 27, np.sin(a) * 49
-            tilt = -0.15 * side
-            x = side * 34 + lx * np.cos(tilt) - ly * np.sin(tilt) * side
-            y = 1618 + lx * np.sin(tilt) * side + ly * np.cos(tilt)
+            lx, ly = np.cos(a) * 19, np.sin(a) * 34
+            tilt = -0.28 * side
+            x = side * 35 + lx * np.cos(tilt) - ly * np.sin(tilt) * side
+            y = 1622 + lx * np.sin(tilt) * side + ly * np.cos(tilt)
             # Mask surface depth near this point, from shell vertices.
             d = np.hypot(Pts[:, 0] * 1000 - x, Pts[:, 1] * 1000 - y)
             near = d < 45
@@ -179,7 +179,7 @@ def lens_rims(Pts, tris, Wn, kind, bones):
             ring.append([x / 1000, y / 1000, z / 1000])
         ring = np.array(ring)
         # Two rings (outer/inner) with a front face and a skirt to the mask.
-        centre = np.array([side * 34 / 1000, 1618 / 1000, ring[:, 2].mean()])
+        centre = np.array([side * 35 / 1000, 1622 / 1000, ring[:, 2].mean()])
         inner = centre + (ring - centre) * np.array([0.82, 0.88, 1.0])
         inner[:, 2] += 0.0015
         skirt = ring.copy(); skirt[:, 2] -= 0.012
@@ -205,7 +205,7 @@ def shooter_bands(Pts, tris, Wn, kind, bones, rig):
         u = np.cross(axis, [0, 1, 0]); u /= np.linalg.norm(u)
         v = np.cross(axis, u)
         seg, pts = 20, []
-        for along, r in ((-0.016, 0.040), (0.0, 0.045), (0.016, 0.040)):
+        for along, r in ((-0.015, 0.037), (0.0, 0.042), (0.015, 0.037)):
             for i in range(seg):
                 a = i / seg * 2 * np.pi
                 pts.append(centre + axis * along + (u * np.cos(a) + v * np.sin(a)) * r)
@@ -257,6 +257,67 @@ def fix_winding(Pts, tris):
     tris[flip] = tris[flip][:, [0, 2, 1]]
     return tris
 
+
+def _band(y, lo, hi):
+    """Smooth 0..1..0 window over bind height y (metres)."""
+    t = np.clip((y - lo) / max(hi - lo, 1e-6), 0, 1)
+    return np.sin(t * np.pi) ** 2
+
+def _interp(y, pts):
+    xs = np.array([q[0] for q in pts]); ys = np.array([q[1] for q in pts])
+    return np.interp(y, xs, ys)
+
+def reshape(Pts, kind):
+    """Heroic proportions: uniform scale cannot fix a long/narrow ratio,
+    so widen chest/traps/shoulders, thicken arms and legs around their
+    axes, and shorten the head/neck read -- all in bind space, skeleton
+    and game height untouched. Nathan: traps deformed, suit much longer
+    than wider; chest measured narrower than the waist before this."""
+    P = Pts.copy(); y = P[:, 1] * 1000
+    # Torso: chest/traps much wider, waist kept, hips slightly wider;
+    # depth added at chest/back so it does not read as a flat board.
+    torso = kind == TORSO
+    fx = _interp(y, [(800,1.05),(950,0.98),(1050,0.95),(1150,1.10),
+                     (1250,1.28),(1350,1.37),(1420,1.27),(1480,1.21),(1540,1.09)])
+    fx = 1 + (fx-1) * np.clip((300-np.abs(P[:,0]*1000))/130, 0.25, 1)
+    fz = _interp(y, [(800,1.06),(1050,1.02),(1250,1.20),(1400,1.18),(1540,1.08)])
+    P[torso,0] *= fx[torso]; P[torso,2] *= fz[torso]
+    # Traps: fill the slope from neck to shoulder and lift it, so the
+    # neck does not sit in a crater between peaked clavicles.
+    trap = torso & (y > 1360) & (y < 1540) & (np.abs(P[:,0]*1000) > 35) & (np.abs(P[:,0]*1000) < 300)
+    lift = 0.020 * _band(y, 1360, 1540) * np.clip((np.abs(P[:,0]*1000)-35)/150, 0, 1)
+    P[trap,1] += lift[trap]
+    # Neck thicker, head a touch wider and shorter (crown down, chin up
+    # around the eye line the skeleton fixes).
+    mask = kind == MASK
+    neck = mask & (y < 1570)
+    P[neck,0] *= 1.20; P[neck,2] *= 1.14
+    head = mask & (y >= 1570)
+    P[head,0] *= 1.05
+    P[mask,1] = 1.618 + (P[mask,1]-1.618) * 0.965
+    # Arms/gloves: thicken around the bind arm axis, shift out to meet
+    # the wider shoulders.
+    for sgn in (1,-1):
+        axis = np.array([[sgn*0.190,1.438,0.0],[sgn*0.365,1.210,0.015],[sgn*0.538,1.008,0.028]])
+        sel = np.isin(kind,[ARM,GLOVE]) & (np.sign(P[:,0]) == sgn)
+        for i in np.where(sel)[0]:
+            d = [np.linalg.norm(P[i]-axis[0]), np.linalg.norm(P[i]-axis[1])]
+            a,b = (axis[0],axis[1]) if d[0] < d[1] else (axis[1],axis[2])
+            t = np.clip(np.dot(P[i]-a,b-a)/np.dot(b-a,b-a),0,1)
+            c = a+(b-a)*t
+            f = 1.34 if kind[i]==ARM and abs(P[i,0])<0.365 else 1.25 if kind[i]==ARM else 1.12
+            P[i] = c + (P[i]-c)*f
+            P[i,0] += sgn*0.014*np.clip((abs(P[i,0])-0.19)/0.35,0,1)
+    # Legs/boots: fuller thigh/calf around each leg axis, centres out.
+    for sgn in (1,-1):
+        sel = np.isin(kind,[LEG,BOOT]) & (np.sign(P[:,0]) == sgn)
+        cx = sgn*0.092
+        f = np.where(y>600,1.15,np.where(y>380,1.11,1.08))
+        P[sel,0] = cx + (P[sel,0]-cx)*f[sel] + sgn*0.006
+        P[sel,2] *= np.where(y[sel]>380,1.14,1.10)
+    P[:,1] = np.maximum(P[:,1],0.002)
+    return P
+
 def build_shell(person_id, rig, names):
     if person_id == 'rook':
         cfg = ROOK
@@ -288,6 +349,12 @@ def build_shell(person_id, rig, names):
         Pts = ellipsoid_blend(Pts, sel, np.array([side * 0.092, 0.042, 0.052]),
                               np.array([0.050, 0.050, 0.128]), 0.45)
     Pts[:, 1] = np.maximum(Pts[:, 1], 0.002)
+    # Traps/neck: heavy smoothing where the clavicle transfer peaked,
+    # then the proportion reshape (wider, not scaled).
+    trap_sel = (Pts[:,1] > 1.34) & (Pts[:,1] < 1.58) & (np.abs(Pts[:,0]) < 0.30)
+    Pts = smooth_positions(Pts, tris, trap_sel, 14, 0.38)
+    Pts = reshape(Pts, kind)
+    Pts = smooth_positions(Pts, tris, trap_sel, 6, 0.30)
     Pts = smooth_positions(Pts, tris, np.isin(kind, [TORSO, ARM]), 2, 0.16)
     Pts, tris, Wn, kind = lens_rims(Pts, tris, Wn, kind, bones)
     Pts, tris, Wn, kind = shooter_bands(Pts, tris, Wn, kind, bones, rig)

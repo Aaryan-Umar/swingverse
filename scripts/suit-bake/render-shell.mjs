@@ -41,9 +41,13 @@ function ffhUV(k, x, y, z) {
     return [(side * 256 + (ang + Math.PI) / (2 * Math.PI) * 256) / 1024,
       1 - (400 + (980 - y) / 860 * 400) / 1024]
   }
-  if (k === 30)
-    return [(512 + (Math.min(650, Math.max(130, Math.abs(x))) - 130) / 520 * 512) / 1024,
-      1 - (400 + (90 - Math.min(90, Math.max(-90, z))) / 180 * 400) / 1024]
+  if (k === 30) {
+    const ax = Math.min(650, Math.max(130, Math.abs(x)))
+    const axisY = 1438 + (1008 - 1438) * Math.min(1, Math.max(0, (ax - 190) / 348))
+    const ang = Math.atan2(y - axisY, z - 14)
+    return [(512 + (ax - 130) / 520 * 512) / 1024,
+      1 - (400 + (Math.PI - ang) / (2 * Math.PI) * 400) / 1024]
+  }
   if (k === 32)
     return [(512 + (Math.abs(x) - 430) / 230 * 256) / 1024,
       1 - (800 + (1120 - y) / 280 * 224) / 1024]
@@ -63,8 +67,8 @@ function sample(k, x, y, z) {
 // The shader's expressive lens, approximated: white teardrop per eye.
 function lens(x, y, z) {
   if (z < 55) return 0
-  const qx = Math.abs(x) - 34, qy = y - 1618
-  const d = Math.hypot(qx / 25.5, qy / 47)
+  const qx = Math.abs(x) - 35, qy = y - 1622
+  const d = Math.hypot(qx / 18, qy / 34)
   return d < 1 ? 1 : d < 1.18 ? .25 : 0
 }
 
@@ -84,6 +88,7 @@ async function render(view) {
   const depth = new Float32Array(W * H).fill(-1e9)
   const proj = i => {
     const x = pos[3 * i], y = pos[3 * i + 1], z = pos[3 * i + 2]
+    if (view === 'neck') return [W / 2 + x * scale * 2.6, H * .62 - (y - 1450) * scale * 2.6, z]
     if (view === 'side') return [W / 2 + z * scale, H - (y + 60) * scale, x]
     if (view === 'back') return [W / 2 - x * scale, H - (y + 60) * scale, -z]
     return [W / 2 + x * scale, H - (y + 60) * scale, z]
@@ -116,8 +121,10 @@ async function render(view) {
       const x = w0 * pos[3 * ids[0]] + w1 * pos[3 * ids[1]] + w2 * pos[3 * ids[2]]
       const y = w0 * pos[3 * ids[0] + 1] + w1 * pos[3 * ids[1] + 1] + w2 * pos[3 * ids[2] + 1]
       const z = w0 * pos[3 * ids[0] + 2] + w1 * pos[3 * ids[1] + 2] + w2 * pos[3 * ids[2] + 2]
-      let c = sample(kind[ids[0]], x, y, z)
-      const l = kind[ids[0]] === 40 ? lens(x, y, z) : 0
+      const ks = ids.map(i => kind[i])
+      const triKind = ks[0] === ks[1] || ks[0] === ks[2] ? ks[0] : ks[1]
+      let c = sample(triKind, x, y, z)
+      const l = triKind === 40 ? lens(x, y, z) : 0
       if (l) c = c.map((v, k) => v * (1 - l) + [245, 248, 255][k] * l)
       depth[o2] = d
       for (let ch = 0; ch < 3; ch++)
@@ -128,4 +135,4 @@ async function render(view) {
   await sharp(img, {raw: {width: W, height: H, channels: 3}}).png().toFile(file)
   console.log(file)
 }
-for (const view of ['front', 'back', 'side']) await render(view)
+for (const view of ['front', 'back', 'side', 'neck']) await render(view)

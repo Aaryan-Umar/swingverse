@@ -121,6 +121,18 @@ def spider(bx, by, cx, cy, scale):
         d = np.minimum(d, seg_d(qx, py, ax, ay, bx2, by2) - w)
     return d * scale
 
+def wrap_blend(col, hgt, rgh, n=10):
+    # Blend chart left/right edges so wrap seams (torso side, leg back,
+    # mask back) do not show a noise/colour step.
+    for arr in (col, hgt, rgh):
+        left = arr[:, :n].copy(); right = arr[:, -n:].copy()
+        t = np.linspace(0, 1, n, dtype=np.float32)
+        if arr.ndim == 3: t = t[None, :, None]
+        else: t = t[None, :]
+        arr[:, :n] = left * (1 - t * .5) + right[:, ::-1] * (t * .5) if arr.ndim == 3 else left * (1 - t * .5) + right[:, ::-1] * (t * .5)
+        arr[:, -n:] = right * (1 - t[:, ::-1] * .5) + left[:, ::-1] * (t[:, ::-1] * .5) if arr.ndim == 3 else right * (1 - t[:, ::-1] * .5) + left[:, ::-1] * (t[:, ::-1] * .5)
+    return col, hgt, rgh
+
 def put(rect, col, hgt, rgh):
     x, y, w, h = rect
     albedo[y:y + h, x:x + w] = col
@@ -138,21 +150,21 @@ db = np.abs(b - back)
 col, hgt = black_cloth((400, 1024))
 rgh = np.full((400, 1024), .68, np.float32)
 # Red front panel: wide at the chest, tapering to a point at the belt.
-half = 150 - 55 * ss(1380, 1030, y) + 26 * ss(1030, 990, y)
-panel = ss(half + 7, half - 7, df) * ss(985, 1015, y)
+half = 168 - 62 * ss(1380, 1040, y) + 30 * ss(1040, 1000, y) - 70 * ss(1000, 958, y) * ss(90, 10, df)
+panel = ss(half + 7, half - 7, df) * ss(948, 978, y)
 # Red shoulder caps wrapping to the sides, and the back yoke.
-caps = ss(1362, 1402, y) * ss(430, 350, df)
-yoke = ss(1388, 1428, y) * ss(430, 330, db)
+caps = ss(1338, 1382, y) * ss(445, 360, df)
+yoke = ss(1362, 1406, y) * ss(445, 345, db)
 red_mask = np.clip(panel + caps + yoke, 0, 1)
 rcol, rhgt = red_cloth((400, 1024))
 col = mix(col, rcol, red_mask)
 hgt = hgt * (1 - red_mask) + rhgt * red_mask
 rgh = rgh * (1 - red_mask) + .5 * red_mask
 # Black webbing over the red, radial from the chest emblem / back yoke.
-for cx, cy in [(front, 1312), (back, 1445)]:
-    groove, lip = webbing(b, y, cx, cy)
+for cx, cy in [(front, 1336), (back, 1445)]:
+    groove, lip = webbing(b, y, cx, cy, 23.)
     g = groove * red_mask
-    col = mix(col, np.array([.02, .02, .028], np.float32), g * .78)
+    col = mix(col, np.array([.02, .02, .028], np.float32), g * .62)
     col += lip[..., None] * red_mask[..., None] * .03
     hgt -= g * .35
 # Panel seams where red meets black, with a stitched lip.
@@ -160,10 +172,16 @@ edge = ss(.16, .02, np.abs(red_mask - .5)) * ss(1520, 1490, y)
 col *= 1 - edge[..., None] * .45
 hgt -= edge * .7
 # Red belt band around sides and back, black buckle block at the front.
-belt = ss(996, 1008, y) * ss(1052, 1040, y) * ss(120, 190, df)
+belt = ss(1002, 1014, y) * ss(1058, 1046, y)
 col = mix(col, rcol * .92, belt)
 rgh = rgh * (1 - belt) + .46 * belt
 hgt += belt * .25
+buckle = ss(34, 24, df) * ss(1006, 1018, y) * ss(1054, 1042, y)
+col = mix(col, np.array([.05,.05,.07], np.float32), buckle * .9)
+rgh = rgh * (1 - buckle) + .34 * buckle
+brief = ss(7, 2.5, np.abs(y - (972 - 46 * ss(0, 190, np.minimum(df, db))))) * ss(1010, 990, y)
+col *= 1 - brief[..., None] * .42
+hgt -= brief * .55
 # Muscle shading baked as AO: pec shelf, ab lines, lat sweep, side falloff.
 ao = 1 - .16 * ss(120, 30, np.abs(y - 1248)) * ss(170, 60, df)
 ao *= 1 - .10 * ss(14, 4, np.abs(y - 1150)) * ss(120, 40, df)
@@ -171,17 +189,18 @@ ao *= 1 - .12 * ss(14, 4, np.abs(y - 1082)) * ss(110, 40, df)
 ao *= .82 + .18 * np.cos(np.clip((b - front) / 581, -1, 1) * np.pi / 2) ** 2
 col *= ao[..., None]
 # Emblem decals with relief: small silver/black chest, large white back.
-sd = spider(b, y, front, 1312, .40)
+sd = spider(b, y, front, 1336, .22)
 cover = ss(2.2, -2.2, sd)
-col = mix(col, SILVER, cover)
-col = mix(col, np.array([.05, .05, .07], np.float32), ss(1.2, -3.5, sd) * .55)
+col = mix(col, SILVER * .72, cover)
+col = mix(col, np.array([.04, .04, .06], np.float32), ss(1.2, -3.5, sd) * .72)
 hgt += cover * .6
 rgh = rgh * (1 - cover) + .3 * cover
-sd = spider((b - back) * .42 + back, y, back, 1278, 1.05)
+sd = spider((b - back) * .38 + back, (y - 1286) * 1.22 + 1286, back, 1286, .94)
 cover = ss(2.6, -2.6, sd)
 col = mix(col, WHITE, cover)
 hgt += cover * .65
 rgh = rgh * (1 - cover) + .32 * cover
+col, hgt, rgh = wrap_blend(col, hgt, rgh)
 put(rect, col, hgt, rgh)
 
 # ----------------------------------------------------------------- legs
@@ -206,33 +225,35 @@ for side_i in range(2):
     band = ss(16, 6, np.abs(ly - 388))
     col = mix(col, np.array([.04, .04, .05], np.float32), band * .85)
     hgt += band * .3
+    col, hgt, rgh = wrap_blend(col, hgt, rgh, 8)
     put(rect, col, hgt, rgh)
 
 # ----------------------------------------------------------------- arms
 rect = (512, 400, 512, 400)
 ax = np.linspace(130, 650, 512, dtype=np.float32)[None, :].repeat(400, 0)
-az = np.linspace(90, -90, 400, dtype=np.float32)[:, None].repeat(512, 1)
+az = np.linspace(np.pi, -np.pi, 400, dtype=np.float32)[:, None].repeat(512, 1)  # angle around arm axis
 col, hgt = black_cloth((400, 512), rib_axis=0)
 rgh = np.full((400, 512), .68, np.float32)
-col *= (.82 + .26 * ss(-70, 70, az))[..., None]
+col *= (.80 + .34 * np.cos(az) ** 2)[..., None]
 rcol, rhgt = red_cloth((400, 512))
 # Red shoulder cap, red forearm band with black stripe, shooter band.
-cap = ss(302, 252, ax)
-band = ss(382, 402, ax) * ss(486, 466, ax)
-stripe = ss(10, 4, np.abs(ax - 434))
+cap = ss(258, 218, ax)
+band = ss(398, 416, ax) * ss(478, 460, ax)
+stripe = ss(9, 3.5, np.abs(ax - 438))
 red_mask = np.clip(cap + band, 0, 1)
 col = mix(col, rcol, red_mask)
 hgt = hgt * (1 - red_mask) + rhgt * red_mask
 rgh = rgh * (1 - red_mask) + .5 * red_mask
 col = mix(col, np.array([.03, .03, .04], np.float32), stripe * band * .9)
-groove, lip = webbing(ax, az * 2.2 + 1150, 150, 1150, 30)
+groove, lip = webbing(ax, az * 42 + 1150, 150, 1150, 23.)
 col = mix(col, np.array([.02, .02, .028], np.float32), groove * cap * .6)
 hgt -= groove * cap * .3
 shooter = ss(486, 498, ax) * ss(528, 516, ax)
 col = mix(col, np.array([.09, .09, .11], np.float32), shooter * .92)
-col = mix(col, RED, ss(10, 5, np.abs(ax - 507)) * ss(26, 8, np.abs(az)) * .9)
+col = mix(col, RED, ss(10, 5, np.abs(ax - 507)) * ss(.7, .25, np.abs(az)) * .9)
 hgt += shooter * .8
 rgh = rgh * (1 - shooter) + .35 * shooter
+col, hgt, rgh = wrap_blend(col, hgt, rgh, 6)
 put(rect, col, hgt, rgh)
 
 # ---------------------------------------------------------------- boots
@@ -256,11 +277,11 @@ gy = np.linspace(1120, 840, 224, dtype=np.float32)[:, None].repeat(256, 1)
 col, hgt = black_cloth((224, 256))
 rgh = np.full((224, 256), .6, np.float32)
 rcol, rhgt = red_cloth((224, 256))
-fingers = ss(548, 578, gx)
+fingers = ss(556, 584, gx)
 col = mix(col, rcol, fingers)
 hgt = hgt * (1 - fingers) + rhgt * fingers
 rgh = rgh * (1 - fingers) + .48 * fingers
-knuckle = ss(9, 3, np.abs(gx - 556))
+knuckle = ss(8, 2.5, np.abs(gx - 562)) + .6 * ss(7, 2.5, np.abs(gx - 596))
 col *= 1 - knuckle[..., None] * .35
 hgt -= knuckle * .5
 put(rect, col, hgt, rgh)
@@ -271,10 +292,11 @@ mx = np.linspace(-283, 283, 256, dtype=np.float32)[None, :].repeat(224, 0)
 my = np.linspace(1760, 1480, 224, dtype=np.float32)[:, None].repeat(256, 1)
 col, hgt = red_cloth((224, 256))
 rgh = np.full((224, 256), .5, np.float32)
-groove, lip = webbing(mx, my, 0, 1618, 26)
-col = mix(col, np.array([.02, .02, .028], np.float32), groove * .88)
+groove, lip = webbing(mx, my, 0, 1622, 20.)
+col = mix(col, np.array([.02, .02, .028], np.float32), groove * .72)
 col += lip[..., None] * .06
 hgt -= groove * .35
+col, hgt, rgh = wrap_blend(col, hgt, rgh, 8)
 put(rect, col, hgt, rgh)
 
 # ------------------------------------------------------------ normal map
