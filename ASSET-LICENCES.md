@@ -120,3 +120,36 @@ blended in method-q-suits.py. Design facts researched from public
 references (figure/costume guides and wikis); no copyrighted
 textures or models copied. Material micro-surface remains CC0
 ambientCG Fabric085/Metal032/Leather009 above. Fan-work IP risk as F.
+
+## V2 suits (all six)
+
+Far From Home V2, Homecoming V2, Classic V2, Across V2, Iron Spider
+V2 and Symbiote V2: reference-measured procedural atlases at 2048
+(selectable beside the current suits and FFH A-Q variants, shared Q
+geometry). Generators: scripts/suit-bake/v2-*.py, encoded by
+scripts/suit-bake/method-v2-suits.py; binary
+suit-data/ffh-*v2-*.webp are regenerable from them. Design measured
+from owner-supplied reference images and public reference research;
+no copyrighted textures or models copied. Fan-work IP risk as F.
+
+## News helicopter model
+
+The helicopter airframe in `src/expansion/helicopter.js` is
+"Helicopter" by Polyfork (https://polyfork.dev/asset/helicopter-9d1986),
+licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Credit: "Helicopter" by Polyfork (https://polyfork.dev/asset/helicopter-9d1986), CC BY 4.0.
+Changes made: meshopt-compressed and quantized (504 KB -> 79 KB GLB,
+base64-embedded in helicopter.js), non-uniformly rescaled onto the
+game's local frame, vertex colours recoloured toward a white/blue
+news livery, and game details added around it (decals, camera ball,
+searchlight, nav lights, boarding steps, belly hook). The model's
+own `rotor-main` / `rotor-tail` pivots are kept and spun.
+
+Candidate checked and not used: Mint's CC0 helicopter library
+(https://mint.gg/free-3d-helicopter-models; police patrol 18,818 tris
+/ 1.8 MB, civilian utility 19,576 tris / 2.1 MB, licence verified as
+CC0 1.0 on the model pages). Those are single fused static shells
+with embedded PBR textures and toy-like proportions (short tail, no
+separate tail rotor), so splitting/decimating them would have cost
+more and looked worse than the Polyfork model with ready rotor
+pivots.

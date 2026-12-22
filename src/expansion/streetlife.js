@@ -2,6 +2,9 @@ import * as T from 'three'
 import {densityScale} from './settings.js'
 import {nativeReaction,desiredSpeed,stepHeldCar,newHeldCar,densityKeep,
   carSize,STOP_GAP} from '../island/traffic/react.js'
+import {createStreetProps,propCounts} from './props.js'
+
+export {propCounts}
 
 export {nativeReaction,desiredSpeed,stepHeldCar,densityKeep,STOP_GAP}
 
@@ -100,6 +103,15 @@ export function pedReaction({dist,playerHeight,mode,landed=false,personality=0})
   return 'walk'
 }
 
+// What a pedestrian does about the news helicopter passing overhead
+// (horizontal distance to the point under it). Close: scatter out from
+// under it, shielding their face; nearer ring: look up / photograph.
+export function heliReaction({dist,personality=0}) {
+  if (dist < 42) return 'flee'
+  if (dist < 90) return personality > .45 ? 'photo' : 'look'
+  return 'walk'
+}
+
 const rand = (a,b) => a+Math.random()*(b-a)
 const pick = list => list[Math.floor(Math.random()*list.length)]
 const clamp = (v,a,b) => Math.min(b,Math.max(a,v))
@@ -140,18 +152,21 @@ export function personSpec(rolls) {
   const r = i => rolls[i%rolls.length]
   const pickFrom = (list,i) => list[Math.floor(r(i)*list.length)%list.length]
   const dress = r(8) < .2
+  const child = r(19) < .07
+  const older = !child && r(20) < .12
   return {
-    height:1.56+r(0)*.32,         // 1.56-1.88 m
+    age:child?'child':older?'older':'adult',
+    height:child?1.14+r(0)*.24:1.56+r(0)*.32, // children 1.14-1.38 m
     build:.86+r(1)*.36,           // slim to broad
     skin:pickFrom(skinTones,2),
-    hair:pickFrom(hairColours,3),
+    hair:older?pickFrom([0xb8b0a4,0xd6d3d1,0x9a6b3f],3):pickFrom(hairColours,3),
     hairStyle:pickFrom(HAIR_STYLES,4),
     top:pickFrom(topColours,5),
     bottom:pickFrom(bottomColours,6),
     shoes:pickFrom([0x111111,0xe5e7eb,0x7f1d1d,0x1d4ed8,0x44403c,0xf59e0b],7),
     dress,
     bag:r(9) < .3,
-    stoop:r(10) < .13?.12:0,      // a few older walkers
+    stoop:older?.14:r(10) < .05?.1:0,
     jacket:r(11) < .45,           // open jacket over a shirt
     shirt:pickFrom(topColours,12),
     shorts:!dress && r(13) < .22,
@@ -159,13 +174,26 @@ export function personSpec(rolls) {
     glasses:r(15) < .18,
     beard:r(16) < .16,
     backpack:r(17) < .24,
-    scarf:r(18) < .12
+    scarf:r(18) < .12,
+    headphones:!child && r(21) < .14,
+    coffee:!child && r(22) < .16,     // takeaway cup in hand
+    shopping:r(23) < .15,             // carrier bags
+    hood:r(24) < .13,                 // hoodie hood up
+    headscarf:!child && r(25) < .07,
+    hivis:!child && r(26) < .06,      // worker vest + hard hat
+    tie:!child && r(27) < .1
   }
 }
 
 export function makePerson(detailed=true) {
-  const spec = personSpec(Array.from({length:19},()=>Math.random()))
+  const spec = personSpec(Array.from({length:28},()=>Math.random()))
+  const detailParts = [] // face/accessories, LOD-hidden at distance
+  const detail = mesh => { detailParts.push(mesh); return mesh }
   const g = new T.Group(), b = spec.build
+  // Accessory mesh budget: variety must not stack into draw calls.
+  const room = () => {
+    let n = 0; g.traverse(o => { if (o.isMesh) n++ }); return n < 32
+  }
   const hipY = .88, shoulderY = 1.4
   // Hips + tapered torso + shoulders: a clothed human trunk, not a slab.
   // A jacket is two side panels over a contrasting shirt front.
@@ -186,6 +214,12 @@ export function makePerson(detailed=true) {
       mat(spec.top,.85))
     skirt.position.y = .64; g.add(skirt)
   }
+  if (spec.hivis && detailed && room()) { // worker: fluorescent vest, silver bands
+    g.add(detail(part(unitCyl,.46*b,.5,.29,0xa3e635,0,1.16,0,.75)))
+    g.add(detail(part(unitCyl,.47*b,.07,.3,0xd4d4d8,0,1.06,0,.4,.3)))
+  }
+  if (spec.tie && detailed && !spec.hivis && room())
+    g.add(detail(part(unitBox,.07,.42,.02,pick(topColours),0,1.18,.145,.7)))
   if (spec.scarf && detailed)
     g.add(part(unitCyl,.24,.12,.24,pick(topColours),0,1.43,0,.95))
   if (spec.backpack && detailed) {
@@ -195,6 +229,7 @@ export function makePerson(detailed=true) {
     g.add(part(unitBox,.3,.36,.12,pick(topColours),.3*b,1.0,-.05,.85))
   // Head group so it can look at the player independently of the body.
   const head = new T.Group(); head.position.y = 1.46; g.add(head)
+  if (spec.age === 'child') head.scale.setScalar(1.16)
   head.add(part(unitCyl,.09,.12,.09,spec.skin,0,.01,0,.65)) // neck
   head.add(part(unitSphere,.205,.26,.225,spec.skin,0,.17,0,.6)) // skull/face
   head.add(part(unitSphere,.07,.09,.07,spec.skin,0,.1,.1,.6)) // jaw/chin
@@ -244,6 +279,24 @@ export function makePerson(detailed=true) {
     cap.scale.set(1,1.1,1.05); cap.position.y = .2; head.add(cap)
     head.add(part(unitBox,.16,.02,.15,spec.top,0,.24,.16,.85)) // brim
   }
+  if (detailed && spec.headscarf && room()) { // wraps hair, drapes to shoulders
+    const wrap = part(unitSphere,.25,.3,.26,pick(topColours),0,.19,-.03,.9)
+    head.add(detail(wrap))
+    head.add(detail(part(unitBox,.24,.3,.06,wrap.material.color.getHex(),
+      0,-.08,-.1,.9)))
+  } else if (detailed && spec.hood && room()) { // hoodie hood up around the head
+    const hood = part(unitSphere,.27,.32,.28,spec.top,0,.18,-.055,.9)
+    head.add(detail(hood))
+  }
+  if (detailed && spec.hivis && room()) { // hard hat over whatever hair
+    head.add(detail(part(unitCyl,.3,.035,.3,0xfacc15,0,.285,0,.5)))
+    head.add(detail(part(unitSphere,.22,.16,.22,0xfacc15,0,.3,0,.5)))
+  }
+  if (detailed && spec.headphones && !spec.headscarf && !spec.hood && room()) {
+    head.add(detail(part(unitBox,.05,.22,.05,0x111111,0,.33,0,.5)))
+    for (const side of [-1,1])
+      head.add(detail(part(unitCyl,.09,.05,.09,0x1f2937,side*.115,.19,0,.5)))
+  }
   // Jointed limbs: thigh+shin+shoe, upper arm+forearm+hand. Shorts and
   // short sleeves show skin; low quality drops the second segment (and
   // face/bag) to save draw calls.
@@ -276,13 +329,23 @@ export function makePerson(detailed=true) {
     }
     arms.push({shoulder,elbow})
   }
+  if (detailed && spec.coffee && !spec.shopping && room()) {
+    const cup = part(unitCyl,.07,.13,.07,0xf5f5f4,.3,.78,.14,.7)
+    g.add(detail(cup))
+    g.add(detail(part(unitCyl,.075,.04,.075,0x713f12,.3,.82,.14,.8)))
+  }
+  if (detailed && spec.shopping && room()) {
+    g.add(detail(part(unitBox,.24,.34,.13,pick(topColours),-.34,.62,.05,.9)))
+    if (!spec.bag)
+      g.add(detail(part(unitBox,.2,.28,.11,pick(topColours),.34,.66,-.03,.9)))
+  }
   const phone = part(unitBox,.09,.17,.03,0x0a0a0a,.3,1.54,.26,.35)
   phone.visible = false; g.add(phone)
   const flash = new T.Mesh(new T.SphereGeometry(.1,8,6),
     new T.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0}))
   flash.position.set(.3,1.62,.34); g.add(flash)
   g.traverse(o => { if (o.isMesh) o.frustumCulled = false })
-  return {group:g,legs,arms,head,phone,flash,spec}
+  return {group:g,legs,arms,head,phone,flash,spec,detailParts}
 }
 
 export function createStreetLife(ctx,{motor,settings}) {
@@ -352,11 +415,99 @@ export function createStreetLife(ctx,{motor,settings}) {
     const l = agent.lane
     return sample(l.axis,l.coord+(l.offset||0),l.along+l.dir*dist).blocked
   }
+  // Which side of a pavement lane is the road: sample across both
+  // ways; the road side is neither pavement nor building within ~6 m.
+  function roadSide(lane,along=lane.along) {
+    for (const side of [-1,1]) {
+      const near = sample(lane.axis,lane.coord+side*3.6,along)
+      const far = sample(lane.axis,lane.coord+side*6,along)
+      if (!near.blocked && !near.sidewalk && !far.blocked) return side
+    }
+    return 0
+  }
+  const acrossPoint = (lane,off,along=lane.along) => lane.axis === 'x'
+    ? {x:along,z:lane.coord+off} : {x:lane.coord+off,z:along}
+  const facingAcross = (lane,side) => lane.axis === 'x'
+    ? (side > 0 ? 0 : Math.PI) : (side > 0 ? Math.PI/2 : -Math.PI/2)
+
+  // Validated prop placement for props.js, on/near real pavements.
+  // Returns {x,y,z,yaw} or null (the prop retries later, hidden).
+  function placeProp(kind,player) {
+    if (searches >= 3) return null
+    const lane = getLane(player)
+    if (!lane) return null
+    // Anchor to real pavement here (a pooled lane can extend past the
+    // end of a streamed pavement, where everything reads as road).
+    const here = sample(lane.axis,lane.coord,lane.along)
+    if (!here.sidewalk || here.blocked) return null
+    const side = roadSide(lane)
+    if (!side) return null
+    const at = (off,y=SIDEWALK_Y,yaw=laneYaw(lane)) => {
+      const p = acrossPoint(lane,off)
+      return {x:p.x,y,z:p.z,yaw}
+    }
+    if (kind === 'busstop') {
+      const spot = sample(lane.axis,lane.coord-side*.9,lane.along)
+      return spot.sidewalk && !spot.blocked
+        ? at(-side*.9,SIDEWALK_Y,facingAcross(lane,side)) : null
+    }
+    if (kind === 'parked') {
+      // Kerbside on the asphalt, clear of buildings/pavement, aligned
+      // with the street. Static: never enters the traffic system.
+      for (const off of [3.1,3.8,4.5]) {
+        const c = lane.coord+side*off
+        const mid = sample(lane.axis,c,lane.along)
+        const ends = [sample(lane.axis,c,lane.along-2.4),
+          sample(lane.axis,c,lane.along+2.4)]
+        if (!mid.blocked && !mid.sidewalk &&
+            ends.every(e => !e.blocked && !e.sidewalk))
+          return at(side*off,STREET_Y,
+            laneYaw({...lane,dir:Math.random()<.5?-1:1}))
+      }
+      return null
+    }
+    if (kind === 'cones') {
+      const spot = sample(lane.axis,lane.coord+side*1.9,lane.along)
+      return !spot.blocked ? at(side*1.9,STREET_Y+.02) : null
+    }
+    if (kind === 'lamp') {
+      const spot = sample(lane.axis,lane.coord+side*1.1,lane.along)
+      return spot.sidewalk && !spot.blocked
+        ? at(side*1.1,SIDEWALK_Y,facingAcross(lane,side)) : null
+    }
+    if (kind === 'pigeons') return at(rand(-.8,.8))
+    return null
+  }
+  const props = createStreetProps(ctx,{settings,makePerson,place:placeProp})
+
+  // A road crossing from this lane: scan across the road for the far
+  // pavement with no blocker in between. Returns the far lane + the
+  // crossing geometry, or null where there is no far pavement.
+  function findCrossing(agent) {
+    const lane = agent.lane, side = roadSide(lane)
+    if (!side) return null
+    for (let off=5;off<=22;off+=1.7) {
+      const c = lane.coord+side*off
+      const far = sample(lane.axis,c,lane.along)
+      if (far.blocked) return null
+      if (!far.sidewalk) continue
+      for (let mid=2.5;mid<off;mid+=2.5)
+        if (sample(lane.axis,lane.coord+side*mid,lane.along).blocked)
+          return null
+      const from = acrossPoint(lane,0), to = acrossPoint(lane,side*off)
+      return {from,to,side,wait:rand(.7,1.4),t:0,
+        length:off,
+        farLane:{axis:lane.axis,coord:c,along:lane.along,
+          centre:lane.along,sidewalk:true,
+          dir:Math.random()<.5?-1:1,offset:0}}
+    }
+    return null
+  }
   function place(agent) {
     const p = lanePosition(agent.lane)
     agent.group.position.set(
       agent.free?agent.free.x:p.x,
-      p.y+(agent.hop||0),
+      p.y+(agent.hop||0)-(agent.dip||0),
       agent.free?agent.free.z:p.z)
     agent.group.rotation.y = agent.yaw ?? laneYaw(agent.lane)
   }
@@ -364,11 +515,22 @@ export function createStreetLife(ctx,{motor,settings}) {
     // Detail (face, second limb segments, accessories) is capped: the
     // first 20 people on a full GPU, nobody on low.
     const made = makePerson(!ctx.low && people.length < 20)
-    const agent = {...made,lane:null,speed:rand(1.05,1.95),phase:rand(0,9),
+    const agent = {...made,lane:null,
+      speed:made.spec.age === 'child' ? rand(1.2,2.1) : rand(1.05,1.95),
+      phase:rand(0,9),
       react:0,photo:0,gather:0,wave:0,dodge:0,cheer:0,look:0,flinch:0,
       stopFor:0,hop:0,personality:Math.random(),slot:rand(0,Math.PI*2),
       scale:made.spec.height/1.72,cool:rand(0,2),
-      yaw:0,headYaw:0,headPitch:0,free:null,retry:0,check:rand(.2,.9)}
+      yaw:0,headYaw:0,headPitch:0,free:null,retry:0,check:rand(.2,.9),
+      // Social/idle life: some people stop to talk in pairs, some check
+      // a phone, some cross the road at corners; everyone flees the
+      // helicopter when it passes low overhead.
+      // Every fourth person is a talker (plus random extras), so
+      // conversations form at any density, not just on lucky rolls.
+      talker:people.length%4 === 1 || Math.random() < .15,
+      talk:null,talkCool:rand(2,10),
+      idle:0,idleCool:rand(6,26),cross:null,flee:0,dip:0,
+      detailShown:true,lookPoint:null}
     agent.group.scale.setScalar(agent.scale)
     agent.group.visible = false
     ctx.scene.add(agent.group); people.push(agent)
@@ -379,11 +541,22 @@ export function createStreetLife(ctx,{motor,settings}) {
   // hitch: at most two corridor searches per step.
   function assign(agent,player) {
     if (searches >= 2) { agent.retry = rand(.05,.3); return false }
-    const lane = getLane(player)
+    let lane = getLane(player)
     if (!lane) { agent.retry = rand(.6,1.4); agent.lane = null; return false }
+    // Talkers spawn near another talker on the same pavement, so
+    // conversations actually form instead of relying on chance meetings
+    // across a whole district.
+    if (agent.talker && Math.random() < .65) {
+      const other = people.find(o => o !== agent && o.talker && o.lane &&
+        o.group.visible)
+      if (other) lane = {...other.lane,
+        along:other.lane.along+rand(-5,5),
+        dir:Math.random()<.5?-1:1,offset:0}
+    }
     agent.lane = lane
     agent.free = null
     agent.react = agent.gather = agent.dodge = agent.flinch = 0
+    agent.talk = agent.cross = null; agent.flee = agent.idle = agent.dip = 0
     agent.yaw = laneYaw(lane)
     place(agent)
     return true
@@ -427,7 +600,11 @@ export function createStreetLife(ctx,{motor,settings}) {
   const overlay = !ctx.mapTraffic
 
   function offsetNativeCars(shapes,t,player) {
-    if (!overlay) return shapes
+    // Parked prop cars ride along as static colliders in both cities.
+    const parked = props.shapes()
+    // Own cars (own-cars.js) already react and collide; the native
+    // overlay must not hold them back a second time.
+    if (!overlay || ctx.ownTraffic) return parked.length ? [...shapes,...parked] : shapes
     if (!player) trafficStates.clear() // races: native traffic runs free
     const scale = densityScale(settings.traffic)
     const hoods = [], cabins = []
@@ -437,7 +614,8 @@ export function createStreetLife(ctx,{motor,settings}) {
       if (Math.abs(base-STREET_Y) < .06) hoods.push(s)
       else if (base > STREET_Y+.7 && base < STREET_Y+2.6) cabins.push(s)
     }
-    if (!hoods.length && !trafficStates.size) return shapes
+    if (!hoods.length && !trafficStates.size)
+      return parked.length ? [...shapes,...parked] : shapes
     const dt = trafficTime === null ? 0
       : Math.min(.1,Math.max(0,t-trafficTime))
     if (t > (trafficTime ?? -Infinity)) trafficTime = t
@@ -532,7 +710,8 @@ export function createStreetLife(ctx,{motor,settings}) {
         cab.vx = best.dx*s.speed; cab.vz = best.dz*s.speed
       }
     }
-    return drop.size ? shapes.filter(s => !drop.has(s)) : shapes
+    const kept = drop.size ? shapes.filter(s => !drop.has(s)) : shapes
+    return parked.length ? [...kept,...parked] : kept
   }
 
   // Drawn side of the overlay: shift instanced native cars (and their
@@ -551,7 +730,7 @@ export function createStreetLife(ctx,{motor,settings}) {
     })
   }
   function shiftInstances() {
-    if (!overlay) return
+    if (!overlay || ctx.ownTraffic) return // native models already hidden
     const scale = densityScale(settings.traffic)
     if (scale >= 1 && !trafficStates.size) return
     if (!carMeshes) findTrafficMeshes()
@@ -617,6 +796,9 @@ export function createStreetLife(ctx,{motor,settings}) {
 
   function step(dt,player,action) {
     elapsed += dt; searches = 0
+    // The helicopter is a sibling system; read its state lazily (it is
+    // published on ctx.expansion after both are created).
+    const heli = ctx.expansion?.helicopter?.state ?? null
     if (prevPlayer && dt > 0)
       playerVel = {x:(player.x-prevPlayer.x)/dt,
         y:(player.y-prevPlayer.y)/dt,z:(player.z-prevPlayer.z)/dt}
@@ -658,6 +840,13 @@ export function createStreetLife(ctx,{motor,settings}) {
       if (reaction === 'cheer') a.cheer = Math.max(a.cheer,1.8)
       if (reaction === 'wave' && a.cool <= 0) { a.wave = 2.4; a.cool = 5 }
       if (reaction === 'photo' && a.cool <= 0) { a.photo = 2; a.cool = 5 }
+      // Close overhead swing: even shy lookers get a phone out, so a
+      // pass overhead always reads (personality only picks wave/photo).
+      if (reaction === 'look' && action.mode === 'swing' && dist < 26 &&
+          a.cool <= 0) {
+        if (a.personality > .5) a.wave = 2.4; else a.photo = 2
+        a.cool = 5
+      }
       if (reaction === 'look' || reaction === 'wave' || reaction === 'photo')
         a.look = Math.max(a.look,.5)
       // While gathered round a landing, some keep photographing/cheering.
@@ -670,6 +859,54 @@ export function createStreetLife(ctx,{motor,settings}) {
       a.dodge = Math.max(0,a.dodge-dt); a.cheer = Math.max(0,a.cheer-dt)
       a.look = Math.max(0,a.look-dt); a.flinch = Math.max(0,a.flinch-dt)
       a.stopFor = Math.max(0,a.stopFor-dt)
+      a.flee = Math.max(0,a.flee-dt); a.idle = Math.max(0,a.idle-dt)
+      a.talkCool = Math.max(0,a.talkCool-dt)
+      a.idleCool = Math.max(0,a.idleCool-dt)
+      a.lookPoint = null
+      if (heli?.present) {
+        const heliDist = Math.hypot(p.x-heli.position.x,p.z-heli.position.z)
+        const hr = heliReaction({dist:heliDist,personality:a.personality})
+        if (hr === 'flee') {
+          a.flee = Math.max(a.flee,.9); a.talk = null; a.idle = 0
+          a.lookPoint = {x:heli.position.x,z:heli.position.z,height:55}
+        } else if (hr !== 'walk' && dist < 130) {
+          a.look = Math.max(a.look,.6)
+          a.lookPoint = {x:heli.position.x,z:heli.position.z,height:55}
+          if (hr === 'photo' && a.cool <= 0) { a.photo = 2; a.cool = 6 }
+        }
+      }
+      // Strong reactions break up conversations and phone checks.
+      if (a.dodge > 0 || a.gather > 0 || a.flinch > 0) {
+        if (a.talk?.partner) a.talk.partner.talk = null
+        a.talk = null; a.idle = 0
+      }
+      // Start a conversation: a talker whose cooldown elapsed pairs
+      // with the nearest free talker; they meet and chat face to face.
+      if (a.talker && !a.talk && !a.cross && !a.free && a.talkCool <= 0 &&
+          a.gather <= 0 && a.flee <= 0 && dist < 270) {
+        let best = null, bestD = 80
+        for (const other of people) {
+          if (other === a || !other.talker || other.talk || !other.lane ||
+              other.cross || other.free || !other.group.visible) continue
+          const d = Math.hypot(other.group.position.x-p.x,
+            other.group.position.z-p.z)
+          // Same pavement only: nobody meets for a chat in the road.
+          const sameSide = other.lane.axis === a.lane.axis
+            ? Math.abs(other.lane.coord-a.lane.coord) < 7 : d < 18
+          if (sameSide && d < bestD) { bestD = d; best = other }
+        }
+        if (best) {
+          const meet = {x:(p.x+best.group.position.x)/2,
+            z:(p.z+best.group.position.z)/2}
+          a.talk = {partner:best,meet,phase:'meet',t:rand(10,22)}
+          best.talk = {partner:a,meet,phase:'meet',t:a.talk.t}
+        } else a.talkCool = rand(3,8)
+      }
+      // Idle phone check while walking an unhurried stretch.
+      if (!a.talk && !a.cross && !a.free && a.idleCool <= 0 &&
+          a.look <= 0 && dist > 14) {
+        a.idle = rand(2.2,4.5); a.idleCool = rand(14,34)
+      }
 
       let speed = a.speed, desiredYaw = laneYaw(a.lane)
       const toPlayer = Math.atan2(player.x-p.x,player.z-p.z)
@@ -683,8 +920,57 @@ export function createStreetLife(ctx,{motor,settings}) {
         a.free = {x:p.x+Math.sin(awayYaw)*1.1*dt,
           z:p.z+Math.cos(awayYaw)*1.1*dt}
         desiredYaw = toPlayer; speed = dist < 2.2 ? 1.1 : 0
+      } else if (a.flee > 0 && heli?.present) {
+        // Scatter out from under the helicopter, glancing up at it.
+        const away = Math.atan2(p.x-heli.position.x,p.z-heli.position.z)
+        a.free = {x:p.x+Math.sin(away)*3.3*dt,z:p.z+Math.cos(away)*3.3*dt}
+        desiredYaw = away; speed = 3.3
       } else if (a.flinch > 0) {
         desiredYaw = toPlayer; speed = 0
+      } else if (a.cross) {
+        // Cross the road: wait at the kerb looking both ways, then
+        // walk the zebra to the far pavement and resume there.
+        const c = a.cross
+        if (c.wait > 0) {
+          c.wait -= dt; speed = 0
+          desiredYaw = Math.atan2(c.to.x-p.x,c.to.z-p.z)+
+            Math.sin(elapsed*2.2+a.phase)*.85
+        } else {
+          c.t += dt*1.65/Math.max(1,c.length)
+          const k = Math.min(1,c.t)
+          a.free = {x:c.from.x+(c.to.x-c.from.x)*k,
+            z:c.from.z+(c.to.z-c.from.z)*k}
+          a.dip = .15*Math.sin(k*Math.PI)
+          desiredYaw = Math.atan2(c.to.x-c.from.x,c.to.z-c.from.z)
+          speed = 1.65
+          if (k >= 1) {
+            a.lane = c.farLane; a.free = null; a.cross = null; a.dip = 0
+          }
+        }
+      } else if (a.talk) {
+        const partner = a.talk.partner
+        if (!partner?.lane || !partner.group.visible) {
+          a.talk = null; a.talkCool = rand(6,16)
+        } else {
+          const side = a.slot > Math.PI ? .55 : -.55
+          const tx = a.talk.meet.x+side, tz = a.talk.meet.z+side*.4
+          const dx = tx-p.x, dz = tz-p.z, d = Math.hypot(dx,dz)
+          if (a.talk.phase === 'meet' && d > .8) {
+            a.free = {x:p.x+dx/d*1.7*dt,z:p.z+dz/d*1.7*dt}
+            desiredYaw = Math.atan2(dx,dz); speed = 1.7
+          } else {
+            a.talk.phase = 'chat'; speed = 0
+            desiredYaw = Math.atan2(partner.group.position.x-p.x,
+              partner.group.position.z-p.z)
+            a.talk.t -= dt
+            if (a.talk.t <= 0) {
+              partner.talk = null; partner.talkCool = rand(14,34)
+              a.talk = null; a.talkCool = rand(14,34)
+            }
+          }
+        }
+      } else if (a.idle > 0) {
+        desiredYaw = a.yaw; speed = 0 // stopped, checking a phone
       } else if (a.gather > 0 && dist > 4.6) {
         // Gather to a ring slot around where the player landed.
         const tx = player.x+Math.sin(a.slot)*5.4, tz = player.z+Math.cos(a.slot)*5.4
@@ -709,6 +995,19 @@ export function createStreetLife(ctx,{motor,settings}) {
         if (a.check <= 0) {
           a.check = rand(.5,1)
           const blocked = aheadBlocked(a,4.5)
+          // Sometimes cross the road here instead of turning: only
+          // where a far pavement validates, zebra stripes laid down.
+          if (!blocked && Math.random() < .16) {
+            const crossing = findCrossing(a)
+            if (crossing) {
+              a.cross = crossing
+              const mid = {x:(crossing.from.x+crossing.to.x)/2,
+                z:(crossing.from.z+crossing.to.z)/2}
+              props.addCrosswalk(mid.x,STREET_Y+.02,mid.z,
+                Math.atan2(crossing.to.x-crossing.from.x,
+                  crossing.to.z-crossing.from.z),crossing.length)
+            }
+          }
           // At a corner, turn onto the cross pavement if it validates
           // (sometimes even when not blocked, for natural routes);
           // otherwise turn back. Never walk into a building.
@@ -750,16 +1049,24 @@ export function createStreetLife(ctx,{motor,settings}) {
         a.legs[0].knee.rotation.x = Math.max(0,-Math.cos(a.phase))*stride*.8
         a.legs[1].knee.rotation.x = Math.max(0,Math.cos(a.phase))*stride*.8
       }
+      const chatting = a.talk?.phase === 'chat'
+      const speaking = chatting &&
+        Math.sin(elapsed*.55+a.phase) > -.2 // turns at talking
       const waveArm = a.wave > 0 || a.cheer > 0
       const armsUp = a.photo > 0 ? -2.5 : a.dodge > 0 || a.flinch > 0 ? -2.3
-        : a.stopFor > 0 ? -1.15 : null
+        : a.flee > 0 ? -2.75 // shielding face from the downdraft
+        : a.stopFor > 0 ? -1.15
+        : a.idle > 0 ? -1.05 // phone held up in front
+        : speaking ? -.85+Math.sin(elapsed*3.1+a.phase)*.35 // gesturing
+        : null
       a.arms[0].shoulder.rotation.x = armsUp ?? -swing*.8
       a.arms[1].shoulder.rotation.x = armsUp ?? swing*.8
       a.arms[0].shoulder.rotation.y = Math.sin(a.phase)*stride*.18
       a.arms[1].shoulder.rotation.y = -Math.sin(a.phase)*stride*.18
       if (a.arms[0].elbow) {
         const bend = a.photo > 0 ? -.2 : a.dodge > 0 || a.flinch > 0 ? -.5
-          : a.stopFor > 0 ? -.7 : null
+          : a.flee > 0 ? -1.15 : a.stopFor > 0 ? -.7
+          : a.idle > 0 ? -.8 : speaking ? -.55 : null
         a.arms[0].elbow.rotation.x = bend ?? -.3-Math.max(0,swing)*.6
         a.arms[1].elbow.rotation.x = bend ?? -.3-Math.max(0,-swing)*.6
         a.arms[1].elbow.rotation.z = waveArm
@@ -776,13 +1083,25 @@ export function createStreetLife(ctx,{motor,settings}) {
       // overhead swings are watched/photographed looking up — else it
       // faces travel with a slight bob and any stoop.
       let headTarget = 0, pitchTarget = a.spec.stoop*.6
-      if (a.look > 0 || a.dodge > 0 || a.photo > 0 || a.react > 0 ||
-          a.gather > 0 || a.cheer > 0 || a.flinch > 0 || a.stopFor > 0) {
-        let d = toPlayer-a.yaw
+      if (a.idle > 0) pitchTarget = .48 // down at the phone
+      else if (chatting) { // face partner, nod along
+        pitchTarget = .06+Math.sin(elapsed*2.4+a.phase)*
+          (speaking?.05:.11)
+        headTarget = Math.sin(elapsed*.8+a.phase)*.16
+      } else if (a.cross?.wait > 0) {
+        headTarget = Math.sin(elapsed*2.2+a.phase)*.8 // look both ways
+      } else if (a.look > 0 || a.dodge > 0 || a.photo > 0 || a.react > 0 ||
+          a.gather > 0 || a.cheer > 0 || a.flinch > 0 || a.stopFor > 0 ||
+          a.flee > 0) {
+        const lp = a.lookPoint
+        const lookYaw = lp ? Math.atan2(lp.x-p.x,lp.z-p.z) : toPlayer
+        const lookDist = lp ? Math.hypot(lp.x-p.x,lp.z-p.z) : dist
+        const lookHeight = lp ? lp.height : playerHeight
+        let d = lookYaw-a.yaw
         while (d > Math.PI) d -= Math.PI*2
         while (d < -Math.PI) d += Math.PI*2
         headTarget = clamp(d,-1.05,1.05)
-        pitchTarget = clamp(-Math.atan2(playerHeight-1.6,Math.max(2,dist)),
+        pitchTarget = clamp(-Math.atan2(lookHeight-1.6,Math.max(2,lookDist)),
           -.85,.45)
       }
       a.headYaw += clamp(headTarget-a.headYaw,-5*dt,5*dt)
@@ -795,13 +1114,22 @@ export function createStreetLife(ctx,{motor,settings}) {
         : a.flinch > 0 ? Math.abs(Math.sin(a.flinch*11))*.09
         : a.react > 0 ? Math.abs(Math.sin(a.react*9))*.1 : 0)
         +Math.abs(Math.cos(a.phase))*stride*.012
-      a.phone.visible = a.photo > 0
+      a.phone.visible = a.photo > 0 || a.idle > 0
+      if (a.idle > 0) a.phone.position.set(0,1.22,.3)
+      else a.phone.position.set(.3,1.54,.26)
+      // LOD: face/accessory detail only within 75 m.
+      const showDetail = dist < 75
+      if (showDetail !== a.detailShown) {
+        a.detailShown = showDetail
+        for (const m of a.detailParts || []) m.visible = showDetail
+      }
       // Repeated flash while photographing, not one blink.
       const flashing = a.photo > 0 && (a.photo%0.55) > .42
       a.flash.visible = flashing
       a.flash.material.opacity = flashing ? .95 : 0
       place(a)
     }
+    props.step(dt,player,action,heli)
   }
-  return {step,people,honk,offsetNativeCars,trafficStates}
+  return {step,people,honk,offsetNativeCars,trafficStates,props}
 }

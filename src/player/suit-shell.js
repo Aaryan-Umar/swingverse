@@ -151,6 +151,9 @@ const loaders = {
   // Q method rolled to the other suits: same Q geometry, own atlas.
   homecoming: qLoaders(), across: qLoaders(), iron: qLoaders(),
   classic: qLoaders(), symbiote: qLoaders(),
+  // V2 reference rebuilds: same Q geometry, own atlases.
+  ffhv2: qLoaders(), homecomingv2: qLoaders(), classicv2: qLoaders(),
+  acrossv2: qLoaders(), ironv2: qLoaders(), symbiotev2: qLoaders(),
 }
 function qLoaders() {
   return {

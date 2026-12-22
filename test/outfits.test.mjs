@@ -21,7 +21,7 @@ test('every outfit defines every garment, under a unique id and a name',()=>{
   assert.ok(outfits.length>=13,'the jackets, Miles and six suits')
   assert.equal(new Set(outfits.map(o=>o.id)).size,outfits.length)
   for(const o of outfits){
-    assert.match(o.name,/^([A-Z][a-z]+|FFH)( [A-Z][a-z]*)?( [A-Z][a-z]+)*$/)
+    assert.match(o.name,/^([A-Z][a-z]+|FFH)( [A-Z][a-z]*)?( [A-Z][a-z]+)*( V2)?$/)
     for(const slot of slots)assert.ok(Number.isInteger(o[slot])&&o[slot]>=0&&o[slot]<=0xffffff,o.id+' '+slot)
     assert.ok(o.unlock===undefined||o.unlock in asks)
     assert.equal(outfit(o.id),o)
@@ -349,8 +349,8 @@ test('the look a record carries names the people, outfits and ropes the game has
 })
 
 const PRINT=11,DENIM=8,HAND=7
-const suits=outfits.filter(o=>o.suit&&!o.id.startsWith('ffh'))
-const variants=outfits.filter(o=>o.id.startsWith('ffh'))
+const suits=outfits.filter(o=>['homecoming','upgraded','across','iron','classic','symbiote'].includes(o.id))
+const variants=outfits.filter(o=>o.id.startsWith('ffh')&&o.id!=='ffhv2')
 // Dress synthetic vertices: [part,kind,colour,posMm] in, colours and kinds out.
 function dressed(set,verts,withPos=true){
   const source=Float32Array.from(verts.flatMap(([,kind,hex])=>[...unit(hex),kind]))

@@ -144,3 +144,21 @@ test('Q method rolled to other suits: baked atlases, shared Q geometry, vibrant 
         assert.equal(data.subarray(0,4).toString(), 'RIFF', 'webp')
       }
 })
+
+test('V2 suits: selectable beside current, Q geometry, 2048 atlases', () => {
+  const wardrobe = readFileSync(new URL('../src/player/wardrobe.js', import.meta.url), 'utf8')
+  const loader = readFileSync(new URL('../src/player/suit-shell.js', import.meta.url), 'utf8')
+  const ffh = readFileSync(new URL('../src/player/ffh-suit.js', import.meta.url), 'utf8')
+  for (const suit of ['ffhv2','homecomingv2','classicv2','acrossv2','ironv2','symbiotev2']) {
+    assert.ok(wardrobe.includes(`baked:'${suit}'`), suit + ' baked')
+    assert.ok(wardrobe.includes('V2'), suit + ' named V2')
+    assert.match(loader, new RegExp(suit + ': qLoaders\\(\\)'), suit + ' shared Q geometry')
+    assert.ok(ffh.includes(suit + ':'), suit + ' method index')
+    for (const kind of ['albedo','normal'])
+      for (const size of kind === 'albedo' ? [2048,1024,512] : [1024,512]) {
+        const data = readFileSync(new URL(`../src/player/suit-data/ffh-${suit}-${kind}${size}.webp`, import.meta.url))
+        assert.ok(data.length > 1000, `${suit} ${kind}${size} present`)
+        assert.equal(data.subarray(0,4).toString(), 'RIFF', 'webp')
+      }
+  }
+})

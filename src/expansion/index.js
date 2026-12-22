@@ -1,7 +1,7 @@
 import * as T from 'three'
 import {expansionSettings,densityScale} from './settings.js'
 import {createHealth, fallDamage, impactDamage, carDamage, MAX_HEALTH} from './health.js'
-import {createHelicopter, rotorHit, bodyHit} from './helicopter.js'
+import {createHelicopter, helicopterImpact} from './helicopter.js'
 import {createAtmosphere} from './atmosphere.js'
 import {createStreetLife} from './streetlife.js'
 import {createParkour} from './parkour.js'
@@ -167,11 +167,13 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
       }
       // Helicopter rotor is lethal; the body damages and pushes away.
       const heli = helicopter.state
-      if (rotorHit(p,heli)) kill('rotor')
-      else if (bodyHit(p,heli) && hurtCooldown <= 0) {
-        if (hurt(18,'helicopter')) {
-          const away = p.clone().sub(heli.position).setY(.35).normalize()
-          motor.velocity.addScaledVector(away,17)
+      const impact = helicopterImpact(p,heli,motor.velocity)
+      if (impact?.lethal) kill(impact.kind)
+      else if (impact && hurtCooldown <= 0) {
+        if (hurt(impact.damage,'helicopter')) {
+          motor.velocity.x += impact.push.x
+          motor.velocity.y += impact.push.y
+          motor.velocity.z += impact.push.z
           hurtCooldown = .8
         }
       }

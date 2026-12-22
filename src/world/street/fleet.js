@@ -9,6 +9,7 @@ import { haul, haulBend, haulPaint, haulColors } from './haul.js'
 import { annex, avenue, grid, halfRoad, asphalt } from './map.js'
 import { nearby } from './nearby.js'
 import { roadSpray } from './spray.js'
+import { createOwnTraffic } from '../../island/traffic/own-cars-view.js'
 
 const bodyColors = [
   0xe4e0cf,0xc1c5cc,0x898d9f,0x434468,0x4d657c,0x333c55,0x385f69,
@@ -585,6 +586,22 @@ export function fleet(ctx,edges,lights) {
   for(let i=0;i<reserve;i++)
     cars.push({x:0,z:0,dx:0,dz:1,type:'truck',paint:haulColors[0]})
   parked(ctx,edges.filter(e=>e.mills),cars,kerbs,areas)
+  // Our own cars on this native route data: the fleet's solver, signals
+  // and spacing stay, its models are hidden below (bridge deck cars and
+  // the loading-dock reserve keep theirs), and own-cars poses, reacts,
+  // collides and draws instead. The expansion fills streetLifeTraffic
+  // with the player, density and a honk once it starts.
+  ctx.streetLifeTraffic ??= {player:null,density:1,honk:null}
+  const own = ctx.scene && ctx.tick && ctx.ownCars !== false && start > 0
+    ? createOwnTraffic(ctx,{cars:cars.slice(0,start),positions,
+        parked:cars.slice(moving).filter((car,i) =>
+          !(moving+i >= firstTruck && moving+i < firstTruck+reserve)),
+        shared:ctx.streetLifeTraffic})
+    : null
+  if (own) {
+    ctx.ownTraffic = own
+    ctx.nativeTraffic = {cars:cars.slice(0,start),positions}
+  }
   let loaded=0
   const poses=new Float32Array(cars.length*4),meters=new Float32Array(moving)
   const motion=new Float32Array(2*moving)
@@ -610,7 +627,7 @@ export function fleet(ctx,edges,lights) {
     const reach=Math.hypot(w/2,Math.max(1,h-1),d/2)+.48
     models[type]={meshes,axle,reach}
   }
-  for (let id=0;id<moving;id++) {
+  for (let id=own?start:0;id<moving;id++) {
     const type=cars[id].type
     const w=type==='bus'?.89:type==='van'?.79:type==='truck'?.75:.70
     const h=type==='bus'?.79:type==='van'?.74:type==='truck'?.8:.68
@@ -660,6 +677,8 @@ export function fleet(ctx,edges,lights) {
     let contacts=0
     for (let k=0;k<active.length;k++) {
       const i=active[k]
+      if (own && (i<start || (i>=moving &&
+          !(i>=firstTruck && i<firstTruck+reserve)))) continue
       const car=cars[i], {type,paint}=car
       const j=i*4, idle=i>=moving
       const x=poses[j], z=poses[j+1]
@@ -670,7 +689,7 @@ export function fleet(ctx,edges,lights) {
       const d=camera.position.distanceToSquared(sphere.center)
       if(atCurb && i<start && d<43**2) {
         if(speed[i]>1)passing.push(i)
-        spray.add(i,frustum)
+        if(!own)spray.add(i,frustum)
       }
       if (d>310**2 || !frustum.intersectsSphere(sphere)) continue
       const dx=poses[j+2], dz=poses[j+3]
@@ -710,7 +729,7 @@ export function fleet(ctx,edges,lights) {
   })
   lights.traffic={poses,active,onBridge,passing,speed,tail:id=>sizes[cars[id].type][2]/2}
   lights.motion=motion
-  return query
+  return own ? own.movers : query
 }
 
 // Feather into the road along the sill, but keep the wheels grounded.

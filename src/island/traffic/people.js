@@ -25,7 +25,9 @@ const CELL = 128
 export const CROWD = {high:[6,24,170],low:[4,13,28]}
 // On a phone: the share a busier zone keeps of its extra people (its walks
 // too), and of the knots of people standing and the people on seats.
-export const PHONE = {extra:0,knots:0,seats:0}
+// Knots/seats keep a share even on low: talking groups and sitters are
+// the street life that reads at a glance, and they are cheap (static).
+export const PHONE = {extra:0,knots:.4,seats:.5}
 const phone = (more,low) => low && more > 1 ? 1+(more-1)*PHONE.extra : more
 // Every so many of a list, to keep that share of it.
 const keep = (i,share) => share >= 1 || Math.floor((i+1)*share) > Math.floor(i*share)

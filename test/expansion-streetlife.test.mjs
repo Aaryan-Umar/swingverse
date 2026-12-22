@@ -132,8 +132,10 @@ test('pedestrians spawn on pavement at ground level; no expansion cars', () => {
   for (const a of people) {
     const p = a.group.position
     assert.ok(Math.abs(p.y-SIDEWALK_Y) < .2,`person y=${p.y}`)
-    assert.ok(Math.abs(p.x) > 4.5 && Math.abs(p.x) < 11.5,
-      `person off pavement x=${p.x}`)
+    // On the pavement, unless legitimately crossing the road / dodging.
+    if (!a.cross && !a.free)
+      assert.ok(Math.abs(p.x) > 4.5 && Math.abs(p.x) < 11.5,
+        `person off pavement x=${p.x}`)
   }
   // The expansion vehicle system is gone: no cars, no car colliders.
   assert.equal(life.vehicles,undefined)
@@ -153,7 +155,9 @@ test('pedestrians are varied people with human proportions and faces', () => {
   const specs = Array.from({length:80},(_,i) =>
     personSpec(Array.from({length:19},(_,j) => ((i*37+j*17)%97)/97)))
   for (const s of specs) {
-    assert.ok(s.height > 1.5 && s.height < 1.95,`height ${s.height}`)
+    // Adults 1.56-1.88 m; children shorter.
+    assert.ok(s.height > 1.1 && s.height < 1.95,`height ${s.height}`)
+    if (s.age !== 'child') assert.ok(s.height > 1.5)
     assert.ok(s.build > .8 && s.build < 1.3)
     assert.ok(HAIR_STYLES.includes(s.hairStyle))
   }
@@ -168,7 +172,7 @@ test('pedestrians are varied people with human proportions and faces', () => {
     'jointed limbs and a head that can look')
   let meshes = 0
   person.group.traverse(o => { if (o.isMesh) meshes++ })
-  assert.ok(meshes >= 20 && meshes <= 34,`mesh count ${meshes}`)
+  assert.ok(meshes >= 20 && meshes <= 42,`mesh count ${meshes}`)
   const low = makePerson(false)
   let lowMeshes = 0
   low.group.traverse(o => { if (o.isMesh) lowMeshes++ })
@@ -384,11 +388,15 @@ test('helicopter is bigger, higher, and still catchable from rooftops', () => {
     y:state.position.y+ROTOR_Y-.95,z:state.position.z}
   assert.equal(rotorHit(atDisc,state),true)
   assert.equal(rotorHit({...atDisc,x:state.position.x+ROTOR_RADIUS+2},state),false)
-  assert.ok(bodyHit({x:state.position.x+4.5,y:state.position.y,
+  // Exact airframe colliders (sourced model): fuselage box first,
+  // skid rails among the helicopter-skid shapes, tops landable.
+  assert.ok(bodyHit({x:state.position.x,y:state.position.y-1,
     z:state.position.z},state) > 0)
-  const [body,skid] = heli.shapes(0)
-  assert.ok(body.d > 16 && body.w > 6 && skid.d > 11)
-  assert.ok(Math.abs(skid.y-(state.position.y+SKID_Y)) < .01)
+  const shapes = heli.shapes(0)
+  const body = shapes[0]
+  const skid = shapes.find(s => s.tag === 'helicopter-skid')
+  assert.ok(body.d > 12 && body.w > 4.8 && skid.d > 9)
+  assert.ok(Math.abs(skid.y+skid.h/2-(state.position.y+SKID_Y+.31)) < .05)
   const up = new T.Vector3(0,1,0)
   const roof = new T.Vector3(heli.anchor.x,heli.anchor.y-180,heli.anchor.z)
   assert.ok(heli.swingAnchor(roof,up))

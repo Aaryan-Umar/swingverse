@@ -7,7 +7,7 @@ import * as T from 'three'
 // the player's uniform objects, so one load dresses everyone.
 const loading = new Map()
 const dataLoaders = { ffh: () => import('./ffh-data.js') }
-const methodIndex = {ffh:0, a:1, b:2, c:3, d:4, e:5, f:6, g:7, h:8, i:9, j:10, k:11, l:12, m:13, n:14, o:15, p:16, q:17, homecoming:18, across:19, iron:20, classic:21, symbiote:22}
+const methodIndex = {ffh:0, a:1, b:2, c:3, d:4, e:5, f:6, g:7, h:8, i:9, j:10, k:11, l:12, m:13, n:14, o:15, p:16, q:17, homecoming:18, across:19, iron:20, classic:21, symbiote:22, ffhv2:23, homecomingv2:24, classicv2:25, acrossv2:26, ironv2:27, symbiotev2:28}
 
 export function ffhPlaceholder() {
   const tex = new T.DataTexture(new Uint8Array([128, 128, 255, 160]), 1, 1)
@@ -52,7 +52,8 @@ export function loadFfh(uniforms, method = 'ffh') {
   if (method === 'a' || method === 'e') { uniforms.ffhReady.value = 1; return Promise.resolve(true) }
   if (!loading.has(method)) loading.set(method, (async () => {
     const small = navigator.connection?.saveData || innerWidth < 900
-    const detail = ['homecoming','across','iron','classic','symbiote'].includes(method)
+    const detail = ['homecoming','across','iron','classic','symbiote',
+      'ffhv2','homecomingv2','classicv2','acrossv2','ironv2','symbiotev2'].includes(method)
     const size = small ? '512' : detail ? '2048' : '1024'
     let map, norm
     if (method === 'ffh') {

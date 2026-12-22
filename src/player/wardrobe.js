@@ -98,6 +98,27 @@ export const outfits = [
     suit:{mask:0xc01622, trim:'dark', arms:0x14141a, side:0x14141a, web:0x0c0c10,
       emblem:0x0c0c10, back:0xf4f4f6, gloves:0x14141a, hood:0x14141a,
       legWeb:false, stripe:null, material:'fabric', webStyle:'fine', baked:m}})),
+  // V2 suits: reference-measured rebuilds (scripts/suit-bake/v2-*.py,
+  // method-v2-suits.py) on the same Q geometry, selectable beside the
+  // current suits and A-Q variants for comparison.
+  {id:'ffhv2', name:'Far From Home V2', jacket:0xc01622, lining:0x101014, trousers:0x171748, shoes:0xb5121b,
+    suit:{mask:0xc01622, trim:'dark', arms:0x14141a, side:0x14141a, web:0x0c0c10, emblem:0xd8d8de, back:0xf4f4f6,
+      gloves:0x14141a, hood:0x14141a, legWeb:false, stripe:null, material:'fabric', webStyle:'fine', baked:'ffhv2'}},
+  {id:'homecomingv2', name:'Homecoming V2', jacket:0xb5121b, lining:0x14141c, trousers:0x1d3f96, shoes:0xb5121b,
+    suit:{mask:0xb5121b, trim:'dark', arms:0xb5121b, side:0x1d3f8f, web:0x101014, emblem:0x101014, back:0xb5121b,
+      gloves:0xb5121b, hood:0xb5121b, legWeb:false, stripe:null, material:'fabric', webStyle:'fine', baked:'homecomingv2'}},
+  {id:'classicv2', name:'Classic V2', jacket:0xc1272d, lining:0x1d4e6e, trousers:0x1d4e70, shoes:0xc1272d,
+    suit:{mask:0xc1272d, trim:'dark', arms:0xc1272d, side:0x1d4e6e, web:0x14141c, emblem:0x14141c, back:0xc1272d,
+      gloves:0xc1272d, hood:0xc1272d, legWeb:false, stripe:null, material:'fabric', webStyle:'bold', baked:'classicv2'}},
+  {id:'acrossv2', name:'Across V2', jacket:0x0c0e18, lining:0xd90429, trousers:0x0d0f1a, shoes:0x0c0e18,
+    suit:{mask:0x0c0e18, trim:'red', arms:0x0c0e18, side:0x0c0e18, web:0x1a1c26, emblem:0xe8112d, back:0xe8112d,
+      gloves:0x0c0e18, hood:0x0c0e18, legWeb:false, stripe:0xe8112d, material:'fabric', webStyle:'spray', baked:'acrossv2'}},
+  {id:'ironv2', name:'Iron Spider V2', jacket:0xa8121c, lining:0xd9a441, trousers:0x14213d, shoes:0xa8121c,
+    suit:{mask:0xa8121c, trim:'dark', arms:0x14213d, side:0x14213d, web:0xd9a441, emblem:0xd9a441, back:0xd9a441,
+      gloves:0xa8121c, hood:0xa8121c, legWeb:false, stripe:0xd9a441, metallic:true, scale:1.1, material:'metal', webStyle:'etched', baked:'ironv2'}},
+  {id:'symbiotev2', name:'Symbiote V2', jacket:0x0a0a0e, lining:0xf2f2f2, trousers:0x090a10, shoes:0x0c0c10,
+    suit:{mask:0x0a0a0e, trim:'white', arms:0x0a0a0e, side:0x0a0a0e, web:null, emblem:0xf4f4f6, back:0xf4f4f6,
+      gloves:0x0a0a0e, hood:0x0a0a0e, legWeb:false, stripe:null, scale:1.45, material:'gloss', webStyle:'none', baked:'symbiotev2'}},
 ]
 export const dusk = outfits[0]
 export const outfit = id => outfits.find(o=>o.id === id)

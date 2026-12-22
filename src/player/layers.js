@@ -738,7 +738,7 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
     vec3 whiteL=mix(vec3(.62,.74,.90),vec3(1.05,1.03,1.0),sat(.30+.70*light));
     whiteL*=.82+.36*ss(38.,-38.,lp.y);
     whiteL+=vec3(.16)*ss(3.,0.,abs(sdL+3.)); // inner bevel catch-light
-    vec3 frameCol=ffhMethod>18.5&&ffhMethod<19.5?vec3(.85,.03,.09):
+    vec3 frameCol=(ffhMethod>18.5&&ffhMethod<19.5)||(ffhMethod>25.5&&ffhMethod<26.5)?vec3(.90,.05,.12):
       ffhMethod>19.5&&ffhMethod<20.5?vec3(.90,.52,.10):vec3(.02,.02,.03);
     c=mix(c,frameCol*(.35+.65*light),ringL);
     c=mix(c,whiteL,lensL);
