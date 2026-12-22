@@ -62,7 +62,7 @@ export const outfits = [
   // Homecoming-style: red torso and arms, blue sides and legs, black webbing.
   {id:'homecoming', name:'Homecoming', jacket:0xb5121b, lining:0x14141c, trousers:0x1d3f8f, shoes:0xb5121b,
     suit:{mask:0xb5121b, trim:'dark', arms:0xb5121b, side:0x1d3f8f, web:0x101014, emblem:0x101014, back:0x101014,
-      gloves:0xb5121b, hood:0xb5121b, legWeb:false, stripe:null, material:'fabric', webStyle:'fine'}},
+      gloves:0xb5121b, hood:0xb5121b, legWeb:false, stripe:null, material:'fabric', webStyle:'fine', baked:'homecoming'}},
   // Far From Home suit: baked reference-projection texture set
   // (scripts/suit-bake/ffh.py, ffh-suit.js), procedural spec as the
   // fallback until its textures load. Red chest, black arms/sides/legs,
@@ -73,21 +73,21 @@ export const outfits = [
   // Across the Spider-Verse Miles: black, red webbing, red spider and stripe.
   {id:'across', name:'Across', jacket:0x101014, lining:0xd90429, trousers:0x0d0d12, shoes:0xb30d24,
     suit:{mask:0x101014, trim:'red', arms:0x101014, side:0x101014, web:0xc8102e, emblem:0xd90429, back:0xd90429,
-      gloves:0x14141a, hood:0x101014, legWeb:true, stripe:0xd90429, material:'fabric', webStyle:'spray'}},
+      gloves:0x14141a, hood:0x101014, legWeb:true, stripe:0xd90429, material:'fabric', webStyle:'spray', baked:'across'}},
   // Iron Spider-style: metallic red and gold, a gold spider. No waldoes:
   // geometry cannot follow the outfit from here (see the report).
   {id:'iron', name:'Iron', jacket:0xa8121c, lining:0xd9a441, trousers:0x8f1018, shoes:0xb8862e,
     suit:{mask:0xa8121c, trim:'gold', arms:0xa8121c, side:0x8f1018, web:0xd9a441, emblem:0xe3b34e, back:0xe3b34e,
-      gloves:0xc9973f, hood:0xa8121c, legWeb:true, stripe:0xd9a441, metallic:true, scale:1.1, material:'metal', webStyle:'etched'}},
+      gloves:0xc9973f, hood:0xa8121c, legWeb:true, stripe:0xd9a441, metallic:true, scale:1.1, material:'metal', webStyle:'etched', baked:'iron'}},
   // Classic: red torso and arms, blue sides and legs, black chest spider,
   // a red one on the back.
   {id:'classic', name:'Classic', jacket:0xc1272d, lining:0x24408e, trousers:0x1e3678, shoes:0xc1272d,
     suit:{mask:0xc1272d, trim:'dark', arms:0xc1272d, side:0x24408e, web:0x14141c, emblem:0x14141c, back:0xc1272d,
-      gloves:0xc1272d, hood:0xc1272d, legWeb:false, stripe:null, material:'fabric', webStyle:'bold'}},
+      gloves:0xc1272d, hood:0xc1272d, legWeb:false, stripe:null, material:'fabric', webStyle:'bold', baked:'classic'}},
   // Black symbiote-style: plain black, one large white spider, no webbing.
   {id:'symbiote', name:'Symbiote', jacket:0x0a0a0e, lining:0xf2f2f2, trousers:0x08080c, shoes:0x0c0c10,
     suit:{mask:0x0a0a0e, trim:'white', arms:0x0a0a0e, side:0x0a0a0e, web:null, emblem:0xf4f4f6, back:0xf4f4f6,
-      gloves:0x0a0a0e, hood:0x0a0a0e, legWeb:false, stripe:null, scale:1.45, material:'gloss', webStyle:'none'}},
+      gloves:0x0a0a0e, hood:0x0a0a0e, legWeb:false, stripe:null, scale:1.45, material:'gloss', webStyle:'none', baked:'symbiote'}},
   // FFH method variants (overnight multi-method rebuild, compare in
   // the customizer): A sajiiid-style shader panels on untouched
   // MakeHuman mesh, B fresh anatomical shell + baked atlas, C Blender

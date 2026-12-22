@@ -12,7 +12,7 @@ const row = (device, what) => GUIDE[device].rows.find(r=>r[0] === what)?.slice(1
 test('the keyboard page lists each key the game binds, and only those',()=>{
   const controls = read('src/game/controls.js')
   // The game's own bindings, as controls.js has them.
-  for (const [code, said] of [['KeyP','P'],['Escape','Esc'],['KeyR','R'],['KeyV','V'],['KeyF','F'],['KeyT','T'],['KeyH','H'],
+  for (const [code, said] of [['KeyP','P'],['Escape','Esc'],['KeyR','R'],['KeyV','V'],['KeyF','F'],['KeyB','B'],['KeyT','T'],['KeyH','H'],
     ['KeyM','M'],['KeyU','U'],['KeyG','G'],['KeyE','E'],['Space','Space'],['KeyQ','Q'],['ControlLeft','Ctrl'],['KeyC','C']]) {
     assert.match(controls,new RegExp(code+"[:'\\s,]"),code)
     assert(keysOf('keyboard').includes(said),said)
@@ -25,7 +25,7 @@ test('the keyboard page lists each key the game binds, and only those',()=>{
   assert.deepEqual(row('keyboard','Leaderboard'),['Tab'])
   assert.deepEqual(row('keyboard','Pause'),['Esc','P'])
   // Nothing bound that the game does not have.
-  for (const key of keysOf('keyboard')) assert(!/^(B|K|L|O|I|Z|X|J)$/.test(key),key)
+  for (const key of keysOf('keyboard')) assert(!/^(K|L|O|I|Z|X|J)$/.test(key),key)
 })
 
 test('the gamepad page follows the standard pad as gamepad.js reads it',()=>{

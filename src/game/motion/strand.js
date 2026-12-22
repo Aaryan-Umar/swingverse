@@ -32,7 +32,7 @@ export function strand(geo,body,p,v,action) {
   let turn = 0, boost = 0, span, elapsed, peak = 0, back = false
   // `solid`: what a cast line hangs from (-1 for a hoist). `slack`: a held
   // line has gone over the top of its arc. `loose`: for how long.
-  let solid = -1, slack = false, loose = 0
+  let solid = -1, slack = false, loose = 0, pulled = false
 
   function reset() {
     drift.set(0,0,0)
@@ -43,6 +43,36 @@ export function strand(geo,body,p,v,action) {
 
   function cancel() {
     turn = boost = action.releaseRise = 0
+  }
+
+  // Timed pull (Shift tapped on the line): one per catch, best as the
+  // line comes through the low point under load. A well-timed pull
+  // reels a little line in and drives the legs through the bottom;
+  // too early or too late it does almost nothing and is not spent, so
+  // the press can be retried as the bottom arrives. Returns quality.
+  function pull(heading) {
+    if (!action.anchor || pulled) return 0
+    origin.copy(p).y += 1.28
+    axis.subVectors(action.anchor,origin)
+    const dist = axis.length()
+    if (dist < 6) return 0
+    const ahead = axis.dot(course)/dist
+    const window = (1-smoothstep(ahead,.02,.62))*smoothstep(ahead,-.38,-.04)
+    const loaded = smoothstep(v.length(),14,34)*smoothstep(action.age,.05,.25)
+    const quality = window*loaded
+    if (quality < .12) return 0
+    pulled = true
+    axis.multiplyScalar(1/dist)
+    tangent.copy(course).lerp(heading,.35)
+    tangent.addScaledVector(axis,-tangent.dot(axis))
+    if (tangent.lengthSq() > .01) {
+      tangent.normalize()
+      v.addScaledVector(tangent,1.6+3.6*quality)
+    }
+    length = Math.max(3,length*(1-.075*quality))
+    action.pullQuality = quality
+    action.pullAge = 0
+    return quality
   }
 
   function release(wait=0) {
@@ -61,6 +91,7 @@ export function strand(geo,body,p,v,action) {
     fast = peak = 0
     solid = -1
     slack = false
+    pulled = false
   }
 
   function attach(dt,heading,pitch,power) {
@@ -83,7 +114,7 @@ export function strand(geo,body,p,v,action) {
       return false
     }
     cancel()
-    back = slack = false
+    back = slack = pulled = false
     solid = found()
     course.copy(heading)
     axis.subVectors(anchor,origin)
@@ -110,6 +141,7 @@ export function strand(geo,body,p,v,action) {
     if (!clear(origin,point)) return false
     release()
     if (heading) course.copy(heading)
+    pulled = false
     action.anchor = point.clone()
     action.hand = hand
     length = origin.distanceTo(point)
@@ -129,6 +161,7 @@ export function strand(geo,body,p,v,action) {
     const loaded = smoothstep(action.age,.102,.285)*smoothstep(Math.max(action.tension,peak),.08,.54)*
       smoothstep(speed,13,31)*smoothstep(across,8,19)
     const weight = loaded*smoothstep(angle,-.22,.195)
+    action.releaseGrade = angle < -.05 ? 'dive' : angle < .28 ? 'speed' : 'height'
     const timing = smoothstep(angle,.02,manual ? .2 : .34)*(1-.45*smoothstep(angle,.8,1.2))
     const quality = loaded*timing*(manual ? 1 : .55)
     const rush = smoothstep(speed,57,97)
@@ -269,7 +302,12 @@ export function strand(geo,body,p,v,action) {
       if (back) {
         const along = v.dot(tangent)
         v.addScaledVector(tangent,Math.sign(along)*2.4*smoothstep(Math.abs(along),1,6)*taut*dt)
-      } else v.addScaledVector(tangent,power*help*taut*dt)
+      } else {
+        // Near the street the legs stop pumping the arc downward; the
+        // clearance reel below owns the bottom of a shallow swing.
+        const nearGround = action.clearance < 7 && v.y < 0 ? (powered ? .08 : .35) : 1
+        v.addScaledVector(tangent,power*help*taut*nearGround*dt)
+      }
     }
 
     // Keep a little daylight beneath the boots when the bottom of a long
@@ -327,7 +365,7 @@ export function strand(geo,body,p,v,action) {
     // the street, and it must still shorten. Squared, so a marginal arc
     // is nudged and only a floor-bound one is hauled in hard.
     const reel = hoisting ? (powered ? 34 : 25)*taut :
-      Math.max(takeUp*lift,36*low*low)*smoothstep(ahead,-12,5)*taut
+      Math.max(takeUp*lift,(36+(powered?Math.max(0,v.length()-42)*1.6:0))*low*low)*smoothstep(ahead,-12,5)*taut
     length = Math.max(3,dist-.75,Math.min(length,dist)-reel*dt)
     const radial2 = v.dot(axis)
     const side2 = Math.max(0,v.lengthSq()-radial2*radial2)
@@ -401,5 +439,5 @@ export function strand(geo,body,p,v,action) {
   // Swinging back along the line it was cast on, with the stick still
   // asking for that way: a pendulum's return, not a turn.
   const returning = heading => !!action.anchor && v.x*course.x+v.z*course.z < 0 && heading.dot(course) > 0
-  return {reset,attach,swing,release,hoist,visible,launch,follow,cancel,returning}
+  return {reset,attach,swing,release,hoist,visible,launch,follow,cancel,returning,pull}
 }

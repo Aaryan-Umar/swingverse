@@ -571,6 +571,11 @@ vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
     float foldsB=sin(rest.y*.5+noise(rest.xy*.02)*6.)*.5+.5;
     baked*=1.-.13*clamp(bendB,0.,1.)*ss(.55,.9,foldsB);
     suitMat=vec2(fnorm.a,mix(.42,.10,fnorm.a));
+    if(ffhMethod>16.5){ // Q + rolled suits: vibrant, contrasted
+      float bl=luma(baked);
+      baked=clamp(bl+(baked-bl)*1.22,0.,1.);
+      baked=clamp(.14+(baked-.14)*1.10,0.,1.);
+    }
     return baked;
   }
   if(bakedKind(kind)){
@@ -733,7 +738,9 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
     vec3 whiteL=mix(vec3(.62,.74,.90),vec3(1.05,1.03,1.0),sat(.30+.70*light));
     whiteL*=.82+.36*ss(38.,-38.,lp.y);
     whiteL+=vec3(.16)*ss(3.,0.,abs(sdL+3.)); // inner bevel catch-light
-    c=mix(c,vec3(.02,.02,.03)*(.35+.65*light),ringL);
+    vec3 frameCol=ffhMethod>18.5&&ffhMethod<19.5?vec3(.85,.03,.09):
+      ffhMethod>19.5&&ffhMethod<20.5?vec3(.90,.52,.10):vec3(.02,.02,.03);
+    c=mix(c,frameCol*(.35+.65*light),ringL);
     c=mix(c,whiteL,lensL);
     c*=1.-.30*lineAA(y-1549.,.8,aa)*ss(24.,8.,x);
     return c;

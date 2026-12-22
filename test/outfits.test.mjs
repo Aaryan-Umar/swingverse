@@ -423,22 +423,21 @@ test('a suit paints torso, sides, arms, legs, gloves and boots, with spiders',()
     near(leg.rgb,o.trousers,o.id+' legs')
     near(cuff.rgb,o.trousers,o.id+' cuff')
     // The print's bird is not sampled over a suit.
-    const emblemKind={homecoming:EMBLEMDARK,upgraded:BAKEDTORSO,across:EMBLEMRED,
-      iron:EMBLEMGOLD,classic:EMBLEMBOLD,symbiote:EMBLEMWHITE}[o.id]
+    const emblemKind=BAKEDTORSO // all suits Q-method baked now
     assert.equal(chest.kind,emblemKind,o.id+' torso emblem group')
     assert.equal(leg.kind,o.suit.baked?BAKEDLEG:o.suit.legWeb?SUITLEGWEB:SUITLEG,o.id+' suit leg group')
   }
   // Webbing crosses the torso where the suit has it, and not where it has none.
   const across=outfit('across')
   const [on]=dressed(across,[[COAT,PRINT,0x21213f,[0,1045,140]]])
-  assert.equal(on.kind,EMBLEMRED,'across torso carries spray emblem group')
+  assert.equal(on.kind,BAKEDTORSO,'across torso carries baked group')
   const [plain]=dressed(outfit('symbiote'),[[COAT,PRINT,0x21213f,[0,1045,140]]])
   assert.ok(Math.max(...plain.rgb)<.12,'the symbiote stays plain black')
-  assert.equal(plain.kind,EMBLEMWHITE)
+  assert.equal(plain.kind,BAKEDTORSO)
   // Without positions a suit still colour-blocks; only the pattern waits.
   const [flat]=dressed(across,[[COAT,PRINT,0x21213f,[0,1290,140]]],false)
   near(flat.rgb,across.jacket,'no positions, torso colour')
-  assert.equal(flat.kind,EMBLEMRED)
+  assert.equal(flat.kind,BAKEDTORSO)
 })
 
 test('Miles wears a red spider on his back instead of the print',()=>{
@@ -581,7 +580,7 @@ test('switching suit -> jacket -> suit restores each exactly, faces included',()
   assert.notEqual(target[4*1+3],GONE)
   for(let i=0;i<3;i++){
     dress(target,source,parts,suit,positions)
-    assert.equal(target[4*3+3],MASK)
+    assert.equal(target[4*3+3],BAKEDMASK)
     assert.equal(target[4*1+3],GONE)
     dress(target,source,parts,jacket,positions)
     assert.deepEqual(target,jacketOnce,'jacket restored on switch '+(i+1))

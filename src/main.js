@@ -342,6 +342,7 @@ function realtime(ctx,game,wardrobe){
     // T, a tap on the race's arrow or a click of the right stick turns the
     // view to the sphere the race leads to.
     face(){if(!state.paused)game.lens.face()},
+    airborne(){const m=game.motor.action.mode;return m==='air'||m==='swing'||m==='jump'},
     // G: a dance, never in the menu or the course maker. The arrows switch
     // it only while one plays (controls.js).
     dance(){if(!state.paused&&!courses?.holds)dancing.toggle()},

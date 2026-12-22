@@ -250,6 +250,7 @@ export function createLens(camera,motor,ctx={}){
     rush=approach(rush,express,express>rush?4.2:3.35,dt)
     plunge=approach(plunge,falling,falling>plunge?5.75:4.6,dt)
     const load=smoothstep(a.catchSpeed??0,46,102)*(1-smoothstep(a.catchAge??1,.19,.82))
+    const pullKick=(a.pullQuality??0)*Math.sin(Math.PI*Math.min(1,(a.pullAge??9)/.5))
     if(load>.97&&a.hand&&a.catchAge<.04)curl=a.hand
     if(!load)curl=a.hand||1
     // The line's load presses the eye down through the bottom of an arc,
@@ -906,7 +907,7 @@ export function createLens(camera,motor,ctx={}){
     const widen=smoothstep(1-push,.12,.88)*18
     const portraitLens=(1-smoothstep(zoom,1.16,2.97))*(1.-flight)*(1.-portrait)
     const framing=44+15*portrait+flight*7.4+quick*7.2+widen+11.3*rush+1.8*load-7.5*portraitLens+3.3*sprint
-      +4.6*sag+2.6*grab-4.8*calm
+      +4.6*sag+2.6*grab-4.8*calm+2.4*pullKick
     const fov=instant?framing:approach(camera.fov,framing,8,dt)
     if(abs(camera.fov-fov)>.0001){
       camera.fov=fov

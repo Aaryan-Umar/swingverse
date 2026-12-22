@@ -134,5 +134,5 @@ test('suits are unaffected by the jacket logo and keep their own emblems',()=>{
   const classic=outfit('classic')
   const [leg]=dressed(classic,[[87,1136,-140]])
   near(leg.rgb,classic.jacket,'Classic back panel dye')
-  assert.equal(leg.kind,28,'Classic bold emblem group')
+  assert.equal(leg.kind,29,'Classic baked torso group (Q method)')
 })

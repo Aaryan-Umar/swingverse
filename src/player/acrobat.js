@@ -424,6 +424,16 @@ export function acrobat({rig,root,uniforms}) {
       bend=mix(bend,9,drawn)
       fold=mix(fold,-6,drawn)
     }
+    // Timed pull: the free arm hauls down, knees drive through and
+    // the hips punch up the line for a beat after a good Shift tap.
+    const yank=(action.pullQuality??0)*sin(PI*min(1,(action.pullAge??9)/.48))
+    if(yank>0) {
+      lean-=13*yank; fold+=10*yank; twist-=8*yank
+      longLift+=26*yank; longKnee=mix(longKnee,34,.6*yank)
+      shortLift+=18*yank; shortKnee=mix(shortKnee,52,.6*yank)
+      reach=mix(reach,-64,.7*yank); elbow=mix(elbow,96,.7*yank)
+      bend=mix(bend,26,.6*yank); spread=mix(spread,34,.5*yank)
+    }
     // Wrapped round the corner of a building, the whole figure lies in
     // toward the wall. The outside leg sweeps wide and the eyes are
     // already down the next street.
@@ -513,6 +523,7 @@ export function acrobat({rig,root,uniforms}) {
   // then a full turn about the spine on the way up to it.
   const top=hang({spine,pelvis,leg,arm,pitch,yaw,roll})
   let figure=0, trick=null, lastTrick=null, trickTime=0, trickSpan=1, trickSide=1, flipUntil=-1
+  let queuedFlip=null, queuedAt=-9
   const trickAxis=V(), trickTurn=Q()
   function crest(beat,v) {
     const line=top.draw(beat,v,bank,figure)
@@ -1325,6 +1336,16 @@ export function acrobat({rig,root,uniforms}) {
     const hoist=action.hoist!=null
     const first=hoist && (!riding || reset)
     const beat=rig.beat
+    // F/B chosen flips: on the line they queue for the release, in
+    // free flight they start at once if there is room to finish.
+    if(action.flip && flips[action.flip]) {
+      if(action.mode==='swing') { queuedFlip=action.flip; queuedAt=t }
+      else if(!trick && !somersault && roomFor(action,flips[action.flip].span)) {
+        trick=action.flip; trickTime=1e-4
+        trickSpan=flips[trick].span; trickSide=flips[trick].side
+        trickAxis.copy(X); lastTrick=trick; nextTurn=t+3.4
+      }
+    }
     if(somersault && beat.age>=1.42*somersault) somersault=0
     const phase=somersault ? elapsed/somersault : 0
     // Carry the tuck into a requested dive if the knees have already
@@ -1368,10 +1389,14 @@ export function acrobat({rig,root,uniforms}) {
         if(full && beat.speed>=30 && lift<9 && roomFor(action,flips.front.span)) turns.push('front')
         if(clear && room>6 && lift>9 && lift<34) turns.push('twist')
         if(clear && room>8 && beat.speed>=27 && lift>-3 && lift<14) turns.push('barrel')
+        if(queuedFlip && t-queuedAt<2.5 && clear && roomFor(action,flips[queuedFlip].span)) {
+          turns.length=0; turns.push(queuedFlip)
+        }
+        queuedFlip=null
         const open=turns.filter(name=>name!==lastTrick)
         const keen=beat.variation>.38 || lift>19 || timed
         const n=beat.variation*7.31
-        const pick=keen && open.length ? open[Math.floor((n-Math.floor(n))*open.length)] : null
+        const pick=open.length && (keen || turns.length===1) ? open[Math.floor((n-Math.floor(n))*open.length)] : null
         lastTrick=pick
         if(pick==='flip') {
           somersault=1.12-.128*smooth(32,84,Math.hypot(rise,beat.speed))

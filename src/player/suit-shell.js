@@ -148,6 +148,17 @@ const loaders = {
     spidermiles: () => fetchSuit('q-spidermiles'),
     peter: () => fetchSuit('q-peter'),
   },
+  // Q method rolled to the other suits: same Q geometry, own atlas.
+  homecoming: qLoaders(), across: qLoaders(), iron: qLoaders(),
+  classic: qLoaders(), symbiote: qLoaders(),
+}
+function qLoaders() {
+  return {
+    rook: () => fetchSuit('q-rook'), tam: () => fetchSuit('q-tam'),
+    nia: () => fetchSuit('q-nia'), kai: () => fetchSuit('q-kai'),
+    spidermiles: () => fetchSuit('q-spidermiles'),
+    peter: () => fetchSuit('q-peter'),
+  }
 }
 
 // Base dye per region, seen until the baked textures land (and in the

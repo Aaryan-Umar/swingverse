@@ -97,3 +97,15 @@ webbing repainted over the K clean base atlas (CC0 ambientCG PBR).
 Generator: scripts/suit-bake/method-lens.py; binary
 suit-data/[m-q]-*.bin and ffh-[m-q]-*.webp are regenerable from it
 plus out/methods/hybrid and out/methods/decal intermediates.
+
+## Q method rolled to other suits + vibrant FFH Q
+
+Nathan approved FFH Q in game; colours graded vibrant/contrasted and
+the Q method (F geometry, A neck, K graphics, Q angular lens) rolled
+to Homecoming, Across, Iron, Classic and Symbiote as baked atlases
+on shared Q geometry. Generator: scripts/suit-bake/method-q-suits.py;
+binary suit-data/ffh-{homecoming,across,iron,classic,symbiote}-*.webp
+and the re-graded ffh-q-albedo*.webp are regenerable from it plus
+out/methods/lens and out/methods/decal intermediates. Fan-work IP
+risk as F; suit designs are original interpretations, no ripped
+textures.

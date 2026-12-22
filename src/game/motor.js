@@ -57,7 +57,8 @@ export function createMotor(ctx) {
     wall:null, support:null, grade:null, sample:null, impact:0, tension:0, dive:false, touchdown:Infinity, rise:0, crest:0,
     boundary:false, ascent:null, hoist:null, holdDist:0, releaseRise:0,
     move:null, moveAge:0, flow:0, slack:0, releaseQuality:0, releaseAge:Infinity, hang:0, speed:0, swivel:0,
-    cornerLeft:null, cornerRight:null, runWall:null}
+    cornerLeft:null, cornerRight:null, runWall:null,
+    pullAge:Infinity, pullQuality:0, releaseGrade:null, flip:null}
   // `geo` answers what stands where, for whatever asks without moving (courses/place.js).
   const motor = {position:p, velocity:v, yaw:Math.PI, runSpeed:0, action, reset, step, cast:geo.cast, geo, street:feet.street,
     limits:limits(geo)}
@@ -600,6 +601,8 @@ export function createMotor(ctx) {
     if (line === 'corner') return cornerFly(dt,input,grip)
     if (line) return zipFly(dt,grip)
     const {dive} = input
+    action.flip = input.flip ?? null
+    if (input.runDown && action.anchor) rope.pull(heading)
     cling = 0
     crest -= dt
     // Fresh off a kick from a wall run, the stick cannot steer straight
@@ -1109,6 +1112,7 @@ export function createMotor(ctx) {
     }
     action.catchAge += dt
     action.releaseAge += dt
+    action.pullAge += dt
     advance(t,dt,input,viewYaw,viewPitch)
     if (holding) {
       if (action.anchor && (!line || line === 'corner')) caught = true

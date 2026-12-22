@@ -7,7 +7,7 @@ import * as T from 'three'
 // the player's uniform objects, so one load dresses everyone.
 const loading = new Map()
 const dataLoaders = { ffh: () => import('./ffh-data.js') }
-const methodIndex = {ffh:0, a:1, b:2, c:3, d:4, e:5, f:6, g:7, h:8, i:9, j:10, k:11, l:12, m:13, n:14, o:15, p:16, q:17}
+const methodIndex = {ffh:0, a:1, b:2, c:3, d:4, e:5, f:6, g:7, h:8, i:9, j:10, k:11, l:12, m:13, n:14, o:15, p:16, q:17, homecoming:18, across:19, iron:20, classic:21, symbiote:22}
 
 export function ffhPlaceholder() {
   const tex = new T.DataTexture(new Uint8Array([128, 128, 255, 160]), 1, 1)

@@ -6,11 +6,12 @@ import { MAP_KEY } from './routes/plot.js'
 
 const shortcuts = {
   KeyP:'togglePause', Escape:'togglePause', Slash:'togglePause',
-  KeyR:'reset', KeyV:'reset', KeyF:'face', KeyT:'face', KeyH:'hide', KeyB:'toggleHood', KeyM:'toggleMusic', KeyU:'openRadio', KeyG:'dance',
+  KeyR:'reset', KeyV:'reset', KeyT:'face', KeyH:'hide', KeyM:'toggleMusic', KeyU:'openRadio', KeyG:'dance',
   [MAP_KEY]:'map'
 }
 const actions = {
-  KeyE:'grip', Space:'jump', KeyQ:'dive', ControlLeft:'dive', ControlRight:'dive'
+  KeyE:'grip', Space:'jump', KeyQ:'dive', ControlLeft:'dive', ControlRight:'dive',
+  KeyF:'flipFront', KeyB:'flipBack'
 }
 const directions = new Set([
   'KeyW','KeyA','KeyS','KeyD','KeyC','ShiftLeft','ShiftRight',
@@ -59,8 +60,10 @@ export function controls(canvas, config) {
   state.multiplayer = !!config.multiplayer?.on
   const keys = new Set()
   const jump = button(), grip = button(), dive = button()
+  const flipFront = button(), flipBack = button()
+  let prevRun = false, flipFrontWas = false, flipBackWas = false
   let gripWins = false
-  const held = {jump, grip, dive}
+  const held = {jump, grip, dive, flipFront, flipBack}
   const ui = overlay(on, state, invoke, !!config.haptics?.able)
   const pointer = pointers(on, canvas, state, held, ui, invoke, role=>config.haptics?.tap(role))
   const pad = gamepad(on, state, held, ui, invoke)
@@ -106,6 +109,10 @@ export function controls(canvas, config) {
     if (e.repeat || code === 'Escape' && pointer.justExited) return
     if (command !== 'hide') ui.activity('keys')
     if (command) return invoke(command)
+    // F/B are chosen flips in the air; on the ground they keep their
+    // old jobs (face the checkpoint / hood up or down).
+    if ((code === 'KeyF' || code === 'KeyB') && !config.airborne?.())
+      return invoke(code === 'KeyF' ? 'face' : 'toggleHood')
     // While a dance plays, Left and Right switch it and leave the view alone.
     if (config.dancing && switches[code]) return invoke(switches[code])
     if (actions[code]) held[actions[code]].set(code, true)
@@ -123,6 +130,9 @@ export function controls(canvas, config) {
     grip.reset()
     jump.reset()
     dive.reset()
+    flipFront.reset()
+    flipBack.reset()
+    prevRun = false
     gripWins = false
     pointer.reset()
     pad.reset()
@@ -159,10 +169,17 @@ export function controls(canvas, config) {
     // dive. Honour the new press before the previous finger lifts.
     if (swing && !gripped) gripWins = true
     else if (plunge && !diving) gripWins = false
+    const runNow = keys.has('ShiftLeft') || keys.has('ShiftRight') || pointer.run || pad.run
+    const runDown = runNow && !prevRun
+    prevRun = runNow
+    const front = flipFront.tick(), backFlip = flipBack.tick()
+    const flipNow = front && !flipFrontWas ? 'front' : backFlip && !flipBackWas ? 'back' : null
+    flipFrontWas = front; flipBackWas = backFlip
     return {
       x:x/length, y:y/length,
       walk:keys.has('KeyC'),
-      run:keys.has('ShiftLeft') || keys.has('ShiftRight') || pointer.run || pad.run,
+      run:runNow, runDown,
+      flip:flipNow,
       jump:jump.tick(), jumpDown:jump.value && !jumped,
       grip:swing, gripDown:swing && !gripped, gripUp:!swing && gripped,
       dive:plunge && !(swing && gripWins),

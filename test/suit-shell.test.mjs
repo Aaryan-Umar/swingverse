@@ -113,11 +113,34 @@ test('shell paint groups declared in the layers shader, charts clamped', () => {
 
 test('baked suit swaps the shell in; other outfits keep the figure', () => {
   const index = readFileSync(new URL('../src/player/index.js', import.meta.url), 'utf8')
-  assert.match(index, /setShell\(!!set\.suit\?\.baked\)/)
-  assert.match(index, /actor\.visible = !shellWanted/)
+  assert.match(index, /setShell\(set\.suit\?\.baked \?\? null\)/)
+  assert.match(index, /actor\.visible = !shown/)
   const loader = readFileSync(new URL('../src/player/suit-shell.js', import.meta.url), 'utf8')
   for (const person of PEOPLE)
     assert.ok(loader.includes(`import('./suit-shell-${person}.js')`), `${person} lazy chunk`)
+  for (const m of ['a','b','c','d'])
+    assert.ok(loader.includes(`fetchSuit('${m}-`), `method ${m} fetched data`)
   assert.match(loader, /mesh\.bind\(actor\.skeleton/, 'shares the actor skeleton')
   assert.match(loader, /one kind per triangle/, 'no kind interpolation streaks')
+})
+
+test('Q method rolled to other suits: baked atlases, shared Q geometry, vibrant grade', () => {
+  const wardrobe = readFileSync(new URL('../src/player/wardrobe.js', import.meta.url), 'utf8')
+  for (const suit of ['homecoming','across','iron','classic','symbiote'])
+    assert.ok(wardrobe.includes(`baked:'${suit}'`), suit + ' baked')
+  const loader = readFileSync(new URL('../src/player/suit-shell.js', import.meta.url), 'utf8')
+  assert.match(loader, /homecoming: qLoaders\(\)/, 'shared Q geometry')
+  const ffh = readFileSync(new URL('../src/player/ffh-suit.js', import.meta.url), 'utf8')
+  for (const suit of ['homecoming','across','iron','classic','symbiote'])
+    assert.ok(ffh.includes(suit + ':'), suit + ' method index')
+  const layers = readFileSync(new URL('../src/player/layers.js', import.meta.url), 'utf8')
+  assert.match(layers, /ffhMethod>16\.5/, 'vibrant grade + angular lens for Q suits')
+  assert.match(layers, /frameCol/, 'per-suit lens frame colour')
+  for (const suit of ['q','homecoming','across','iron','classic','symbiote'])
+    for (const kind of ['albedo','normal'])
+      for (const size of [1024,512]) {
+        const data = readFileSync(new URL(`../src/player/suit-data/ffh-${suit}-${kind}${size}.webp`, import.meta.url))
+        assert.ok(data.length > 1000, `${suit} ${kind}${size} present`)
+        assert.equal(data.subarray(0,4).toString(), 'RIFF', 'webp')
+      }
 })

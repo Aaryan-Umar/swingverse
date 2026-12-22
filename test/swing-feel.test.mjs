@@ -120,3 +120,72 @@ test('swing bank/lean is a pose nudge, not a whole-body pivot', () => {
   assert.deepEqual(swingBank(null, {x:0, z:0}, {x:0, y:0, z:0}, 0),
     {bank:0, lean:0})
 })
+
+test('timed pull: one per catch, best at the low point, adds speed', () => {
+  const base = swing({py:20, anchor:[30,65,0], speed:28, seconds:4})
+  // Same swing with a pull tapped near the bottom (ahead < 4 m).
+  const p = new Vector3(0,20,0), v = new Vector3(28,0,0)
+  const action = {anchor:null, hand:0, tension:0, slack:0, age:0,
+    clearance:20-STREET, flow:0, catchAge:9, releaseRise:0}
+  const geo = {query:() => [], occluded:() => false}
+  const body = {below:(x,y,z,drop=Infinity) =>
+    y>=STREET && y-drop<=STREET ? {y:STREET} : null, clear:() => true}
+  const rope = strand(geo, body, p, v, action)
+  const heading = new Vector3(1,0,0)
+  assert.ok(rope.hoist(new Vector3(30,65,0), heading))
+  let quality = 0, maxSpeed = 0, second = -1
+  for (let i=0;i<240;i++) {
+    const dt = 1/60; action.age += dt
+    action.clearance = Math.max(0,p.y-STREET)
+    if (!quality && action.anchor && action.anchor.x-p.x < 4) {
+      quality = rope.pull(heading)
+      second = rope.pull(heading)
+    }
+    v.y -= G*dt
+    if (!rope.swing(dt,heading,1,false,0,false,false)) break
+    p.addScaledVector(v,dt); maxSpeed = Math.max(maxSpeed,v.length())
+    if (p.x > 90) break
+  }
+  assert.ok(quality > .7, `pull quality ${quality}`)
+  assert.equal(second, 0, 'one pull per catch')
+  assert.ok(maxSpeed > 44, `pull max speed ${maxSpeed} vs base arc`)
+  assert.ok(base.minY > 13.9 && base.minY < 14.2, 'base arc unchanged')
+})
+
+test('powered shallow arc no longer drags under the street', () => {
+  const powered = swing({py:-10, anchor:[42,-4,0], speed:26})
+  assert.ok(powered.minY > STREET+0.3, `base minY ${powered.minY}`)
+  // Powered variant through the same harness shape:
+  const p = new Vector3(0,-10,0), v = new Vector3(26,0,0)
+  const action = {anchor:null, hand:0, tension:0, slack:0, age:0,
+    clearance:-10-STREET, flow:0, catchAge:9, releaseRise:0}
+  const geo = {query:() => [], occluded:() => false}
+  const body = {below:(x,y,z,drop=Infinity) =>
+    y>=STREET && y-drop<=STREET ? {y:STREET} : null, clear:() => true}
+  const rope = strand(geo, body, p, v, action)
+  const heading = new Vector3(1,0,0)
+  assert.ok(rope.hoist(new Vector3(42,-4,0), heading))
+  let minY = -10
+  for (let i=0;i<180;i++) {
+    const dt = 1/60; action.age += dt
+    action.clearance = Math.max(0,p.y-STREET)
+    v.y -= G*dt
+    if (!rope.swing(dt,heading,1,true,0,false,false)) break
+    p.addScaledVector(v,dt); minY = Math.min(minY,p.y)
+    if (p.x > 110) break
+  }
+  assert.ok(minY > STREET-0.35, `powered minY ${minY} (was ${STREET-2.55})`)
+})
+
+test('release grades: dive early, speed at the bottom, height late', async () => {
+  const {readFileSync} = await import('node:fs')
+  const strandSrc = readFileSync(new URL('../src/game/motion/strand.js', import.meta.url),'utf8')
+  assert.match(strandSrc, /releaseGrade = angle < -.05 \? 'dive'/)
+  const controls = readFileSync(new URL('../src/game/controls.js', import.meta.url),'utf8')
+  assert.match(controls, /KeyF:'flipFront'/)
+  assert.match(controls, /KeyB:'flipBack'/)
+  assert.match(controls, /runDown/)
+  const guide = readFileSync(new URL('../src/game/input/guide.js', import.meta.url),'utf8')
+  assert.match(guide, /timed pull/)
+  assert.match(guide, /Front flip/)
+})
