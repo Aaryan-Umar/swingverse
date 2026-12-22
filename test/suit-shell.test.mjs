@@ -1,0 +1,87 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {inflateSync} from 'node:zlib'
+import {SHELLTORSO, SHELLARM, SHELLLEG, SHELLGLOVE, SHELLBOOT, SHELLMASK}
+  from '../src/player/wardrobe.js'
+
+const PEOPLE = ['rook', 'tam', 'nia', 'kai', 'spidermiles', 'peter']
+
+function decode(SHELL) {
+  const bytes = inflateSync(Buffer.from(SHELL.data, 'base64'))
+  const {verts, tris} = SHELL
+  assert.equal(bytes.length, verts * (6 + 3 + 4 + 4 + 1) + tris * 6, 'packed size')
+  let o = 0
+  const take = (Type, n) => {
+    const a = new Type(bytes.buffer, bytes.byteOffset + o, n)
+    o += a.byteLength
+    return a
+  }
+  const pos = take(Int16Array, verts * 3)
+  take(Int8Array, verts * 3)
+  const joints = take(Uint8Array, verts * 4)
+  const weights = take(Uint8Array, verts * 4)
+  const kind = take(Uint8Array, verts)
+  const index = take(Uint16Array, tris * 3)
+  return {pos, joints, weights, kind, index, verts, tris}
+}
+
+for (const person of PEOPLE) {
+  test(`suit shell ${person}: fitted full body, sane skinning`, async () => {
+    const {SHELL} = await import(`../src/player/suit-shell-${person}.js`)
+    const {pos, joints, weights, kind, index, verts, tris} = decode(SHELL)
+    assert.ok(verts > 7000 && verts < 12000, `${verts} verts`)
+    assert.ok(tris > 14000 && tris < 24000, `${tris} tris`)
+    const kinds = new Set(kind)
+    for (const k of [SHELLTORSO, SHELLARM, SHELLLEG, SHELLGLOVE, SHELLBOOT, SHELLMASK])
+      assert.ok(kinds.has(k), `paint group ${k} present`)
+    for (const k of kinds) assert.ok(k >= SHELLTORSO && k <= SHELLMASK, `kind ${k}`)
+    for (const j of joints) assert.ok(j < 88, `joint ${j} in rig order`)
+    for (let i = 0; i < verts; i++) {
+      const sum = weights[4*i] + weights[4*i+1] + weights[4*i+2] + weights[4*i+3]
+      assert.ok(sum > 200 && sum <= 260, `weights sum ${sum}`)
+    }
+    for (const i of index) assert.ok(i < verts, 'index in range')
+    // Proportions: a person, skin-tight -- head ~175mm wide, hips and
+    // thighs full, no balloon torso (arms hang diagonal in bind pose,
+    // so torso bands are measured where the arms have left them).
+    const widthAt = y => {
+      let lo = 1e9, hi = -1e9
+      for (let i = 0; i < verts; i++)
+        if (Math.abs(pos[3*i+1] - y) < 25) {
+          lo = Math.min(lo, pos[3*i]); hi = Math.max(hi, pos[3*i])
+        }
+      return hi - lo
+    }
+    assert.ok(widthAt(1600) > 150 && widthAt(1600) < 210, `head ${widthAt(1600)}`)
+    assert.ok(widthAt(850) > 300 && widthAt(850) < 420, `hips ${widthAt(850)}`)
+    assert.ok(widthAt(720) > 290 && widthAt(720) < 400, `thighs ${widthAt(720)}`)
+    assert.ok(widthAt(505) > 270 && widthAt(505) < 360, `knees ${widthAt(505)}`)
+    let minY = 1e9, maxY = -1e9
+    for (let i = 0; i < verts; i++) {
+      minY = Math.min(minY, pos[3*i+1]); maxY = Math.max(maxY, pos[3*i+1])
+    }
+    assert.ok(minY >= 0 && minY < 12, `sole at ${minY}`)
+    assert.ok(maxY > 1680 && maxY < 1790, `crown at ${maxY}`)
+  })
+}
+
+test('shell paint groups declared in the layers shader, charts clamped', () => {
+  const layers = readFileSync(new URL('../src/player/layers.js', import.meta.url), 'utf8')
+  const groups = {SHELLTORSO, SHELLARM, SHELLLEG, SHELLGLOVE, SHELLBOOT, SHELLMASK}
+  for (const [name, value] of Object.entries(groups))
+    assert.match(layers, new RegExp('\\b' + name + ' = ' + value + '\\b'), name)
+  assert.match(layers, /clamp\(abs\(rest\.x\),130\.,650\.\)/, 'arm chart clamped to its rect')
+  assert.doesNotMatch(layers, /texture2D\([^)]*\?/, 'no ternary sampler')
+  assert.doesNotMatch(layers, /\b(?:float|int|vec[234])\s+(?:patch|sample|filter|input|output)\b/)
+})
+
+test('baked suit swaps the shell in; other outfits keep the figure', () => {
+  const index = readFileSync(new URL('../src/player/index.js', import.meta.url), 'utf8')
+  assert.match(index, /setShell\(!!set\.suit\?\.baked\)/)
+  assert.match(index, /actor\.visible = !shellWanted/)
+  const loader = readFileSync(new URL('../src/player/suit-shell.js', import.meta.url), 'utf8')
+  for (const person of PEOPLE)
+    assert.ok(loader.includes(`import('./suit-shell-${person}.js')`), `${person} lazy chunk`)
+  assert.match(loader, /mesh\.bind\(actor\.skeleton/, 'shares the actor skeleton')
+})

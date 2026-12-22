@@ -264,4 +264,4 @@ function earrings({cord}, drawn) {
   }
 }
 
-export const look = {face, hair, skin:0x6a3824, portrait, height:1.035}
+export const look = {id:'nia', face, hair, skin:0x6a3824, portrait, height:1.035}

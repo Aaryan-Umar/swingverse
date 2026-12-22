@@ -8,6 +8,7 @@ import { print } from './print.js'
 import { denim, redye } from './denim.js'
 import { suitTextures } from './suit-material.js'
 import { loadFfh, ffhPlaceholder } from './ffh-suit.js'
+import { suitShell } from './suit-shell.js'
 import { dusk, outfit, dress } from './wardrobe.js'
 import { layers, depth } from './layers.js'
 import { droplets } from './wet.js'
@@ -109,6 +110,30 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
   // An outfit repaints the colours as cut, once, when it changes. The
   // first change keeps a copy of them; until then the figure is untouched.
   let worn = null, cut = null // null: even Dusk paints once, for its back logo
+  // A baked suit is worn as the fitted MakeHuman shell (suit-shell.js),
+  // swapped in for the tailored figure; until its chunk lands (or if it
+  // cannot), the tailored figure's baked paint groups stand in. Every
+  // other outfit -- jackets and procedural suits -- is the tailored
+  // figure exactly as before, restored by visibility alone.
+  let shell = null, shellWanted = false
+  const applyShell = () => {
+    if (!shell) return
+    shell.visible = shellWanted
+    actor.visible = !shellWanted
+  }
+  function setShell(on) {
+    shellWanted = on
+    if (on && !shell) {
+      suitShell(look.id, actor).then(mesh => {
+        if (!mesh || shell) return
+        shell = mesh
+        actor.parent.add(shell)
+        figureShadows.add(shell)
+        applyShell()
+      })
+    }
+    applyShell()
+  }
   function wear(set) {
     if (typeof set === 'string') set = outfit(set)
     set ||= dusk
@@ -120,7 +145,8 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     if (own && !set.suit) for (const i of own.at) pigment.array.set(own.own,i)
     pigment.needsUpdate = true
     if (set.trousers !== worn?.trousers) redye(uniforms.twill.value,set)
-    if (set.suit?.baked === 'ffh') loadFfh(uniforms)
+    if (set.suit?.baked) loadFfh(uniforms)
+    setShell(!!set.suit?.baked)
     worn = set
   }
   // What others drawn as this person share with this one (crowd/actors.js):

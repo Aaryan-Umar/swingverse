@@ -156,4 +156,4 @@ function hair(table) {
   }
 }
 
-export const look = {face, hair, skin, shade, portrait, accent:0xc1272d, height:.995}
+export const look = {id:'peter', face, hair, skin, shade, portrait, accent:0xc1272d, height:.995}

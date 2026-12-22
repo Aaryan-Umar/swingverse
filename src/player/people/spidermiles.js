@@ -161,4 +161,4 @@ function hair(table, up = hoodWorn()) {
   if (up) hoodShell(table)
 }
 
-export const look = {face, hair, skin, portrait, accent:red, height:.985, hood:hoodShell}
+export const look = {id:'spidermiles', face, hair, skin, portrait, accent:red, height:.985, hood:hoodShell}

@@ -122,6 +122,12 @@ export const SUITGLOSS = 21, SUITLEG = 22, EMBLEMDARK = 23,
 // the design, per body region. layers.js numbers them the same.
 export const BAKEDTORSO = 29, BAKEDARM = 30, BAKEDLEG = 31,
   BAKEDGLOVE = 32, BAKEDBOOT = 33, BAKEDMASK = 34
+// Fitted suit-shell groups (scripts/suit-bake/shell.py): the MakeHuman
+// body itself as clothing, swapped in for the tailored figure while a
+// baked suit is worn. Same regions as the BAKED groups, but the vertex
+// shader must not shape them -- the geometry already fits.
+export const SHELLTORSO = 35, SHELLARM = 36, SHELLLEG = 37,
+  SHELLGLOVE = 38, SHELLBOOT = 39, SHELLMASK = 40
 const maskKind = trim => trim === 'red' ? MASKRED : trim === 'gold' ? MASKGOLD :
   trim === 'white' ? MASKWHITE : MASK
 

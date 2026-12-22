@@ -48,7 +48,9 @@ const int SUIT = 13, SUITMETAL = 14, MASK = 15, MASKRED = 16, MASKGOLD = 17,
   MASKWHITE = 18, GONE = 19, GLOVE = 20, SUITGLOSS = 21, SUITLEG = 22,
   EMBLEMDARK = 23, EMBLEMRED = 24, EMBLEMGOLD = 25, EMBLEMWHITE = 26,
   SUITLEGWEB = 27, EMBLEMBOLD = 28, BAKEDTORSO = 29, BAKEDARM = 30,
-  BAKEDLEG = 31, BAKEDGLOVE = 32, BAKEDBOOT = 33, BAKEDMASK = 34;
+  BAKEDLEG = 31, BAKEDGLOVE = 32, BAKEDBOOT = 33, BAKEDMASK = 34,
+  SHELLTORSO = 35, SHELLARM = 36, SHELLLEG = 37, SHELLGLOVE = 38,
+  SHELLBOOT = 39, SHELLMASK = 40;
 `
 
 const vertex = common + /* glsl */`
@@ -278,6 +280,7 @@ vec2 suitMat;
 // Baked Far From Home atlas addressing, by bind-space anatomical
 // coordinates. Layout must match scripts/suit-bake/ffh.py.
 vec2 ffhUV(int kind){
+  if(kind>=SHELLTORSO) kind-=6; // shell regions share the baked charts
   float arc=atan(rest.x,rest.z)*185.;
   if(kind==BAKEDTORSO){
     float bArc=mod(arc-290.+581.,1162.)-581.;
@@ -290,20 +293,23 @@ vec2 ffhUV(int kind){
     return vec2((side*256.+(ang+3.14159)/6.28318*256.)/1024.,
       1.-(400.+(980.-rest.y)/860.*400.)/1024.);
   }
+  // Each chart clamps to its own rect: shell vertices can sit outside
+  // the range the tailored figure spanned (clavicles inside |x| 130).
   if(kind==BAKEDARM)
-    return vec2((512.+(abs(rest.x)-130.)/520.*512.)/1024.,
-      1.-(400.+(90.-rest.z)/180.*400.)/1024.);
+    return vec2((512.+(clamp(abs(rest.x),130.,650.)-130.)/520.*512.)/1024.,
+      1.-(400.+(90.-clamp(rest.z,-90.,90.))/180.*400.)/1024.);
   if(kind==BAKEDGLOVE)
-    return vec2((512.+(abs(rest.x)-430.)/230.*256.)/1024.,
-      1.-(800.+(1120.-rest.y)/280.*224.)/1024.);
+    return vec2((512.+(clamp(abs(rest.x),430.,660.)-430.)/230.*256.)/1024.,
+      1.-(800.+(1120.-clamp(rest.y,840.,1120.))/280.*224.)/1024.);
   if(kind==BAKEDBOOT)
-    return vec2((rest.x+210.)/420.*.5,
-      1.-(800.+(180.-rest.z)/360.*224.)/1024.);
-  float headArc=atan(rest.x,rest.z)*90.;
+    return vec2((clamp(rest.x,-210.,210.)+210.)/420.*.5,
+      1.-(800.+(180.-clamp(rest.z,-180.,180.))/360.*224.)/1024.);
+  float headArc=clamp(atan(rest.x,rest.z)*90.,-283.,283.);
   return vec2((768.+(headArc+283.)/566.*256.)/1024.,
-    1.-(800.+(1760.-rest.y)/280.*224.)/1024.);
+    1.-(800.+(1760.-clamp(rest.y,1480.,1760.))/280.*224.)/1024.);
 }
-bool bakedKind(int kind){return kind>=BAKEDTORSO&&kind<=BAKEDMASK;}
+bool bakedKind(int kind){return (kind>=BAKEDTORSO&&kind<=BAKEDMASK)||
+  (kind>=SHELLTORSO&&kind<=SHELLMASK);}
 vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
   if(bakedKind(kind)&&ffhReady>.5){
     vec2 fuv=clamp(ffhUV(kind),vec2(.001),vec2(.999));
@@ -314,12 +320,13 @@ vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
     // Sourced fabric weave over the bake, as the procedural suits get.
     vec4 weaveTex=texture2D(suitFabric,vec2(rest.x,rest.y)/70.);
     baked*=.95+.10*weaveTex.a*microFade;
-    if(kind==BAKEDBOOT) baked*=mix(.25,1.,ss(8.,30.,rest.y)); // sole
+    if(kind==BAKEDBOOT||kind==SHELLBOOT) baked*=mix(.25,1.,ss(8.,30.,rest.y)); // sole
     suitMat=vec2(fnorm.a,mix(.30,.06,fnorm.a));
     return baked;
   }
   if(bakedKind(kind)){
     // Textures still loading: the procedural design stands in.
+    if(kind>=SHELLTORSO) kind-=6;
     kind=kind==BAKEDTORSO?EMBLEMDARK:kind==BAKEDLEG?SUITLEG:
       kind==BAKEDGLOVE?GLOVE:SUIT;
   }
@@ -440,7 +447,7 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
   c=mix(c,trim*(.35+.65*light),ss(.16,.02,seam)*(kind==MASKWHITE?.10:.34));
   // Radial webbing from between the lenses, plus sourced fabric grain.
   float webD=webLines(vec2(p.x,y),vec2(0.,1618.),34.);
-  c=mix(c,trim*(.30+.55*light),ss(2.2+aa,1.-aa,webD)*(kind==MASKWHITE?.12:kind==BAKEDMASK?.18:.55));
+  c=mix(c,trim*(.30+.55*light),ss(2.2+aa,1.-aa,webD)*(kind==MASKWHITE?.12:(kind==BAKEDMASK||kind==SHELLMASK)?.18:.55));
   c+=vec3(.06)*ss(4.6+aa,2.8-aa,webD)*ss(1.6-aa,3.+aa,webD);
   vec4 grain=texture2D(suitFabric,vec2(p.x,y)/62.);
   if(kind==MASKGOLD) grain=texture2D(suitMetal,vec2(p.x,y)/62.);
@@ -486,8 +493,8 @@ void main(){
   bool metal=kind==METAL||kind==SUITMETAL||kind==EMBLEMGOLD;
   bool suitKind=kind==SUIT||kind==SUITMETAL||kind==SUITGLOSS||kind==GLOVE||
     kind==SUITLEG||kind==SUITLEGWEB||(kind>=EMBLEMDARK&&kind<=EMBLEMWHITE)||kind==EMBLEMBOLD||
-    (kind>=BAKEDTORSO&&kind<=BAKEDBOOT);
-  bool maskKind=(kind>=MASK&&kind<=MASKWHITE)||kind==BAKEDMASK;
+    (kind>=BAKEDTORSO&&kind<=BAKEDBOOT)||(kind>=SHELLTORSO&&kind<=SHELLBOOT);
+  bool maskKind=(kind>=MASK&&kind<=MASKWHITE)||kind==BAKEDMASK||kind==SHELLMASK;
   bool cloth=kind==PRINT||kind==JACKET||kind==DENIM||suitKind||maskKind;
   // The customizer's studio: a fixed key up and to the camera's left and
   // no night, canyon shade or weather, whatever the city is doing.
@@ -540,10 +547,10 @@ void main(){
     dye*=.82+.55*shade;
     ao=.72+.28*ss(760.,920.,rest.y);
   }
-  if(kind==BAKEDMASK&&ffhReady>.5)
+  if((kind==BAKEDMASK||kind==SHELLMASK)&&ffhReady>.5)
     dye=texture2D(ffhMap,clamp(ffhUV(kind),vec2(.001),vec2(.999))).rgb;
   if(suitKind) dye=suitDetail(dye,N,V,kind);
-  if(kind>=BAKEDTORSO&&kind<=BAKEDMASK&&ffhReady>.5){
+  if(bakedKind(kind)&&ffhReady>.5){
     vec2 fuv=clamp(ffhUV(kind),vec2(.001),vec2(.999));
     vec4 fnorm=texture2D(ffhNorm,fuv);
     N=perturbN(N,V,fuv*3.,fnorm.rgb*2.-1.,.45*ss(14.,3.,length(toEye)));
