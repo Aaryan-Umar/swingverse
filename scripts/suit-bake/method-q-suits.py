@@ -457,7 +457,10 @@ def main():
     # 2. Other suits on Q geometry.
     for suit in SUITS:
         atlas, height, rough, charts = detail_paint(suit)
-        normal = normal_map(height, rough, charts)
+        # Detail-push suits carry deeper relief (web cord, armour
+        # bevels, symbiote veins); stronger normal so it reads in game.
+        strength = 3.2 if suit in ('classic', 'iron', 'symbiote') else 2.2
+        normal = normal_map(height, rough, charts, strength=strength)
         print(suit, 'atlas bytes', encode(atlas, normal, suit),
               'mean', atlas.reshape(-1, 3).mean(0).round(3))
         Image.fromarray((atlas * 255).astype(np.uint8)).save(
