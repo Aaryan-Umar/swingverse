@@ -458,7 +458,7 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
   float seam=min(abs(sin(x*.055+(y-1510.)*.012)),abs(sin(x*.055-(y-1510.)*.012)));
   c=mix(c,trim*(.35+.65*light),ss(.16,.02,seam)*(kind==MASKWHITE?.10:.34));
   // Radial webbing from between the lenses, plus sourced fabric grain.
-  float webD=webLines(vec2(p.x,y),vec2(0.,1622.),(kind==BAKEDMASK||kind==SHELLMASK)?22.:34.);
+  float webD=webLines(vec2(p.x,y),vec2(0.,1622.),(kind==BAKEDMASK||kind==SHELLMASK)?31.:34.);
   c=mix(c,trim*(.30+.55*light),ss(2.2+aa,1.-aa,webD)*(kind==MASKWHITE?.12:(kind==BAKEDMASK||kind==SHELLMASK)?.18:.55));
   c+=vec3(.06)*ss(4.6+aa,2.8-aa,webD)*ss(1.6-aa,3.+aa,webD);
   vec4 grain=texture2D(suitFabric,vec2(p.x,y)/62.);
@@ -468,14 +468,14 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
   float narrow=sat(.45*look.w+.55*ss(1.4,3.2,motion.w));
   float open=(1.-.92*blink)*(1.-.38*narrow)+.10*recognition.y;
   bool bakedMask=kind==BAKEDMASK||kind==SHELLMASK;
-  vec2 centre=bakedMask?vec2(35.+look.x*2.2,1622.+look.y*2.5)
+  vec2 centre=bakedMask?vec2(37.+look.x*2.2,1628.+look.y*2.5)
     :vec2(34.+look.x*2.2,1618.+look.y*2.5);
   vec2 q=vec2(x-centre.x,y-centre.y);
-  float tilt=bakedMask?-.28:-.15;
+  float tilt=bakedMask?-.42:-.15;
   q=mat2(cos(tilt),-sin(tilt),sin(tilt),cos(tilt))*q;
-  float taper=bakedMask?1.+.55*ss(6.,-42.,q.y)+.30*ss(14.,42.,q.y)
+  float taper=bakedMask?1.+.85*ss(4.,-40.,q.y)+.55*ss(10.,40.,q.y)
     :1.+.32*ss(8.,-48.,q.y)+.14*ss(18.,48.,q.y);
-  float d=bakedMask?length(vec2(q.x*taper/18.,q.y/(34.*max(.08,open))))-1.
+  float d=bakedMask?length(vec2(q.x*taper/20.,q.y/(29.*max(.08,open))))-1.
     :length(vec2(q.x*taper/25.5,q.y/(47.*max(.08,open))))-1.;
   float ring=ss(.17,.04,d)*ss(-.05,-.17,d);
   float lens=ss(.015,-.035,d);

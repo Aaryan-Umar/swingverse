@@ -69,8 +69,9 @@ for (const person of PEOPLE) {
     assert.ok(torsoWidthAt(1350) > torsoWidthAt(1150) - 12,
       `chest ${torsoWidthAt(1350)} vs waist ${torsoWidthAt(1150)}`)
     assert.ok(torsoWidthAt(1420) > 310, `shoulders ${torsoWidthAt(1420)}`)
-    // Neck/shoulder anatomy vs the FFH reference: a visible neck well
-    // inside the jaw width, and deltoid caps at reference shoulder
+    // Neck/shoulder anatomy vs the FFH reference: a visible neck
+    // balanced against the face (Nathan: previous neck too thin), and
+    // deltoid caps at reference shoulder
     // width (outer cap point x>215 in the cap height band).
     const kindWidthAt = (y, k) => {
       let lo = 1e9, hi = -1e9
@@ -80,9 +81,9 @@ for (const person of PEOPLE) {
         }
       return hi - lo
     }
-    assert.ok(kindWidthAt(1520, SHELLMASK) < widthAt(1600) - 55,
+    assert.ok(kindWidthAt(1520, SHELLMASK) < widthAt(1600) - 8 && kindWidthAt(1520, SHELLMASK) > 105,
       `neck ${kindWidthAt(1520, SHELLMASK)} vs head ${widthAt(1600)}`)
-    assert.ok(kindWidthAt(1520, SHELLMASK) < 125, `neck ${kindWidthAt(1520, SHELLMASK)}`)
+    assert.ok(kindWidthAt(1520, SHELLMASK) < 155, `neck ${kindWidthAt(1520, SHELLMASK)}`)
     let capOuter = 0
     for (let i = 0; i < verts; i++)
       if (pos[3*i+1] > 1360 && pos[3*i+1] < 1500)

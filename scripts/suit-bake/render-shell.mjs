@@ -68,8 +68,10 @@ function sample(k, x, y, z) {
 // The shader's expressive lens, approximated: white teardrop per eye.
 function lens(x, y, z) {
   if (z < 55) return 0
-  const qx = Math.abs(x) - 35, qy = y - 1622
-  const d = Math.hypot(qx / 18, qy / 34)
+  let qx = Math.abs(x) - 37, qy = y - 1628
+  const ca = Math.cos(-.42), sa = Math.sin(-.42)
+  const rx = qx * ca - qy * sa, ry = qx * sa + qy * ca
+  const d = Math.hypot(rx / 20, ry / 29)
   return d < 1 ? 1 : d < 1.18 ? .25 : 0
 }
 
@@ -130,7 +132,7 @@ async function render(view) {
     const n = [0, 1, 2].map(k =>
       (nor[3 * ids[0] + k] + nor[3 * ids[1] + k] + nor[3 * ids[2] + k]) / 381)
     const facing = view === 'back' ? -n[2] : view === 'side' ? n[0] : n[2]
-    if (facing < -.3) continue
+    if (facing < -.85) continue
     const shade = .42 + .68 * Math.max(0,
       (n[0] * light[0] + n[1] * light[1] + (view === 'back' ? -n[2] : n[2]) * light[2]) / ll)
     const x0 = Math.max(0, Math.floor(Math.min(...ps.map(p => p[0]))))
