@@ -19,7 +19,8 @@ const take = (Type, n) => {
 }
 const pos = take(Int16Array, verts * 3)
 const nor = take(Int8Array, verts * 3)
-o += verts * 8 // joints + weights
+const joints = take(Uint8Array, verts * 4)
+const weights = take(Uint8Array, verts * 4)
 const kind = take(Uint8Array, verts)
 const index = take(Uint16Array, tris * 3)
 
@@ -83,7 +84,33 @@ for (const y of [1600, 1450, 1350, 1250, 1150, 1050, 950, 850, 720, 600, 505, 40
 }
 
 const W = 520, H = 760, scale = H / 1900
+// Posed arm views: rotate arm-chain vertices about the shoulder pivot
+// by their skin-weight share (clavicle takes a quarter), approximating
+// the game's skinning -- arms down like the reference turnaround, and
+// raised overhead like a swing reach, to judge the deltoid cap.
+function posed(view) {
+  if (view !== 'down' && view !== 'raised') return pos
+  const out = Float32Array.from(pos)
+  const total = view === 'down' ? -0.61 : 2.44   // radians, left arm
+  for (let i = 0; i < verts; i++) {
+    for (const [lo, hi, clav, pivot, sgn] of [[23, 47, 22, [158, 1389], 1], [49, 73, 48, [-160, 1389], -1]]) {
+      let share = 0
+      for (let k = 0; k < 4; k++) {
+        const j = joints[4 * i + k], w = weights[4 * i + k] / 255
+        if (j >= lo && j <= hi) share += w
+        else if (j === clav) share += w * 0.25
+      }
+      if (!share) continue
+      const a = total * sgn * share, c = Math.cos(a), sn = Math.sin(a)
+      const x = out[3 * i] - pivot[0], y = out[3 * i + 1] - pivot[1]
+      out[3 * i] = pivot[0] + x * c - y * sn
+      out[3 * i + 1] = pivot[1] + x * sn + y * c
+    }
+  }
+  return out
+}
 async function render(view) {
+  const pos = posed(view)
   const img = new Uint8Array(W * H * 3).fill(38)
   const depth = new Float32Array(W * H).fill(-1e9)
   const proj = i => {
@@ -135,4 +162,4 @@ async function render(view) {
   await sharp(img, {raw: {width: W, height: H, channels: 3}}).png().toFile(file)
   console.log(file)
 }
-for (const view of ['front', 'back', 'side', 'neck']) await render(view)
+for (const view of ['front', 'back', 'side', 'neck', 'down', 'raised']) await render(view)

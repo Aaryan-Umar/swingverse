@@ -154,10 +154,14 @@ def append_geometry(Pts, tris, Wn, kind, extra_pts, extra_tris, bone_weights, ex
     """
     base = len(Pts)
     W = np.zeros((len(extra_pts), Wn.shape[1]))
-    for col, w in bone_weights:
-        W[:, col] = w
+    if isinstance(bone_weights, np.ndarray):
+        W[:] = bone_weights
+    else:
+        for col, w in bone_weights:
+            W[:, col] = w
+    kinds = extra_kind if isinstance(extra_kind, np.ndarray) else np.full(len(extra_pts), extra_kind)
     return (np.vstack([Pts, extra_pts]), np.vstack([tris, np.array(extra_tris) + base]),
-            np.vstack([Wn, W]), np.concatenate([kind, np.full(len(extra_pts), extra_kind, np.uint8)]))
+            np.vstack([Wn, W]), np.concatenate([kind, kinds.astype(np.uint8)]))
 
 def lens_rims(Pts, tris, Wn, kind, bones):
     """Raised lens rims on the mask, following the shader's lens shape."""
@@ -267,7 +271,7 @@ def _interp(y, pts):
     xs = np.array([q[0] for q in pts]); ys = np.array([q[1] for q in pts])
     return np.interp(y, xs, ys)
 
-def reshape(Pts, kind):
+def reshape(Pts, kind, gender=1.0):
     """Heroic proportions: uniform scale cannot fix a long/narrow ratio,
     so widen chest/traps/shoulders, thicken arms and legs around their
     axes, and shorten the head/neck read -- all in bind space, skeleton
@@ -278,23 +282,44 @@ def reshape(Pts, kind):
     # depth added at chest/back so it does not read as a flat board.
     torso = kind == TORSO
     fx = _interp(y, [(800,1.05),(950,0.98),(1050,0.95),(1150,1.10),
-                     (1250,1.28),(1350,1.37),(1420,1.27),(1480,1.21),(1540,1.09)])
+                     (1250,1.28),(1350,1.37),(1420,1.20),(1480,1.06),(1540,1.00)])
     fx = 1 + (fx-1) * np.clip((300-np.abs(P[:,0]*1000))/130, 0.25, 1)
     fz = _interp(y, [(800,1.06),(1050,1.02),(1250,1.20),(1400,1.18),(1540,1.08)])
     P[torso,0] *= fx[torso]; P[torso,2] *= fz[torso]
-    # Traps: fill the slope from neck to shoulder and lift it, so the
-    # neck does not sit in a crater between peaked clavicles.
-    trap = torso & (y > 1360) & (y < 1540) & (np.abs(P[:,0]*1000) > 35) & (np.abs(P[:,0]*1000) < 300)
-    lift = 0.020 * _band(y, 1360, 1540) * np.clip((np.abs(P[:,0]*1000)-35)/150, 0, 1)
-    P[trap,1] += lift[trap]
-    # Neck thicker, head a touch wider and shorter (crown down, chin up
-    # around the eye line the skeleton fixes).
+    # Traps: a slope DOWN from the neck base to the shoulder points,
+    # as in the reference -- the polish pass lifted/filled this line
+    # until it met the jaw and the neck vanished. Drop the outer trap
+    # and clavicle line, leaving the neck base high and visible.
+    # Depth: the spine transfer shifts the torso ~60-70mm forward and
+    # flattens the back (person.py hides the torso under a jacket, so
+    # nobody saw it). Recentring puts chest front and back equidistant
+    # from the skeleton line, as in the reference side view.
+    zshift = _interp(y, [(950,0),(1050,-0.035),(1200,-0.055),(1400,-0.072),(1560,-0.058)])
+    upper = torso & (y > 950)
+    P[upper,2] = (P[upper,2] + zshift[upper]) * 1.12
+    # Top line: cap the torso/clavicle surface on a trap slope from the
+    # neck base (y1495 at centre) down to the shoulder points, back a
+    # little higher than front. Without this the chest surface rises
+    # to the chin and there is no visible neck at all.
+    ax = np.abs(P[:,0]*1000)
+    front = np.clip((P[:,2] + 0.02) / 0.09, 0, 1)   # 1 chest, 0 back
+    limit = (1502 - 0.17*np.maximum(0, ax-55)) * (1-front) + \
+            (1452 + 0.06*np.minimum(ax, 210)) * front
+    over = torso & (y > limit)
+    P[over,1] = (limit[over] + 16*np.tanh((y[over]-limit[over])/16)) / 1000
+    trap = torso & (y > 1360) & (y < 1560) & (ax > 40) & (ax < 300)
+    drop = 0.038 * _band(y, 1360, 1560) * np.clip((ax-40)/150, 0, 1)
+    P[trap,1] -= drop[trap]
+    # Neck: narrow it well inside the jaw width so a visible neck
+    # segment reads between mask bottom and trap line. Head keeps its
+    # height (eye line is skeleton-fixed); no crown/chin compression.
     mask = kind == MASK
-    neck = mask & (y < 1570)
-    P[neck,0] *= 1.20; P[neck,2] *= 1.14
-    head = mask & (y >= 1570)
-    P[head,0] *= 1.05
-    P[mask,1] = 1.618 + (P[mask,1]-1.618) * 0.965
+    neck = mask & (y < 1575)
+    taper = _interp(y, [(1440,0.88),(1480,0.76),(1520,0.74),(1550,0.80),(1575,0.95)]) * (0.82 + 0.18 * (1 - gender))
+    P[neck,0] *= taper[neck]
+    P[neck,2] = 0.010 + (P[neck,2]-0.010) * 0.82
+    head = mask & (y >= 1575)
+    P[head,0] *= 1.03
     # Arms/gloves: thicken around the bind arm axis, shift out to meet
     # the wider shoulders.
     for sgn in (1,-1):
@@ -317,6 +342,60 @@ def reshape(Pts, kind):
         P[sel,2] *= np.where(y[sel]>380,1.14,1.10)
     P[:,1] = np.maximum(P[:,1],0.002)
     return P
+
+def deltoid_caps(Pts, tris, kind):
+    """Real shoulder caps: sculpt the existing torso/arm surface out
+    to a rounded deltoid mass over each shoulder joint, so the arm
+    emerges below a cap instead of sloping straight from the neck
+    (Nathan vs the FFH reference: no shoulders, bad shoulder-arm
+    joint). The rig's shoulder joint sits low and narrow (x158 y1389)
+    and the transferred surface never forms a cap on its own; blending
+    it toward an ellipsoid centred over the joint (top at the trap
+    line, outer point at reference shoulder width, bottom tapering
+    into the upper arm) gives the cap without a separate ball mesh."""
+    P = Pts.copy()
+    for side in (1, -1):
+        centre = np.array([side * 0.184, 1.424, 0.0])
+        radii = np.array([0.062, 0.072, 0.068])
+        sel = np.isin(kind, [TORSO, ARM]) & (np.sign(P[:, 0]) == side)
+        q = (P[sel] - centre) / radii
+        d = np.linalg.norm(q, axis=1)
+        surf = centre + q / np.maximum(d, 1e-6)[:, None] * radii
+        # Teardrop: lower cap tapers into the arm, top flattens to traps.
+        low = np.clip(-q[:, 1], 0, 1)
+        surf[:, 0] -= side * 0.020 * low
+        surf[:, 2] *= 1 - 0.30 * low
+        amount = 0.80 * np.exp(-1.20 * np.maximum(0, d - 0.55) ** 2)
+        amount = np.where(d < 1.7, amount, 0)
+        P[sel] = P[sel] * (1 - amount[:, None]) + surf * amount[:, None]
+    cap_sel = np.isin(kind, [TORSO, ARM]) & (P[:, 1] > 1.30) & (P[:, 1] < 1.56) & (np.abs(P[:, 0]) > 0.10)
+    return smooth_positions(P, tris, cap_sel, 4, 0.28)
+
+def shoulder_weights(Pts, Wn, kind, bones):
+    """Reweight the existing trap/neck/shoulder surface to match the
+    caps: traps stay with spine/clavicle when an arm raises, the neck
+    turns with head/neck without dragging the trap line, and the
+    upper arm keeps a clavicle share so the joint does not pinch."""
+    W = Wn.copy(); mm = Pts * 1000
+    for side, s in ((1, 'l'), (-1, 'r')):
+        clav, arm = bones.index(f'clavicle_{s}'), bones.index(f'upperarm_{s}')
+        spine, neck, head = bones.index('spine_03'), bones.index('neck_01'), bones.index('head')
+        trap = (kind == TORSO) & (np.sign(mm[:, 0]) == side) & (mm[:, 1] > 1340) & \
+               (mm[:, 1] < 1560) & (np.abs(mm[:, 0]) > 35) & (np.abs(mm[:, 0]) < 230)
+        target = np.zeros_like(W); target[:, spine] = 0.45; target[:, clav] = 0.55
+        W[trap] = W[trap] * 0.35 + target[trap] * 0.65
+        joint = (kind == ARM) & (np.sign(mm[:, 0]) == side) & (mm[:, 1] > 1280) & (mm[:, 1] < 1500)
+        target = np.zeros_like(W); target[:, arm] = 0.68; target[:, clav] = 0.32
+        W[joint] = W[joint] * 0.4 + target[joint] * 0.6
+    neckv = (kind == MASK) & (mm[:, 1] < 1575)
+    target = np.zeros_like(W)
+    t = np.clip((mm[neckv, 1] - 1440) / 140, 0, 1)
+    target[neckv, bones.index('spine_03')] = 0.30 * (1 - t)
+    target[neckv, bones.index('neck_01')] = 0.55
+    target[neckv, bones.index('head')] = 0.15 + 0.30 * t
+    W[neckv] = W[neckv] * 0.3 + target[neckv] * 0.7
+    return W / W.sum(1, keepdims=True)
+
 
 def build_shell(person_id, rig, names):
     if person_id == 'rook':
@@ -341,9 +420,9 @@ def build_shell(person_id, rig, names):
     # lips and ears soften under the cloth. A boot is not a foot: toes
     # blend into a toe box. Torso/shoulders get a light pass so the
     # clavicle transfer does not peak at the neck.
-    Pts = smooth_positions(Pts, tris, kind == MASK, 5, 0.35)
+    Pts = smooth_positions(Pts, tris, kind == MASK, 3, 0.30)
     Pts = ellipsoid_blend(Pts, kind == MASK,
-                          np.array([0, 1.612, 0.012]), np.array([0.089, 0.120, 0.104]), 0.5)
+                          np.array([0, 1.622, 0.012]), np.array([0.088, 0.110, 0.102]), 0.42)
     for side in (1, -1):
         sel = (kind == BOOT) & (Pts[:, 1] < 0.10) & (np.sign(Pts[:, 0]) == side)
         Pts = ellipsoid_blend(Pts, sel, np.array([side * 0.092, 0.042, 0.052]),
@@ -352,10 +431,12 @@ def build_shell(person_id, rig, names):
     # Traps/neck: heavy smoothing where the clavicle transfer peaked,
     # then the proportion reshape (wider, not scaled).
     trap_sel = (Pts[:,1] > 1.34) & (Pts[:,1] < 1.58) & (np.abs(Pts[:,0]) < 0.30)
-    Pts = smooth_positions(Pts, tris, trap_sel, 14, 0.38)
-    Pts = reshape(Pts, kind)
-    Pts = smooth_positions(Pts, tris, trap_sel, 6, 0.30)
+    Pts = smooth_positions(Pts, tris, trap_sel, 5, 0.30)
+    Pts = reshape(Pts, kind, cfg['macro'].get('gender', 1.0))
+    Pts = smooth_positions(Pts, tris, trap_sel, 3, 0.22)
     Pts = smooth_positions(Pts, tris, np.isin(kind, [TORSO, ARM]), 2, 0.16)
+    Pts = deltoid_caps(Pts, tris, kind)
+    Wn = shoulder_weights(Pts, Wn, kind, bones)
     Pts, tris, Wn, kind = lens_rims(Pts, tris, Wn, kind, bones)
     Pts, tris, Wn, kind = shooter_bands(Pts, tris, Wn, kind, bones, rig)
     Pts, tris, Wn, kind = cluster(Pts, tris, Wn, kind)

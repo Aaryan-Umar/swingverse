@@ -163,6 +163,14 @@ rgh = rgh * (1 - red_mask) + .5 * red_mask
 # Black webbing over the red, radial from the chest emblem / back yoke.
 for cx, cy in [(front, 1336), (back, 1445)]:
     groove, lip = webbing(b, y, cx, cy, 23.)
+    # Over the traps the radial spokes fan out; the reference webbing
+    # there is a near-regular lattice, so blend to one above y1400.
+    lat_d = np.minimum(np.abs((b / 23.) % 1 - .5) * 23,
+                       np.abs((y / 23.) % 1 - .5) * 23)
+    lat = ss(2.3, .9, lat_d)
+    top = ss(1395, 1445, y)
+    groove = groove * (1 - top) + lat * top
+    lip = lip * (1 - top)
     g = groove * red_mask
     col = mix(col, np.array([.02, .02, .028], np.float32), g * .62)
     col += lip[..., None] * red_mask[..., None] * .03
