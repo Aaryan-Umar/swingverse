@@ -194,6 +194,7 @@ const fragment = common + /* glsl */`
 uniform sampler2D scan, art, twill, suitFabric, suitMetal, suitLeather;
 uniform sampler2D ffhMap, ffhNorm;
 uniform float ffhReady;
+uniform float ffhMethod;
 uniform vec2 damp;
 #ifdef CITY_LIGHTS
 uniform int lightCount;
@@ -314,9 +315,245 @@ vec2 ffhUV(int kind){
   return vec2((768.+(headArc+283.)/566.*256.)/1024.,
     1.-(800.+(1760.-clamp(rest.y,1480.,1760.))/280.*224.)/1024.);
 }
+
+// Method A (FFH A Silk): sajiiid-style bind-space panel design, drawn
+// per-fragment from rest millimetres on the untouched MakeHuman mesh.
+// Boundaries from out/methods/a/DESIGN.md, softened over a few mm.
+float pwA(float y){
+  float hw=y<1000.?mix(138.,132.,ss(900.,1000.,y)):
+    y<1100.?mix(132.,110.,ss(1000.,1100.,y)):
+    y<1200.?mix(110.,114.,ss(1100.,1200.,y)):
+    y<1300.?mix(114.,130.,ss(1200.,1300.,y)):
+    y<1380.?mix(130.,148.,ss(1300.,1380.,y)):
+    y<1450.?mix(148.,162.,ss(1380.,1450.,y)):
+    mix(162.,118.,ss(1450.,1550.,y));
+  return hw;
+}
+float pwB(float y){
+  return y<1050.?mix(134.,124.,ss(900.,1050.,y)):
+    y<1200.?mix(124.,128.,ss(1050.,1200.,y)):
+    y<1350.?mix(128.,142.,ss(1200.,1350.,y)):
+    y<1450.?mix(142.,160.,ss(1350.,1450.,y)):
+    mix(160.,118.,ss(1450.,1550.,y));
+}
+vec3 ffhPanel(int kind){
+  float ax=abs(rest.x), y=rest.y, z=rest.z;
+  vec3 red=vec3(.69,.11,.13), black=vec3(.094,.098,.118),
+    grey=vec3(.18,.192,.224), web=vec3(.408,.055,.078);
+  vec3 c=black;
+  if(kind<=SHELLGLOVE) c+=vec3(.027)*step(mod(y,7.),1.2);
+  float hw=pwA(y);
+  bool redPanel=false;
+  if((kind==SHELLTORSO||kind==SHELLLEG)&&z>22.&&ax<hw&&
+     y>932.+48.*pow(ax/140.,2.)&&y>900.) redPanel=true;
+  if(kind==SHELLTORSO&&z<-22.&&ax<pwB(y)&&y>955.) redPanel=true;
+  if(ax<205.&&y>1422.-.26*max(0.,ax-55.)&&y<1560.&&
+     (kind==SHELLTORSO||kind==SHELLARM||kind==SHELLMASK)) redPanel=true;
+  if(kind==SHELLTORSO&&z>0.&&ax>=hw&&ax<hw+58.&&y>1040.&&y<1390.) c=grey;
+  float s=ax<158.?mix(-40.,0.,ss(120.,158.,ax)):
+    ax<329.?mix(0.,242.,ss(158.,329.,ax)):
+    ax<513.?mix(242.,528.,ss(329.,513.,ax)):
+    mix(528.,640.,ss(513.,620.,ax));
+  float axisY=ax<329.?mix(1389.,1218.,ss(158.,329.,ax)):
+    mix(1218.,1035.,ss(329.,513.,ax));
+  if(kind==SHELLARM&&s<74.&&y>axisY+14.) redPanel=true;
+  if(kind==SHELLARM&&s>260.&&s<302.) redPanel=!(s>278.&&s<287.);
+  if((kind==SHELLTORSO||kind==SHELLLEG)&&ax>104.&&ax<162.&&
+     y>998.&&y<1032.&&z>-10.) redPanel=!(y>1006.&&y<1017.);
+  if(kind==SHELLGLOVE){
+    if(ax>532.||(z>205.&&ax>455.)) redPanel=true;
+    if(s>488.&&s<522.) c=grey;
+    if(s>502.&&s<512.) redPanel=true;
+  }
+  if(kind==SHELLBOOT) redPanel=true;
+  if(kind==SHELLMASK) redPanel=true;
+  if(redPanel) c=red;
+  if(kind==SHELLBOOT&&y>262.) c=black;
+  if(kind==SHELLBOOT&&y<16.) c=black*.5;
+  // Webbing on red: rings + spokes, torso and mask.
+  if(redPanel&&(kind==SHELLTORSO||kind==SHELLMASK)){
+    vec2 centre=kind==SHELLMASK?vec2(0.,1612.):vec2(0.,1402.);
+    float spacing=kind==SHELLMASK?37.:48.;
+    float wd=webLines(vec2(rest.x,y),centre,spacing);
+    c=mix(c,web,ss(2.6,.8,wd)*.55);
+  }
+  if(kind==SHELLBOOT&&y>=16.&&y<=262.){
+    float line=min(mod(ax-89.,27.),mod(y,46.));
+    c=mix(c,web,ss(3.,1.,line)*.55);
+  }
+  // Emblems: small dark chest spider, large back spider.
+  if(kind==SHELLTORSO&&z>40.){
+    float d=spiderD(vec2(rest.x,y-1336.)*2.2,1.);
+    c=mix(c,vec3(.66,.67,.71),ss(4.,1.,d));
+    c=mix(c,vec3(.063,.063,.078),ss(1.5,-1.,d));
+  }
+  if(kind==SHELLTORSO&&z<-40.){
+    float d=spiderD(vec2(rest.x,y-1312.)*1.05,1.);
+    c=mix(c,vec3(.94,.94,.96),ss(3.,0.,d));
+  }
+  suitMat=vec2(.52,.34);
+  return c;
+}
+
+float lensD(vec2 q){ // q = (abs(rest.x)-37, rest.y-1628), mm
+  // Angular teardrop polygon, convex clockwise; rim = lensD-4.5.
+  float d=1e5;
+  d=min(d,segD(q,vec2(-22.,-17.),vec2(-15.,7.)));
+  d=min(d,segD(q,vec2(-15.,7.),vec2(-2.,22.)));
+  d=min(d,segD(q,vec2(-2.,22.),vec2(22.,30.)));
+  d=min(d,segD(q,vec2(22.,30.),vec2(24.,7.)));
+  d=min(d,segD(q,vec2(24.,7.),vec2(15.,-19.)));
+  d=min(d,segD(q,vec2(15.,-19.),vec2(-7.,-26.)));
+  d=min(d,segD(q,vec2(-7.,-26.),vec2(-22.,-17.)));
+  bool inside=
+    (7.*(q.y+17.)-24.*(q.x+22.))<=0. &&
+    (13.*(q.y-7.)-15.*(q.x+15.))<=0. &&
+    (24.*(q.y-22.)-8.*(q.x+2.))<=0. &&
+    (2.*(q.y-30.)+23.*(q.x-22.))<=0. &&
+    (-9.*(q.y-7.)+26.*(q.x-24.))<=0. &&
+    (-22.*(q.y+19.)+7.*(q.x-15.))<=0. &&
+    (-15.*(q.y+26.)-9.*(q.x+7.))<=0.;
+  return inside?-d:d;
+}
+float spiderB(vec2 p,float cy,float scale,float xfac){
+  // Method B spider, body enlarged / legs thinned (see method-shader.py).
+  vec2 q=vec2(abs(p.x)*xfac,(p.y-cy))/scale;
+  float d=min((length(vec2(q.x/26.,(q.y+2.)/44.))-1.)*26.,
+              (length(vec2(q.x/15.,(q.y-48.)/16.))-1.)*15.);
+  d=min(d,segD(q,vec2(16.,32.),vec2(42.,64.))-4.4);
+  d=min(d,segD(q,vec2(42.,64.),vec2(70.,54.))-2.7);
+  d=min(d,segD(q,vec2(19.,18.),vec2(48.,38.))-4.4);
+  d=min(d,segD(q,vec2(48.,38.),vec2(72.,14.))-2.7);
+  d=min(d,segD(q,vec2(19.,0.),vec2(49.,-2.))-4.4);
+  d=min(d,segD(q,vec2(49.,-2.),vec2(74.,-30.))-2.7);
+  d=min(d,segD(q,vec2(15.,-22.),vec2(37.,-54.))-4.1);
+  d=min(d,segD(q,vec2(37.,-54.),vec2(56.,-94.))-2.6);
+  return d*scale;
+}
+float pwE(float y){ // E torso arc boundary (method B table)
+  return y<960.?mix(120.,128.,ss(830.,960.,y)):
+    y<1040.?mix(128.,136.,ss(960.,1040.,y)):
+    y<1120.?mix(136.,140.,ss(1040.,1120.,y)):
+    y<1200.?mix(140.,150.,ss(1120.,1200.,y)):
+    y<1280.?mix(150.,164.,ss(1200.,1280.,y)):
+    y<1360.?mix(164.,188.,ss(1280.,1360.,y)):
+    y<1440.?mix(188.,214.,ss(1360.,1440.,y)):
+    mix(214.,226.,ss(1440.,1520.,y));
+}
+vec3 ffhPanelRefine(int kind,bool e){
+  float ax=abs(rest.x), y=rest.y, z=rest.z;
+  vec3 red=vec3(.698,.086,.118), redDk=vec3(.431,.047,.071),
+    black=vec3(.102,.106,.129), grey=vec3(.204,.216,.251),
+    pale=vec3(.894,.588,.557), silver=vec3(.659,.675,.706);
+  vec3 c=black;
+  if(kind<=SHELLGLOVE) c+=vec3(.027)*step(mod(y,7.),1.2);
+  if(e&&kind<=SHELLGLOVE)
+    c+=vec3(.02)*abs(sin(rest.x*.30)*sin((y+rest.x*.5)*.26));
+  float arc=atan(rest.x,z)*165.;
+  float s=ax<158.?mix(-40.,0.,ss(120.,158.,ax)):
+    ax<329.?mix(0.,242.,ss(158.,329.,ax)):
+    ax<513.?mix(242.,528.,ss(329.,513.,ax)):
+    mix(528.,640.,ss(513.,620.,ax));
+  float axisY=ax<329.?mix(1389.,1218.,ss(158.,329.,ax)):
+    mix(1218.,1035.,ss(329.,513.,ax));
+  bool redPanel=false;
+  if(e){
+    float bound=pwE(y), df=abs(arc), db=518.-df;
+    if(kind==SHELLTORSO&&df<bound&&y>958.+.42*df) redPanel=true;
+    if(kind==SHELLTORSO&&db<bound+64.&&y>945.+.18*db) redPanel=true;
+    if(kind==SHELLTORSO&&z>0.&&df>bound+14.&&df<bound+88.&&
+       y>1055.&&y<1375.) c=vec3(.243,.259,.298);
+    if(kind==SHELLTORSO&&z>0.&&abs(df-bound)<2.6&&y>970.&&y<1440.)
+      c*=.45;
+    if(kind==SHELLTORSO&&z>0.&&df>bound+2.6&&df<bound+6.5&&
+       y>1050.&&y<1400.) c=redDk;
+  }else{
+    float hw=pwA(y);
+    if((kind==SHELLTORSO||kind==SHELLLEG)&&z>22.&&ax<hw&&
+       y>932.+48.*pow(ax/140.,2.)&&y>900.) redPanel=true;
+    if(kind==SHELLTORSO&&z<-22.&&ax<pwB(y)&&y>955.) redPanel=true;
+    if(kind==SHELLTORSO&&z>0.&&ax>=hw&&ax<hw+40.&&y>1040.&&y<1390.)
+      c=vec3(.173,.184,.220);
+  }
+  if(ax<215.&&y>1422.-.34*max(0.,ax-55.)&&y<1560.&&
+     (kind==SHELLTORSO||kind==SHELLARM||kind==SHELLMASK)) redPanel=true;
+  if(kind==SHELLARM&&s<74.&&y>axisY+14.) redPanel=true;
+  float bandC=281.+(e?16.*sin(atan(y-axisY,z)):0.);
+  bool band=kind==SHELLARM&&abs(s-bandC)<17.;
+  if(band) redPanel=true;
+  if(kind==SHELLGLOVE&&(ax>532.||(z>205.&&ax>455.))) redPanel=true;
+  if(kind==SHELLMASK) redPanel=true;
+  float cuff=362.+.38*z;
+  if(e&&(kind==SHELLLEG||kind==SHELLBOOT)&&y<cuff&&y>14.) redPanel=true;
+  if(!e&&kind==SHELLBOOT) redPanel=true;
+  if(redPanel) c=red*(.97+.03*sin(rest.x*2.2)*sin(y*2.2));
+  if(band&&abs(s-bandC-8.)<3.) c=black;
+  if(e&&(kind==SHELLLEG||kind==SHELLBOOT)&&abs(y-cuff)<9.) c=black;
+  if(e&&(kind==SHELLLEG||kind==SHELLBOOT)&&y<=14.) c=black*.6;
+  if(!e&&kind==SHELLBOOT&&y>262.) c=black;
+  if(!e&&kind==SHELLBOOT&&y<16.) c=black*.6;
+  // Belt side tabs: black tab, red border (reference).
+  float tabLo=e?118.:104., tabHi=e?172.:162.;
+  if((kind==SHELLTORSO||kind==SHELLLEG)&&ax>tabLo&&ax<tabHi&&
+     y>998.&&y<1032.&&z>20.)
+    c=(y<1004.||y>1026.)?red:black;
+  if(kind==SHELLGLOVE&&s>488.&&s<522.) c=grey;
+  if(kind==SHELLGLOVE&&s>502.&&s<512.) c=red;
+  // Method B pale web grid over red cloth.
+  float u=kind==SHELLMASK?atan(rest.x,z)*86.:
+    kind==SHELLARM?s:
+    (kind==SHELLLEG||kind==SHELLBOOT)?
+      atan(rest.x-sign(rest.x)*89.,z)*48.:arc;
+  float v=kind==SHELLARM?atan(y-axisY,z)*48.:y;
+  float su=kind==SHELLMASK?34.:44., sv=kind==SHELLMASK?36.:46.;
+  float uu=u+(kind==SHELLMASK?26.:20.)*sin((v-1352.)/210.);
+  float du=abs(fract(uu/su)-.5)*su;
+  float vv=(v-1352.)+10.*cos(u/260.);
+  float dv=abs(fract(vv/sv)-.5)*sv;
+  float wd=min(du,dv);
+  if(redPanel&&!(kind==SHELLMASK&&y<1490.)){
+    if(wd<1.5) c=mix(c,pale,.16);
+    if(wd<.6) c=mix(c,redDk,.26);
+  }
+  if(e&&kind==SHELLTORSO&&z>40.&&redPanel){
+    float ao=1.-.10*ss(16.,4.,abs(y-1246.))*ss(180.,70.,abs(arc));
+    ao*=1.-.13*ss(13.,4.,abs(y-1150.))*ss(130.,45.,abs(arc));
+    ao*=1.-.11*ss(13.,4.,abs(y-1078.))*ss(120.,45.,abs(arc));
+    ao*=1.-.09*ss(15.,5.,abs(arc))*ss(1420.,1300.,y);
+    c*=ao;
+  }
+  // Method B emblems.
+  if(kind==SHELLTORSO&&z>40.){
+    float sd=spiderB(rest.xy,1352.,.36,1.);
+    if(sd<1.3) c=mix(c,silver,.7);
+    if(sd<.2) c=vec3(.141,.149,.180);
+  }
+  if(kind==SHELLTORSO&&z<-40.){
+    float sd=spiderB(rest.xy,1300.,.62,.95);
+    if(sd<1.8) c=mix(c,silver,.8);
+    if(sd<.6) c=vec3(.933,.941,.957);
+  }
+  if(e&&(kind==SHELLLEG||kind==SHELLBOOT)&&y<50.&&abs(z-98.)<3.) c*=.55;
+  if(e&&kind==SHELLMASK&&ax>70.&&y>1575.&&y<1670.&&z>-25.&&z<35.)
+    c*=.60; // de-emphasize ears under the mask
+  if(!e&&kind==SHELLMASK&&y<1570.&&z>25.) c*=1.10; // throat lift
+  // Angular lenses.
+  if(kind==SHELLMASK&&z>35.&&y>1570.&&y<1700.&&ax<95.){
+    float sd=lensD(vec2(ax-37.,y-1628.));
+    if(sd<4.5) c=vec3(.039,.039,.055);
+    if(sd<.6){
+      float g=.910+.086*ss(-26.,30.,y-1628.);
+      c=vec3(g,g+.012,min(1.,g+.031));
+    }
+  }
+  suitMat=vec2(.52,.34);
+  return c;
+}
+
 bool bakedKind(int kind){return (kind>=BAKEDTORSO&&kind<=BAKEDMASK)||
   (kind>=SHELLTORSO&&kind<=SHELLMASK);}
 vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
+  if(bakedKind(kind)&&((ffhMethod>.5&&ffhMethod<1.5)||(ffhMethod>4.5&&ffhMethod<5.5))) return ffhPanelRefine(kind,ffhMethod>4.5);
   if(bakedKind(kind)&&ffhReady>.5){
     vec2 fuv=clamp(ffhUV(kind),vec2(.001),vec2(.999));
     vec3 baked=texture2D(ffhMap,fuv).rgb;
@@ -564,9 +801,10 @@ void main(){
     ao=.72+.28*ss(760.,920.,rest.y);
   }
   if((kind==BAKEDMASK||kind==SHELLMASK)&&ffhReady>.5)
-    dye=texture2D(ffhMap,clamp(ffhUV(kind),vec2(.001),vec2(.999))).rgb;
+    dye=(ffhMethod>.5&&ffhMethod<1.5)||(ffhMethod>4.5&&ffhMethod<5.5)?ffhPanelRefine(kind,ffhMethod>4.5):
+      texture2D(ffhMap,clamp(ffhUV(kind),vec2(.001),vec2(.999))).rgb;
   if(suitKind) dye=suitDetail(dye,N,V,kind);
-  if(bakedKind(kind)&&ffhReady>.5){
+  if(bakedKind(kind)&&ffhReady>.5&&!((ffhMethod>.5&&ffhMethod<1.5)||(ffhMethod>4.5&&ffhMethod<5.5))){
     vec2 fuv=clamp(ffhUV(kind),vec2(.001),vec2(.999));
     vec4 fnorm=texture2D(ffhNorm,fuv);
     N=perturbN(N,V,fuv*3.,fnorm.rgb*2.-1.,.45*ss(14.,3.,length(toEye)));

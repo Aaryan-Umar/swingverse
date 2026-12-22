@@ -21,7 +21,7 @@ test('every outfit defines every garment, under a unique id and a name',()=>{
   assert.ok(outfits.length>=13,'the jackets, Miles and six suits')
   assert.equal(new Set(outfits.map(o=>o.id)).size,outfits.length)
   for(const o of outfits){
-    assert.match(o.name,/^[A-Z][a-z]+( [A-Z][a-z]+)*$/)
+    assert.match(o.name,/^([A-Z][a-z]+|FFH)( [A-Z][a-z]*)?( [A-Z][a-z]+)*$/)
     for(const slot of slots)assert.ok(Number.isInteger(o[slot])&&o[slot]>=0&&o[slot]<=0xffffff,o.id+' '+slot)
     assert.ok(o.unlock===undefined||o.unlock in asks)
     assert.equal(outfit(o.id),o)
@@ -349,7 +349,8 @@ test('the look a record carries names the people, outfits and ropes the game has
 })
 
 const PRINT=11,DENIM=8,HAND=7
-const suits=outfits.filter(o=>o.suit)
+const suits=outfits.filter(o=>o.suit&&!o.id.startsWith('ffh'))
+const variants=outfits.filter(o=>o.id.startsWith('ffh'))
 // Dress synthetic vertices: [part,kind,colour,posMm] in, colours and kinds out.
 function dressed(set,verts,withPos=true){
   const source=Float32Array.from(verts.flatMap(([,kind,hex])=>[...unit(hex),kind]))
@@ -679,4 +680,15 @@ test('suit shell is fitted skin-tight, not a slimmed jacket',()=>{
   const harness=readFileSync(new URL('../scripts/suit-bake/render-figure.mjs',import.meta.url),'utf8')
   assert.match(harness,/const f = \.62 - \.10/)
   assert.match(harness,/1\.02 \+ \.10/)
+})
+
+
+test('FFH method variants are selectable suits for comparison',()=>{
+  assert.deepEqual(variants.map(o=>o.id),['ffha','ffhb','ffhc','ffhd','ffhe','ffhf','ffhg','ffhh','ffhi','ffhj','ffhk'])
+  assert.deepEqual(variants.map(o=>o.suit.baked),['a','b','c','d','e','f','g','h','i','j','k'])
+  const c=closet({store:storage()})
+  for(const o of variants){
+    assert.equal(o.unlock,undefined,o.id+' is open')
+    assert.deepEqual(c.choose(o.id),{set:o},o.id+' can be worn at once')
+  }
 })

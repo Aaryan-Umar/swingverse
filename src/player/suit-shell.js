@@ -8,13 +8,98 @@ import {SHELLTORSO, SHELLARM, SHELLLEG, SHELLGLOVE, SHELLBOOT, SHELLMASK} from '
 // light, weather and shadows all follow; the paint groups tell
 // layers.js which baked-atlas region each vertex samples. Jackets and
 // procedural suits keep the tailored figure exactly as before.
+// Method variants ship as fetched binary assets (suit-data/, copied
+// by the build) so four extra shells per person stay out of the JS
+// bundle graph; the original shell keeps its lazy JS chunks.
+async function fetchSuit(name) {
+  const res = await fetch(`suit/${name}.bin`)
+  if (!res.ok) throw Error('suit data ' + res.status)
+  const buf = await res.arrayBuffer()
+  const head = new DataView(buf)
+  return {SHELL:{verts:head.getUint32(0,true), tris:head.getUint32(4,true),
+    bytes:new Uint8Array(buf,8)}}
+}
 const loaders = {
-  rook: () => import('./suit-shell-rook.js'),
-  tam: () => import('./suit-shell-tam.js'),
-  nia: () => import('./suit-shell-nia.js'),
-  kai: () => import('./suit-shell-kai.js'),
-  spidermiles: () => import('./suit-shell-spidermiles.js'),
-  peter: () => import('./suit-shell-peter.js'),
+  ffh: {
+    rook: () => import('./suit-shell-rook.js'),
+    tam: () => import('./suit-shell-tam.js'),
+    nia: () => import('./suit-shell-nia.js'),
+    kai: () => import('./suit-shell-kai.js'),
+    spidermiles: () => import('./suit-shell-spidermiles.js'),
+    peter: () => import('./suit-shell-peter.js'),
+  },
+  a: {
+    rook: () => fetchSuit('a-rook'),
+    tam: () => fetchSuit('a-tam'),
+    nia: () => fetchSuit('a-nia'),
+    kai: () => fetchSuit('a-kai'),
+    spidermiles: () => fetchSuit('a-spidermiles'),
+    peter: () => fetchSuit('a-peter'),
+  },
+  b: {
+    rook: () => fetchSuit('b-rook'),
+    tam: () => fetchSuit('b-tam'),
+    nia: () => fetchSuit('b-nia'),
+    kai: () => fetchSuit('b-kai'),
+    spidermiles: () => fetchSuit('b-spidermiles'),
+    peter: () => fetchSuit('b-peter'),
+  },
+  c: {
+    rook: () => fetchSuit('c-rook'),
+    tam: () => fetchSuit('c-tam'),
+    nia: () => fetchSuit('c-nia'),
+    kai: () => fetchSuit('c-kai'),
+    spidermiles: () => fetchSuit('c-spidermiles'),
+    peter: () => fetchSuit('c-peter'),
+  },
+  d: {
+    rook: () => fetchSuit('d-rook'),
+    tam: () => fetchSuit('d-tam'),
+    nia: () => fetchSuit('d-nia'),
+    kai: () => fetchSuit('d-kai'),
+    spidermiles: () => fetchSuit('d-spidermiles'),
+    peter: () => fetchSuit('d-peter'),
+  },
+  e: {
+    rook: () => fetchSuit('e-rook'),
+    tam: () => fetchSuit('e-tam'),
+    nia: () => fetchSuit('e-nia'),
+    kai: () => fetchSuit('e-kai'),
+    spidermiles: () => fetchSuit('e-spidermiles'),
+    peter: () => fetchSuit('e-peter'),
+  },
+  f: {
+    rook: () => fetchSuit('f-rook'),
+    tam: () => fetchSuit('f-tam'),
+    nia: () => fetchSuit('f-nia'),
+    kai: () => fetchSuit('f-kai'),
+    spidermiles: () => fetchSuit('f-spidermiles'),
+    peter: () => fetchSuit('f-peter'),
+  },
+  g: {
+    rook: () => fetchSuit('g-rook'),
+    tam: () => fetchSuit('g-tam'),
+    nia: () => fetchSuit('g-nia'),
+    kai: () => fetchSuit('g-kai'),
+    spidermiles: () => fetchSuit('g-spidermiles'),
+    peter: () => fetchSuit('g-peter'),
+  },
+  h: {
+    spidermiles: () => fetchSuit('h-spidermiles'),
+    peter: () => fetchSuit('h-peter'),
+  },
+  i: {
+    spidermiles: () => fetchSuit('i-spidermiles'),
+    peter: () => fetchSuit('i-peter'),
+  },
+  j: {
+    spidermiles: () => fetchSuit('j-spidermiles'),
+    peter: () => fetchSuit('j-peter'),
+  },
+  k: {
+    spidermiles: () => fetchSuit('k-spidermiles'),
+    peter: () => fetchSuit('k-peter'),
+  },
 }
 
 // Base dye per region, seen until the baked textures land (and in the
@@ -25,10 +110,13 @@ const dye = {
   [SHELLBOOT]: [0.68, 0.06, 0.09], [SHELLMASK]: [0.72, 0.07, 0.10],
 }
 
-async function decode({verts, tris, data}) {
-  const bin = atob(data)
-  const packed = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) packed[i] = bin.charCodeAt(i)
+async function decode({verts, tris, data, bytes: packedBytes}) {
+  let packed = packedBytes
+  if (!packed) {
+    const bin = atob(data)
+    packed = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) packed[i] = bin.charCodeAt(i)
+  }
   const stream = new Blob([packed]).stream()
     .pipeThrough(new DecompressionStream('deflate'))
   const bytes = new Uint8Array(await new Response(stream).arrayBuffer())
@@ -96,13 +184,15 @@ const cache = new Map()
 // The shell mesh for a person, sharing the actor's skeleton and
 // materials. Resolves null if the chunk cannot load: the tailored
 // figure (with the baked paint groups) stands in, as before.
-export function suitShell(personId, actor) {
-  const id = loaders[personId] ? personId : 'rook'
-  if (!cache.has(id)) {
-    cache.set(id, loaders[id]().then(({SHELL}) => decode(SHELL))
-      .catch(() => { cache.delete(id); return null }))
+export function suitShell(personId, actor, method = 'ffh') {
+  const table = loaders[method] ?? loaders.ffh
+  const id = table[personId] ? personId : (table.spidermiles ? 'spidermiles' : 'rook')
+  const key = method + ':' + id
+  if (!cache.has(key)) {
+    cache.set(key, table[id]().then(({SHELL}) => decode(SHELL))
+      .catch(() => { cache.delete(key); return null }))
   }
-  return cache.get(id).then(geometry => {
+  return cache.get(key).then(geometry => {
     if (!geometry) return null
     const mesh = new T.SkinnedMesh(geometry, actor.material)
     mesh.name = 'Suit shell'

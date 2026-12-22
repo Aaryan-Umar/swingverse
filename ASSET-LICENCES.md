@@ -64,3 +64,18 @@ The baked suit is worn as a fitted shell mesh
 shaped per person, transferred onto the game skeleton and offset like
 fitted clothing, with lens rims and web-shooter bands modelled in the
 generator. No other project's code or assets are used.
+
+## FFH method variants A-K (character focus round)
+
+Selectable comparison variants, all lazy-loaded from `src/player/suit-data/`:
+A Silk (refined), B Anatomy, C Blender, D Sculpt, E Shader (bind-space SDF
+on untouched MakeHuman mesh), F Import (owner-supplied fan FBX models in
+out/suit-src, retargeted/repainted - fan IP, personal use), G Sourced
+(CC0 MakeHuman community suits02 hero_suit_3 by culturalibre,
+https://static.makehumancommunity.org/assets/assetpacks/suits02.html),
+H Cloth (Blender cloth-pattern simulation), I Scan (Renderpeople FBX
+bodies supplied by owner as shell base; redistribution licence not
+assessed), J Gentex (synthesized texture sheets), K Decal (projected
+decals over CC0 ambientCG PBR tiles). Generators:
+scripts/suit-bake/method-*.py; binary suit-data is regenerable from them
+plus out/methods/ intermediates. Marvel suit design remains fan-work IP risk.

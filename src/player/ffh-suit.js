@@ -5,7 +5,9 @@ import * as T from 'three'
 // worn; until the textures land the shader falls back to the procedural
 // suit design, so there is no blank or broken frame. Crowd actors share
 // the player's uniform objects, so one load dresses everyone.
-let loading = null
+const loading = new Map()
+const dataLoaders = { ffh: () => import('./ffh-data.js') }
+const methodIndex = {ffh:0, a:1, b:2, c:3, d:4, e:5, f:6, g:7, h:8, i:9, j:10, k:11}
 
 export function ffhPlaceholder() {
   const tex = new T.DataTexture(new Uint8Array([128, 128, 255, 160]), 1, 1)
@@ -29,19 +31,47 @@ function decode(base64, srgb) {
   })
 }
 
-export function loadFfh(uniforms) {
-  if (uniforms.ffhReady.value > 0) return Promise.resolve(true)
-  loading ??= import('./ffh-data.js').then(async ({FFH_DATA}) => {
+function decodeUrl(url, srgb) {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => {
+      const tex = new T.Texture(img)
+      tex.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace
+      tex.wrapS = tex.wrapT = T.ClampToEdgeWrapping
+      tex.anisotropy = 4
+      tex.needsUpdate = true
+      resolve(tex)
+    }
+    img.onerror = reject
+    img.src = url
+  })
+}
+
+export function loadFfh(uniforms, method = 'ffh') {
+  uniforms.ffhMethod.value = methodIndex[method] ?? 0
+  if (method === 'a' || method === 'e') { uniforms.ffhReady.value = 1; return Promise.resolve(true) }
+  if (!loading.has(method)) loading.set(method, (async () => {
     const small = navigator.connection?.saveData || innerWidth < 900
     const size = small ? '512' : '1024'
-    const [map, norm] = await Promise.all([
-      decode(FFH_DATA['albedo' + size], true),
-      decode(FFH_DATA['normal' + size], false),
-    ])
-    uniforms.ffhMap.value = map
-    uniforms.ffhNorm.value = norm
-    uniforms.ffhReady.value = 1
+    let map, norm
+    if (method === 'ffh') {
+      const {FFH_DATA} = await dataLoaders.ffh()
+      ;[map, norm] = await Promise.all([
+        decode(FFH_DATA['albedo' + size], true),
+        decode(FFH_DATA['normal' + size], false),
+      ])
+    } else {
+      ;[map, norm] = await Promise.all([
+        decodeUrl(`suit/ffh-${method}-albedo${size}.webp`, true),
+        decodeUrl(`suit/ffh-${method}-normal${size}.webp`, false),
+      ])
+    }
+    if ((methodIndex[method] ?? 0) === uniforms.ffhMethod.value) {
+      uniforms.ffhMap.value = map
+      uniforms.ffhNorm.value = norm
+      uniforms.ffhReady.value = 1
+    }
     return true
-  }).catch(() => { loading = null; return false })
-  return loading
+  })().catch(() => { loading.delete(method); return false }))
+  return loading.get(method)
 }
