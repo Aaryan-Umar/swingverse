@@ -92,8 +92,8 @@ export const outfits = [
   // the customizer): A sajiiid-style shader panels on untouched
   // MakeHuman mesh, B fresh anatomical shell + baked atlas, C Blender
   // projection/bake, D sculpt/bake. suit.baked names the method.
-  ...['a','b','c','d','e','f','g','h','i','j','k'].map((m,i)=>({id:'ffh'+m,
-    name:'FFH '+m.toUpperCase()+' '+['Silk','Anatomy','Blender','Sculpt','Shader','Import','Sourced','Cloth','Scan','Gentex','Decal'][i],
+  ...['a','b','c','d','e','f','g','h','i','j','k','l'].map((m,i)=>({id:'ffh'+m,
+    name:'FFH '+m.toUpperCase()+' '+['Silk','Anatomy','Blender','Sculpt','Shader','Import','Sourced','Cloth','Scan','Gentex','Decal','Hybrid'][i],
     jacket:0xc01622, lining:0x101014, trousers:0x171720+i, shoes:0xb5121b,
     suit:{mask:0xc01622, trim:'dark', arms:0x14141a, side:0x14141a, web:0x0c0c10,
       emblem:0x0c0c10, back:0xf4f4f6, gloves:0x14141a, hood:0x14141a,

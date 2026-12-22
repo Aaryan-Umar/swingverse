@@ -100,6 +100,14 @@ const loaders = {
     spidermiles: () => fetchSuit('k-spidermiles'),
     peter: () => fetchSuit('k-peter'),
   },
+  l: {
+    rook: () => fetchSuit('l-rook'),
+    tam: () => fetchSuit('l-tam'),
+    nia: () => fetchSuit('l-nia'),
+    kai: () => fetchSuit('l-kai'),
+    spidermiles: () => fetchSuit('l-spidermiles'),
+    peter: () => fetchSuit('l-peter'),
+  },
 }
 
 // Base dye per region, seen until the baked textures land (and in the

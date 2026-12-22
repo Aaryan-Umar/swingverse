@@ -79,3 +79,12 @@ assessed), J Gentex (synthesized texture sheets), K Decal (projected
 decals over CC0 ambientCG PBR tiles). Generators:
 scripts/suit-bake/method-*.py; binary suit-data is regenerable from them
 plus out/methods/ intermediates. Marvel suit design remains fan-work IP risk.
+
+## FFH L Hybrid
+
+F Import geometry (owner-supplied fan FBX, as above) corrected toward
+A Silk neck/traps/hips, dressed with K Decal graphics (CC0 ambientCG
+PBR + projected emblems/webbing). Generator:
+scripts/suit-bake/method-hybrid.py; binary suit-data/l-*.bin and
+ffh-l-*.webp are regenerable from it plus out/methods/fbx and
+out/methods/decal intermediates. Fan-work IP risk as F.

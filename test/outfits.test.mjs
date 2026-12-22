@@ -684,8 +684,8 @@ test('suit shell is fitted skin-tight, not a slimmed jacket',()=>{
 
 
 test('FFH method variants are selectable suits for comparison',()=>{
-  assert.deepEqual(variants.map(o=>o.id),['ffha','ffhb','ffhc','ffhd','ffhe','ffhf','ffhg','ffhh','ffhi','ffhj','ffhk'])
-  assert.deepEqual(variants.map(o=>o.suit.baked),['a','b','c','d','e','f','g','h','i','j','k'])
+  assert.deepEqual(variants.map(o=>o.id),['ffha','ffhb','ffhc','ffhd','ffhe','ffhf','ffhg','ffhh','ffhi','ffhj','ffhk','ffhl'])
+  assert.deepEqual(variants.map(o=>o.suit.baked),['a','b','c','d','e','f','g','h','i','j','k','l'])
   const c=closet({store:storage()})
   for(const o of variants){
     assert.equal(o.unlock,undefined,o.id+' is open')
