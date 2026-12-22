@@ -52,7 +52,8 @@ export function loadFfh(uniforms, method = 'ffh') {
   if (method === 'a' || method === 'e') { uniforms.ffhReady.value = 1; return Promise.resolve(true) }
   if (!loading.has(method)) loading.set(method, (async () => {
     const small = navigator.connection?.saveData || innerWidth < 900
-    const size = small ? '512' : '1024'
+    const detail = ['homecoming','across','iron','classic','symbiote'].includes(method)
+    const size = small ? '512' : detail ? '2048' : '1024'
     let map, norm
     if (method === 'ffh') {
       const {FFH_DATA} = await dataLoaders.ffh()
@@ -63,7 +64,7 @@ export function loadFfh(uniforms, method = 'ffh') {
     } else {
       ;[map, norm] = await Promise.all([
         decodeUrl(`suit/ffh-${method}-albedo${size}.webp`, true),
-        decodeUrl(`suit/ffh-${method}-normal${size}.webp`, false),
+        decodeUrl(`suit/ffh-${method}-normal${detail && !small ? '1024' : size}.webp`, false),
       ])
     }
     if ((methodIndex[method] ?? 0) === uniforms.ffhMethod.value) {

@@ -109,3 +109,14 @@ and the re-graded ffh-q-albedo*.webp are regenerable from it plus
 out/methods/lens and out/methods/decal intermediates. Fan-work IP
 risk as F; suit designs are original interpretations, no ripped
 textures.
+
+## Five-suit detail redo
+
+Homecoming, Classic, Across, Iron and Symbiote atlases rebuilt at
+2048 albedo with reference-driven procedural detail (panel stitching,
+mesh/weave micro-surface, emblem relief, armour segmentation, spray
+emblem, organic veins). Generators: scripts/suit-bake/detail-*.py
+blended in method-q-suits.py. Design facts researched from public
+references (figure/costume guides and wikis); no copyrighted
+textures or models copied. Material micro-surface remains CC0
+ambientCG Fabric085/Metal032/Leather009 above. Fan-work IP risk as F.
