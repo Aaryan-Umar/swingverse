@@ -1,11 +1,12 @@
 import { Vector3 } from 'three'
+import { undergroundAt, shaftAt } from '../../expansion/subway-zones.js'
 
 const R = .35, H = 1.69, STEP = .235, SKIN = .0001
 const STREET = -19.2, WATER = -22.2
 const ground = {s:null, y:STREET, vx:0, vz:0}
 const stride = s => s?.tag === 'parapet' ? .54 : s?.tag === 'pier' ? .41 :
   s?.tag === 'crane' ? .47 : s?.tag === 'skylight' || s?.tag === 'prop' ? .43 : STEP
-const pitched = s => s?.slope && (s.tag === 'building' || s.tag === 'skylight') && Math.abs(s.slope) <= 1.9
+const pitched = s => s?.slope && (s.tag === 'building' || s.tag === 'skylight' || s.tag === 'subway') && Math.abs(s.slope) <= 1.9
 
 export function body(geo,waterAt=null,leaving=null,pond=null) {
   const to = new Vector3(), from = new Vector3()
@@ -52,10 +53,18 @@ export function body(geo,waterAt=null,leaving=null,pond=null) {
     return {t,nx:0,ny:1,nz:0}
   }
 
+  // Inside a subway entrance shaft the street surface gives way:
+  // neither the implicit street floor nor a pavement slab may hold
+  // the body up over the descending stair.
+  const streetSlab = s => !s.slope && s.maxY > STREET-.12 && s.maxY < STREET+.4 && s.minY < STREET+.12
+  const inShaft = (x,z) => shaftAt({x,y:STREET-1,z})
+
   function below(x,y,z,drop=Infinity,r=R) {
-    let best = y >= STREET && y-drop <= STREET && !waterAt?.(x,z) ? ground : null
+    const shaft = inShaft(x,z)
+    let best = y >= STREET && y-drop <= STREET && !waterAt?.(x,z) && !shaft ? ground : null
     for (const s of geo.query(x-r,z-r,x+r,z+r,near,y-drop,y)) {
       if (s.player === false) continue
+      if (shaft && streetSlab(s)) continue
       const h = floorHeight(s,x,z)
       if (h > y || h < y-drop || (best && h <= best.y) || !geo.overlap(s,x,z,r)) continue
       best = {s,y:h,vx:s.vx+s.omega*(z-s.z),vz:s.vz-s.omega*(x-s.x)}
@@ -65,7 +74,8 @@ export function body(geo,waterAt=null,leaving=null,pond=null) {
 
   function clear(x,y,z,margin=SKIN) {
     for (const s of geo.query(x-R,z-R,x+R,z+R,occupied,y,y+H)) {
-      if (s.player === false || y+H <= geo.bottom(s,x,z,R)+SKIN || y >= floorHeight(s,x,z)-SKIN) continue
+      if (s.player === false || (inShaft(x,z) && streetSlab(s)) ||
+        y+H <= geo.bottom(s,x,z,R)+SKIN || y >= floorHeight(s,x,z)-SKIN) continue
       if (geo.overlap(s,x,z,R-margin)) return false
     }
     return true
@@ -78,7 +88,7 @@ export function body(geo,waterAt=null,leaving=null,pond=null) {
     for (let i=0; i<6; ++i) {
       moved = false
       for (const s of geo.query(p.x-R,p.z-R,p.x+R,p.z+R,occupied,p.y,p.y+H)) {
-        if (s.player === false) continue
+        if (s.player === false || (inShaft(p.x,p.z) && streetSlab(s))) continue
         const down = p.y+H-geo.bottom(s,p.x,p.z,R)
         if (down <= SKIN) continue
         const up = floorHeight(s,p.x,p.z)-p.y
@@ -95,7 +105,7 @@ export function body(geo,waterAt=null,leaving=null,pond=null) {
       }
       if (!moved) break
     }
-    if (p.y < STREET && !waterAt?.(p.x,p.z)) p.y = STREET
+    if (p.y < STREET && !waterAt?.(p.x,p.z) && !undergroundAt(p)) p.y = STREET
     return !moved || clear(p.x,p.y,p.z)
   }
 
@@ -162,7 +172,7 @@ export function body(geo,waterAt=null,leaving=null,pond=null) {
     let x0 = x, z0 = z
     let step = STEP
     const roof = walking?.s
-    if (roof?.slope && (roof.tag === 'building' || roof.tag === 'skylight')) {
+    if (roof?.slope && (roof.tag === 'building' || roof.tag === 'skylight' || roof.tag === 'subway')) {
       // At a bevel the next panel can continue this pitch. Budget for
       // both the slope and the tapered edge, shortening a steep stride.
       const grade = roof.slope*(v.x*roof.sin+v.z*roof.cos)
@@ -184,7 +194,7 @@ export function body(geo,waterAt=null,leaving=null,pond=null) {
         Math.max(p.x,to.x)+pad,Math.max(p.z,to.z)+pad,swept,Math.min(p.y,to.y),Math.max(p.y,to.y)+H,0,remaining)
       let first = null, shape = null
       for (const s of shapes) {
-        if (s.player === false) continue
+        if (s.player === false || (inShaft(p.x,p.z) && streetSlab(s))) continue
         from.copy(p)
         if (s.dynamic) {
           from.x += (s.vx || 0)*remaining
@@ -231,7 +241,7 @@ export function body(geo,waterAt=null,leaving=null,pond=null) {
       if (ny > 0) {
         // A jump up a steep face can meet the roof while still rising.
         // Keep the lift and shorten the horizontal push to clear it.
-        if (shape.slope && (shape.tag === 'building' || shape.tag === 'skylight') && v.y > 0) {
+        if (shape.slope && (shape.tag === 'building' || shape.tag === 'skylight' || shape.tag === 'subway') && v.y > 0) {
           const rise = -(nx*v.x+nz*v.z)/ny
           if (rise > v.y) {
             v.x *= .98*v.y/rise
@@ -327,7 +337,7 @@ export function body(geo,waterAt=null,leaving=null,pond=null) {
         if (!side || side.speed < speed) side = {s:shape,nx,nz,speed}
       }
     }
-    if (p.y <= STREET && !waterAt?.(p.x,p.z)) {
+    if (p.y <= STREET && !waterAt?.(p.x,p.z) && !undergroundAt(p)) {
       impact = Math.max(impact,-v.y)
       floor = true
       p.y = STREET
@@ -579,7 +589,8 @@ export function body(geo,waterAt=null,leaving=null,pond=null) {
 
   // Where nothing else holds the body up, it stands on the street, except
   // over water. The street is no solid of the city's: the view keeps above it.
-  const street = (x,z) => waterAt?.(x,z) ? -Infinity : STREET
+  const street = (x,z) => waterAt?.(x,z) ||
+    undergroundAt({x,y:STREET-1,z}) ? -Infinity : STREET
 
   return {reset,move,below,clear,stackTop,separate,touchdown,hurdle,dismount,street}
 }

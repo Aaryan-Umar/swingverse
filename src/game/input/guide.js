@@ -28,7 +28,7 @@ export const GUIDE = {
     ['Dance, and change it', 'G', '← →'],
     ['Hide the HUD', 'H'],
     ['Pause', 'Esc', 'P']
-  ], note:'Click the game to steer the view with the mouse; Esc lets the mouse go.'},
+  ], note:'Click the game to steer the view with the mouse; Esc lets the mouse go. Green SUBWAY signs mark station entrances — the K line runs underground between Harbor, Summit Central and Foundry.'},
   touch: {name:'Touch', rows:[
     ['Move', '~Drag low on the left'],
     ['Run', '~Push the stick far'],

@@ -6,6 +6,7 @@ import {createAtmosphere} from './atmosphere.js'
 import {createStreetLife} from './streetlife.js'
 import {createParkour} from './parkour.js'
 import {createInteriors} from './interiors.js'
+import {createSubway} from './subway.js'
 
 // Free-roam expansion systems that sit beside the motor rather than inside
 // it: health/damage/death, the helicopter, weather, day/night,
@@ -26,6 +27,8 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
   const streetLife = createStreetLife(ctx,{motor,settings})
   const parkour = createParkour(ctx,{motor})
   const interiors = createInteriors(ctx,{motor,respawn})
+  const subway = createSubway(ctx,{motor,settings,
+    hurt:(amount,kind) => hurt(amount,kind),kill:kind => kill(kind)})
   let lastInput = {}
   const freeRoam = () => !routes || routes.state === 'idle'
   // Native traffic only — no expansion cars. Sunset's fleet positions
@@ -38,7 +41,7 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
   ctx.movers = (t,p) => [
     ...streetLife.offsetNativeCars(
       moversBefore ? moversBefore(t,p) : [],t,freeRoam() ? p : null),
-    ...helicopter.shapes(t),...interiors.shapes()]
+    ...helicopter.shapes(t),...interiors.shapes(),...subway.shapes(p)]
   ctx.swingAnchor = (origin,aim) => freeRoam() ? helicopter.swingAnchor(origin,aim) : null
 
   // HUD: health bar, damage vignette and a little blood on death/rotor.
@@ -185,6 +188,7 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
     ctx.streetLifeTraffic.density = densityScale(settings.traffic)
     streetLife.step(dt,p,action)
     interiors.step(dt,p,action,lastInput,atmosphere.current.lamp)
+    if (freeRoam()) subway.step(dt,p,action)
     health.step(dt)
     if (health.dead && settings.health && freeRoam()) {
       deadFor += dt
@@ -205,7 +209,7 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
   }
 
   const frame = () => { const a = atmosphere.frame(ctx.camera); parkour.frame(); return a }
-  const api = {settings,health,helicopter,atmosphere,streetLife,parkour,interiors,before,after,frame,freeRoam,
+  const api = {settings,health,helicopter,atmosphere,streetLife,parkour,interiors,subway,before,after,frame,freeRoam,
     hurt,kill,revive,lights:{hemi,sunLight}}
   ctx.expansion = api
   return api

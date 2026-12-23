@@ -2,6 +2,7 @@ import { Vector3,MathUtils } from 'three'
 import {clearance} from './clearance.js'
 import {near,share,foot,patience,before,behind,facing as wallward,pace,quicken,
   side,tight,roomy,step,reach,toward,escape,hurry,steep,over} from './follow.js'
+import {undergroundAt} from '../expansion/subway-zones.js'
 
 const {clamp,smoothstep}=MathUtils,{sin,cos,abs,min,max,exp}=Math
 const approach=(a,b,rate,dt)=>b+(a-b)*exp(-rate*dt)
@@ -234,7 +235,9 @@ export function createLens(camera,motor,ctx={}){
     spread=max(1,spread-1)
     const swim=a.mode==='swim'
     const aerial=a.mode!=='ground'&&a.mode!=='land'&&!swim
-    const water=a.water??(ctx.crossing?-22.2:null)
+    // Underground the eye is below the river's level by design; the
+    // waterline clamp must not haul it back above the station ceiling.
+    const water=undergroundAt(p)?null:a.water??(ctx.crossing?-22.2:null)
     const surface=water==null?-Infinity:water+.277
     const planar=Math.hypot(v.x,v.z)
     const speed=v.length()

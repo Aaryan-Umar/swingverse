@@ -264,6 +264,7 @@ function headlights(ctx,vehicles,traffic,motion) {
     for(let i=0;i<active.length;i++){
       const id=active[i]
       if(id>=vehicles.length) break
+      if(!vehicles[id]) continue // own-cars fleet: native ids have no lamp rig
       const deck=onBridge(id), y=deck?.y??asphalt
       sphere.center.set(poses[id*4],y+1,poses[id*4+1])
       const range=viewer.distanceToSquared(sphere.center)
