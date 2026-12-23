@@ -319,3 +319,13 @@ red brick tgzpcj3bw, corrugated metal vlxldfs — downloaded free via
 Fab (Standard License) into browser_downloads/sess-2701039405,
 downscaled/compressed by scripts/subway-megascans.py and embedded in
 the lazy subway chunk. Raw zips not redistributed.
+
+## Polyfork New York City Kit props
+
+Hot-dog cart, newsstand, scaffolding section, rooftop water tower and
+fire-escape section from Polyfork's New York City Kit
+(https://polyfork.dev/kit/nyc-city-kit-fbca88), downloaded as GLB from
+polyfork.dev/cdn/. Free for commercial game use with no attribution
+required; mesh files are also CC BY 4.0. Extracted/quantized by
+scripts/nyc-props.mjs into src/expansion/nyc-props-data.js (lazy
+chunk); sources under out/nyc-props-src/.

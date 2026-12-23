@@ -256,6 +256,26 @@ export function createStreetLife(ctx,{motor,settings}) {
         ? at(side*1.1,SIDEWALK_Y,facingAcross(lane,side)) : null
     }
     if (kind === 'pigeons') return at(rand(-.8,.8))
+    // Sourced NYC props on the pavement, facing the road. Scaffold
+    // runs need a long clear stretch along the lane.
+    if (kind === 'cart' || kind === 'newsstand') {
+      const spot = sample(lane.axis,lane.coord-side*.4,lane.along)
+      return spot.sidewalk && !spot.blocked
+        ? at(-side*.4,SIDEWALK_Y,facingAcross(lane,side)) : null
+    }
+    if (kind === 'scaffold') {
+      for (const along of [-6,-3,0,3,6]) {
+        const s = sample(lane.axis,lane.coord-side*.6,lane.along+along)
+        if (!s.sidewalk || s.blocked) return null
+      }
+      return at(-side*.6,SIDEWALK_Y,laneYaw(lane))
+    }
+    if (kind === 'steam') {
+      // Steam stacks sit in the roadway by the kerb.
+      const spot = sample(lane.axis,lane.coord+side*2.2,lane.along)
+      return !spot.blocked && !spot.sidewalk
+        ? at(side*2.2,STREET_Y) : null
+    }
     return null
   }
   const props = createStreetProps(ctx,{settings,makePerson,place:placeProp})

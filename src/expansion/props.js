@@ -34,6 +34,11 @@ export function propCounts(settings,low=false) {
     lamps:cap(8),
     pigeonFlocks:cap(3*people),
     birds:cap(7*people),
+    // Sourced NYC street dressing (Polyfork kit, lazy chunk).
+    carts:cap(3*people),
+    newsstands:cap(2*people),
+    scaffolds:cap(3),
+    steamVents:cap(3),
     crosswalks:6
   }
 }
@@ -719,9 +724,85 @@ export function birdReaction({dist,threatHeight=0,landed=false}) {
   return 'peck'
 }
 
+// Sourced NYC props (Polyfork New York City Kit, CC BY 4.0 mesh files;
+// scripts/nyc-props.mjs). Geometry is a lazy chunk so the initial
+// download is unchanged; pools fill in when it arrives.
+let nycGeos = null, nycLoading = null
+function loadNycProps() {
+  nycLoading ??= import('./nyc-props-data.js').then(({NYC_PROPS}) => {
+    const dec = (s,Type) => {
+      const bin = atob(s), bytes = new Uint8Array(bin.length)
+      for (let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i)
+      return new Type(bytes.buffer)
+    }
+    nycGeos = {}
+    for (const [name,d] of Object.entries(NYC_PROPS)) {
+      const q = dec(d.pos,Int16Array)
+      const pos = new Float32Array(q.length)
+      q.forEach((v,i) => pos[i] = v*d.scale)
+      const n8 = dec(d.nor,Int8Array)
+      const nor = new Float32Array(n8.length)
+      n8.forEach((v,i) => nor[i] = v/127)
+      const c8 = dec(d.col,Uint8Array)
+      const col = new Float32Array(c8.length)
+      // Vertex colours are linear-space in the GLB; lift slightly so
+      // the props sit with the city's brighter grade.
+      c8.forEach((v,i) => col[i] = Math.min(1,(v/255)**.82*1.12))
+      const geo = new T.BufferGeometry()
+      geo.setAttribute('position',new T.BufferAttribute(pos,3))
+      geo.setAttribute('normal',new T.BufferAttribute(nor,3))
+      geo.setAttribute('color',new T.BufferAttribute(col,3))
+      geo.setIndex(new T.BufferAttribute(
+        dec(d.idx,d.idx32?Uint32Array:Uint16Array),1))
+      geo.computeBoundingSphere()
+      nycGeos[name] = {geo,size:d.size}
+    }
+    return nycGeos
+  }).catch(() => null)
+  return nycLoading
+}
+const nycMat = () => new T.MeshStandardMaterial({vertexColors:true,
+  roughness:.82,metalness:.05,envMap:envTexture(),envMapIntensity:.35})
+let sharedNycMat = null
+export function makeNycProp(name) {
+  const entry = nycGeos?.[name]
+  if (!entry) return null
+  sharedNycMat ??= nycMat()
+  const g = new T.Group()
+  const mesh = new T.Mesh(entry.geo,sharedNycMat)
+  g.add(mesh)
+  const [w,,d] = entry.size
+  g.add(contactShadow(w*1.5,d*1.5,.3))
+  g.userData.size = entry.size
+  return g
+}
+// Iconic NYC steam stack: orange/white striped vent pipe with a
+// rising sprite plume. Plume sprites are pooled in the group and
+// animated by the prop stepper (item.steam).
+export function makeSteamVent() {
+  const g = new T.Group()
+  const stack = part(unitCyl,.34,1.5,.34,0xd8d3c8,0,.75,0,.7)
+  g.add(stack)
+  for (let i=0;i<3;i++)
+    g.add(part(unitCyl,.355,.28,.355,0xc7511d,0,.32+i*.5,0,.7))
+  g.add(part(unitCyl,.42,.12,.42,0x3a3f45,0,.06,0,.6,.4))
+  const steam = []
+  for (let i=0;i<7;i++) {
+    const m = new T.SpriteMaterial({map:glowTexture(),color:0xe8ecef,
+      transparent:true,opacity:0,depthWrite:false})
+    const s = new T.Sprite(m)
+    s.userData.phase = i/7
+    g.add(s); steam.push(s)
+  }
+  g.add(contactShadow(1.4,1.4,.26))
+  return {group:g,steam}
+}
+
 export function createStreetProps(ctx,{settings,makePerson,place}) {
   const pools = {busStops:[],parked:[],coneClusters:[],lamps:[],
-    pigeonFlocks:[],crosswalks:[]}
+    pigeonFlocks:[],crosswalks:[],carts:[],newsstands:[],scaffolds:[],
+    steamVents:[]}
+  loadNycProps()
   const birds = []
   let elapsed = 0, placeBudget = 0
   const night = () => clamp(ctx.u?.night?.value ?? .55,0,1)
@@ -773,6 +854,27 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
     }
     while (pools.crosswalks.length < counts.crosswalks)
       addItem('crosswalks',makeCrosswalk())
+    // Sourced NYC props fill in once their lazy chunk lands.
+    if (nycGeos) {
+      while (pools.carts.length < counts.carts)
+        addItem('carts',makeNycProp('cart'))
+      while (pools.newsstands.length < counts.newsstands)
+        addItem('newsstands',makeNycProp('newsstand'))
+      while (pools.scaffolds.length < counts.scaffolds) {
+        // Chain three 4 m sections into a sidewalk shed run.
+        const g = new T.Group()
+        for (let i=-1;i<=1;i++) {
+          const s = makeNycProp('scaffold')
+          s.position.x = i*4
+          g.add(s)
+        }
+        addItem('scaffolds',g)
+      }
+    }
+    while (pools.steamVents.length < counts.steamVents) {
+      const vent = makeSteamVent()
+      addItem('steamVents',vent.group,{steam:vent.steam})
+    }
     while (birds.length < counts.birds) {
       const p = makePigeon()
       p.group.scale.setScalar(1.7); p.group.visible = false
@@ -795,6 +897,19 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
         yaw:item.group.rotation.y,vx:0,vz:0,tag:'parked-car',
         roof:true,grip:false})
     })
+    // NYC props are solid and landable (cart roof, newsstand roof,
+    // scaffold deck you can run along).
+    const solid = {carts:[1.9,2.33,2.03],newsstands:[2.5,2.3,1.65],
+      scaffolds:[12,3,2],steamVents:[.7,1.5,.7]}
+    let n = 0
+    for (const [kind,[w,h,d]] of Object.entries(solid))
+      for (const item of pools[kind]) {
+        if (!item.placed || !item.group.visible) continue
+        const p = item.group.position
+        out.push({id:820000+n++,x:p.x,y:p.y+h/2,z:p.z,w,h,d,
+          yaw:item.group.rotation.y,vx:0,vz:0,tag:'nyc-prop',
+          roof:true,grip:kind === 'scaffolds'})
+      }
     return out
   }
 
@@ -818,14 +933,18 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
     if (placeBudget <= 0) return
     placeBudget--
     const kind = {busStops:'busstop',parked:'parked',
-      coneClusters:'cones',lamps:'lamp',pigeonFlocks:'pigeons'}[item.kind]
+      coneClusters:'cones',lamps:'lamp',pigeonFlocks:'pigeons',
+      carts:'cart',newsstands:'newsstand',scaffolds:'scaffold',
+      steamVents:'steam'}[item.kind]
     const spot = place(kind,player)
     if (!spot) { item.retry = rand(.8,2.2); return }
-    // Prop lamps keep their distance from each other: placement only
-    // validates the pavement, so without this the pool clustered on
-    // the nearest kerbs and doubled the native lamp rows.
-    if (item.kind === 'lamps' && pools.lamps.some(o => o !== item && o.placed &&
-        Math.hypot(o.group.position.x-spot.x,o.group.position.z-spot.z) < 30)) {
+    // Props keep their distance from their own kind: placement only
+    // validates the pavement, so without this pools cluster on the
+    // nearest kerbs (lamps doubled the native rows this way).
+    const minDist = {lamps:30,carts:55,newsstands:70,scaffolds:60,
+      steamVents:45}[item.kind]
+    if (minDist && pools[item.kind].some(o => o !== item && o.placed &&
+        Math.hypot(o.group.position.x-spot.x,o.group.position.z-spot.z) < minDist)) {
       item.retry = rand(.8,2.2); return
     }
     item.placed = true
@@ -980,7 +1099,17 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
           item.retry = rand(0,.8)
           return
         }
-        if (kind === 'busStops') stepWaiters(item,dt,player)
+        if (kind === 'steamVents' && item.steam) {
+          for (const s of item.steam) {
+            const t = (elapsed*.14+s.userData.phase)%1
+            s.position.set(Math.sin((elapsed+t*9)*1.3)*t*.8,
+              1.5+t*5.5,Math.cos(elapsed*.9+t*7)*t*.5)
+            const sc = .8+t*3.2
+            s.scale.set(sc,sc,1)
+            s.material.opacity = Math.sin(t*Math.PI)*.34
+          }
+        }
+        else if (kind === 'busStops') stepWaiters(item,dt,player)
         else if (kind === 'pigeonFlocks') stepFlock(item,dt,player,action,heli)
         else if (kind === 'lamps') {
           const lamp = item.lamp

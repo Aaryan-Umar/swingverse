@@ -194,3 +194,22 @@ test('talking pairs, road crossing, helicopter flee', () => {
 test('island crowd keeps talking knots and sitters on low', () => {
   assert.ok(PHONE.knots > 0 && PHONE.seats > 0)
 })
+
+test('NYC sourced props: counts, steam vent, data sizes', async () => {
+  const full = propCounts({people:'full',traffic:'full'})
+  assert.ok(full.carts >= 2 && full.newsstands >= 1)
+  assert.ok(full.scaffolds >= 2 && full.steamVents >= 2)
+  const off = propCounts({people:'off',traffic:'off'})
+  assert.equal(off.carts,0)
+  const {makeSteamVent} = await import('../src/expansion/props.js')
+  const vent = makeSteamVent()
+  assert.equal(vent.steam.length,7)
+  assert.ok(meshCount(vent.group) >= 5)
+  const {NYC_PROPS} = await import('../src/expansion/nyc-props-data.js')
+  for (const name of ['cart','newsstand','scaffold','waterTower',
+      'fireEscape']) {
+    const d = NYC_PROPS[name]
+    assert.ok(d && d.tris > 300 && d.tris < 1200,name)
+    assert.ok(d.size.every(v => v > .5 && v < 6),name+' size')
+  }
+})
