@@ -424,3 +424,24 @@ test('fleet procedural fallback hides native models again', () => {
   assert.equal(nativeDrawn,0,'native models drawn in procedural mode')
   assert.ok(ownDrawn > 0,'procedural cars not drawn')
 })
+
+test('own sim: stopped cars sit still, no lag-quantisation sawtooth', () => {
+  for (const fps of [60,30]) {
+    const {cars,positions} = fakeFleet()
+    const shared = {player:{x:0,y:STREET_Y,z:0},density:1,honk:null}
+    const sim = createOwnSim({cars,positions,shared})
+    let prevLead = null, prevFollow = null, worst = 0
+    for (let step = 0;step < fps*14;step++) {
+      const t = step/fps
+      sim.update(t,shared.player)
+      const lead = sim.poseOf(0), follow = sim.poseOf(1)
+      if (t > 11 && prevLead !== null) {
+        worst = Math.max(worst,Math.abs(lead.z-prevLead),
+          Math.abs(follow.z-prevFollow))
+      }
+      prevLead = lead.z; prevFollow = follow.z
+    }
+    assert.ok(worst < .01,
+      `${fps}fps stopped pose moved ${worst.toFixed(3)}m in a frame`)
+  }
+})

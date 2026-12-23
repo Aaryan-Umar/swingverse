@@ -31,20 +31,51 @@ test('road glaze gates wetness by weather in Real only', async () => {
   assert.ok(roadGlaze.includes('realSky'))
 })
 
-// Streets that truly end at the city edge get end caps; avenues the
-// annex carries on are capped at the annex's far end, not mid-city.
-test('grid plan caps every street end at the city edge', async () => {
-  const {gridPlan} = await import('../src/world/street/paving.js')
-  const {annex,grid} = await import('../src/world/street/map.js')
+// Streets that truly end at the city edge get end caps beyond the
+// traffic's wrap point, and the sheet is complete to the traffic
+// network's extent: horizon avenues each side, the eastern edge
+// avenue through the annex, no hole in the south-east quadrant.
+test('grid plan caps every street end beyond the traffic wrap', async () => {
+  const {gridPlan,atlas} = await import('../src/world/street/paving.js')
+  const {annex,avenue} = await import('../src/world/street/map.js')
+  const {traffic} = await import('../src/world/street/fleet.js')
   const plan = gridPlan({borough:true})
   assert.ok(plan.caps.length > 60,'caps: '+plan.caps.length)
   const south = plan.caps.filter(c => c.dz === 1)
-  assert.equal(south.length,24,'one per avenue')
-  assert.equal(south.filter(c => c.z === annex.bottom).length,23)
-  assert.equal(south.filter(c => c.z === grid(true).bottom).length,1,
-    'only the avenue the annex does not carry stops at the old edge')
+  assert.equal(south.length,26,'one per avenue, horizon pair included')
+  assert.ok(south.every(c => c.z === annex.bottom+64),
+    'south caps past the wrap point, none mid-city')
   for (const cap of plan.caps) assert.ok(cap.width >= 12 && cap.width <= 18)
   assert.equal(gridPlan({borough:false}).caps.length,0)
+  // No hole: tiles and blanks cover the whole paved rectangle.
+  const rects = []
+  for (const t of plan.tiles) {
+    const w = atlas[t.key][2], dx = Math.round(Math.sin(t.yaw)),
+      dz = Math.round(Math.cos(t.yaw))
+    const x1 = t.x+dx*t.d, z1 = t.z+dz*t.d
+    const px = Math.abs(dz)*w/2, pz = Math.abs(dx)*w/2
+    rects.push([Math.min(t.x,x1)-px,Math.max(t.x,x1)+px,
+      Math.min(t.z,z1)-pz,Math.max(t.z,z1)+pz])
+  }
+  for (const b of plan.blanks) rects.push(b)
+  for (let x = -1059;x < 1090;x += 7) for (let z = -195;z < 1788;z += 7)
+    assert.ok(rects.some(r => x >= r[0] && x <= r[1] && z >= r[2] && z <= r[3]),
+      `hole at ${x},${z}`)
+  // Every car stands on the sheet, and inside the caps, all cycle.
+  const {cars,positions} = traffic(true)
+  const out = new Float32Array(cars.length*4), active = []
+  const road = rects.slice(0,plan.tiles.length)
+  for (let t = 0;t < 30;t += 2.5) {
+    positions(out,t,null,null,null,{x:0,z:700},3000,active)
+    for (const id of active) {
+      const x = out[4*id], z = out[4*id+1]
+      assert.ok(x > -1060 && x < 1090 && z > -196 && z < annex.bottom+64,
+        `car ${id} past a cap at ${x},${z}`)
+      assert.ok(road.some(r => x >= r[0]-.01 && x <= r[1]+.01 &&
+        z >= r[2]-.01 && z <= r[3]+.01),`car ${id} off road at ${x},${z}`)
+    }
+  }
+  assert.equal(avenue(13),1037)
 })
 
 // Lamps stagger across the street; name blades on two posts a junction.
@@ -55,8 +86,8 @@ test('lamps stagger and nameplates thin out', async () => {
     {k:0,j:0,x:50,z:0,yaw:0,length:100,face:'S',street:0,outer:true,borough:true},
     {k:0,j:0,x:50,z:20,yaw:Math.PI,length:100,face:'N',street:0,outer:true,borough:true}]}
   const f = faces(plan,[0,-10,256,40])
-  assert.equal(f[0].lamps.length,3)
-  assert.equal(f[1].lamps.length,4)
+  assert.equal(f[0].lamps.length,2)
+  assert.equal(f[1].lamps.length,3)
   for (const a of f[0].lamps)
     assert.ok(f[1].lamps.every(b => Math.abs(a-b) > 6),'no lamp pairs: '+a)
   const way = (ux,uz,end) => ({ux,uz,half:8,end,segment:{oneway:0}})

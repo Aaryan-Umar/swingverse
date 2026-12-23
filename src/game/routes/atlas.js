@@ -14,6 +14,7 @@ import './atlas.css'
 import { band, colours } from './minimap.js'
 import { project, unproject, matrix, fit, keep, zoom, pan, named, place, ranks, measureBar, runs, onward, squares, CELL, mapKey, goWords, howWords } from './plot.js'
 import { mapName, cityName } from '../../map.js'
+import { mapPlaces, setWaypoint } from '../../map-places.js'
 import { perf } from '../../perf.js'
 
 const { paper, ink, cool, ground, river, arrow, roofs } = colours
@@ -296,10 +297,23 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
   // not be moved.
   function pick(x,y) {
     if (!roam || !v || !trip) return
-    const at = trip.aim(...unproject(v,x,y))
-    pin = at
-    bar.hidden = !at
-    if (at) bar.querySelector('[data-go="yes"]').focus({preventScroll:true})
+    // Picking a building/subway marker guides to it (HUD arrow +
+    // distance in free roam) and pins its exact spot for Go here.
+    let best = null, bestDist = 22
+    for (const place of mapPlaces()) {
+      const [px,py] = project(v,place.x,place.z)
+      const d = Math.hypot(px-x,py-y)
+      if (d < bestDist) { bestDist = d; best = place }
+    }
+    if (best) {
+      setWaypoint(best)
+      pin = trip.aim(best.x,best.z) ?? [best.x,best.z]
+    } else {
+      setWaypoint(null)
+      pin = trip.aim(...unproject(v,x,y))
+    }
+    bar.hidden = !pin
+    if (pin) bar.querySelector('[data-go="yes"]').focus({preventScroll:true})
     ask()
   }
   function drop() {
@@ -386,6 +400,7 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
     c.setTransform(k,0,0,k,0,0)
     // The race under the names, so every name reads whole.
     course()
+    places()
     const fading = names(dt)
     marker()
     you()
@@ -579,6 +594,60 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
       }
     })
     c.globalAlpha = 1
+  }
+
+  // Explorable buildings and subway entrances (expansion registry):
+  // amber diamonds and green M discs with names, always drawn so
+  // they are easy to travel to — pick one and confirm to go there.
+  function places() {
+    const list = mapPlaces()
+    if (!list.length) return
+    c.globalAlpha = 1
+    for (const place of list) {
+      const [x,y] = project(v,place.x,place.z)
+      if (x < -40 || y < -40 || x > size[0]+40 || y > size[1]+40) continue
+      const subway = place.kind === 'subway', exit = place.kind === 'exit'
+      const s = subway ? 9 : exit ? 6 : 8
+      c.beginPath()
+      if (subway || exit) c.arc(x,y,s,0,2*Math.PI)
+      else {
+        c.moveTo(x,y-s); c.lineTo(x+s,y); c.lineTo(x,y+s); c.lineTo(x-s,y)
+        c.closePath()
+      }
+      c.fillStyle = subway ? '#2fbf71' : exit ? '#f2c230' : place.kind === 'landmark' ? '#7fd4ff' : '#ffb03a'
+      c.fill()
+      c.lineWidth = 2.2
+      c.strokeStyle = ink
+      c.stroke()
+      c.textAlign = 'center'
+      c.textBaseline = 'middle'
+      if (subway) {
+        c.font = "800 11px Barlow,sans-serif"
+        c.fillStyle = '#06281a'
+        c.fillText('M',x,y+.5)
+      }
+      if (!exit) {
+        c.font = "700 12px Barlow,sans-serif"
+        if ('letterSpacing' in c) c.letterSpacing = '0px'
+        c.lineWidth = 3.5
+        c.strokeStyle = 'rgba(20,15,40,.85)'
+        c.strokeText(place.name,x,y+s+9)
+        c.fillStyle = paper
+        c.fillText(place.name,x,y+s+9)
+      }
+    }
+    // Legend, bottom centre clear of the scale bar.
+    const label = '◆ explorable building    ● subway station    ◆ landmark — pick a marker to travel'
+    c.font = "700 12px Barlow,sans-serif"
+    const w = c.measureText(label).width+24
+    const x = size[0]/2-w/2, y = size[1]-34
+    c.beginPath()
+    c.roundRect(x,y,w,22,11)
+    c.fillStyle = 'rgba(20,15,40,.72)'
+    c.fill()
+    c.fillStyle = paper
+    c.textAlign = 'center'; c.textBaseline = 'middle'
+    c.fillText(label,size[0]/2,y+11.5)
   }
 
   // The spot picked to go to: a pin of sunlight standing on it.

@@ -31,8 +31,13 @@ export const densityKeep = (id,scale) =>
 // the player along the car's heading (negative once alongside/past),
 // `across` the player's lateral offset from the lane centre, heights in
 // metres above the street. Pure, so the triggers are unit-testable.
-export function nativeReaction({gap,across,speed=0,playerHeight,wid=1.9,len=4.6}) {
-  const inLane = Math.abs(across) < wid/2+.85 && playerHeight < 3.4 && gap > -1
+export function nativeReaction({gap,across,speed=0,playerHeight,wid=1.9,len=4.6,
+    wasInLane=false}) {
+  // Hysteresis: once a driver is braking for the player, the player
+  // must clear the lane by a wider margin before they pull away, so a
+  // player on the lane edge cannot toggle the obstacle on and off.
+  const inLane = Math.abs(across) < wid/2+(wasInLane ? 1.15 : .85) &&
+    playerHeight < 3.4 && gap > -1
   const onRoof = Math.abs(across) < wid/2+.3 && gap < 0 && gap > -len &&
     playerHeight >= 1.1 && playerHeight < 3.6
   return {
@@ -58,7 +63,7 @@ export function desiredSpeed({obstacleGap=Infinity,obstacleSpeed=0,
   if (Number.isFinite(obstacleGap)) {
     const excess = obstacleGap-stopGap
     const closing = excess > 0
-      ? Math.min(Math.sqrt(2*1.35*excess),excess*.35+.15)
+      ? Math.min(Math.sqrt(2*1.35*excess),excess*.5+.2)
       : excess*.9
     v = Math.min(v,Math.max(0,obstacleSpeed+closing))
     if (obstacleGap <= stopGap+.9 && obstacleSpeed < .4) v = 0
@@ -74,8 +79,19 @@ export function desiredSpeed({obstacleGap=Infinity,obstacleSpeed=0,
 // up never fast-forwards the car through its route.
 export function stepHeldCar(state,{dt,nativeSpeed=0,laggedSpeed,
     obstacleGap=Infinity,obstacleSpeed=0,speedCap=Infinity,stopGap}) {
-  const vDes = desiredSpeed({obstacleGap,obstacleSpeed,nativeSpeed,
+  let vDes = desiredSpeed({obstacleGap,obstacleSpeed,nativeSpeed,
     hold:state.hold,lag:state.lag,speedCap,stopGap})
+  // Stopped latch: once fully stopped for an obstacle, stay stopped
+  // until it clearly opens up. Without it a gap wobbling across the
+  // hard-zero band toggles the desired speed and the car creeps and
+  // settles over and over in front of the player.
+  if (state.stopped) {
+    if (!Number.isFinite(obstacleGap) || obstacleSpeed > .6 ||
+        obstacleGap > (stopGap ?? STOP_GAP)+1.6) state.stopped = false
+    else vDes = 0
+  }
+  if (vDes === 0 && state.speed < .05 && Number.isFinite(obstacleGap))
+    state.stopped = true
   const jerk = vDes < state.speed ? 8 : 5
   const wanted = Math.max(-5.6,Math.min(2.3,(vDes-state.speed)*2.2))
   state.accel += Math.max(-jerk*dt,Math.min(jerk*dt,wanted-state.accel))
@@ -163,7 +179,9 @@ export function createNativeTraffic({cars,positions,shared}) {
         const across = relX*-pose.dz+relZ*pose.dx
         const nativeSpeed = scratch.speed[id]
         const react = nativeReaction({gap,across,
-          speed:s ? s.speed : nativeSpeed,playerHeight,wid,len})
+          speed:s ? s.speed : nativeSpeed,playerHeight,wid,len,
+          wasInLane:!!s?.inLane})
+        if (s) s.inLane = react.inLane
         // Obstacle: the player, or a held car ahead in this lane (the
         // queue behind a stopped car stops too; native spacing is left
         // alone when nobody is held).
@@ -228,14 +246,20 @@ export function createNativeTraffic({cars,positions,shared}) {
       for (const id of ids) {
         const s = states.get(id)
         if (!sampled.has(id)) continue
-        s.x = scratch.out[4*id]; s.z = scratch.out[4*id+1]
+        // Residual correction: lag is quantised for grouping, and the
+        // uncorrected pose sawtooths (creeps forward at native speed,
+        // snaps back each 0.05 s bucket) while stopped. Shifting back
+        // along the heading by the residual makes the pose continuous.
+        const back = (s.lag-lag)*scratch.speed[id]
+        s.x = scratch.out[4*id]-scratch.out[4*id+2]*back
+        s.z = scratch.out[4*id+1]-scratch.out[4*id+3]*back
         s.dx = scratch.out[4*id+2]; s.dz = scratch.out[4*id+3]
         s.laggedSpeed = scratch.speed[id]
         s.seen = time
         if (inActive && !inActive.has(id)) continue
         out[4*id] = s.x; out[4*id+1] = s.z
         out[4*id+2] = s.dx; out[4*id+3] = s.dz
-        if (meters) meters[id] = scratch.meters[id]
+        if (meters) meters[id] = scratch.meters[id]-back
         if (speed) speed[id] = s.speed
         if (motion) {
           motion[2*id] = Math.max(scratch.motion[2*id],s.braking ? 1 : 0)

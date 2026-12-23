@@ -980,7 +980,15 @@ export function lamps(ctx,edges,lights) {
   }
   posts(edges.filter(e=>!e.mills),e=>e.borough?beyond:e.outer?outer:random)
   function junction(sx,sz,j,r,extension) {
-    for(const q of signalPosts([{x:sx,z:sz,r,heads:signalHeads(sx,sz,j,extension)}])) {
+    // Four mast arms at the major crossings (the wide street, the
+    // bikeway, every third cross street); a minor crossing keeps the
+    // two diagonal poles facing the avenue traffic. Four a crossing
+    // everywhere was half the clutter down an avenue.
+    const major = halfRoad(sz) > 6 || sz === 405 || sz === 849 ||
+      Math.round((sz+120)/74) % 3 === 0
+    const heads = signalHeads(sx,sz,j,extension)
+      .filter(h => major || h.along)
+    for(const q of signalPosts([{x:sx,z:sz,r,heads}])) {
       const p=add(q.x,q.z,q.yaw,q.y+.988,signals,q.reach,q.y,q.metal,0xffffff)
       p.zone=q.zone
       p.row=q.row

@@ -2,23 +2,37 @@ import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {makeFigure, poseFigure} from './npc-figure.js'
 
-// Six explorable rooftop buildings (apartment, office, cafe, penthouse,
-// library, gym) on large flat roofs near the summit, each with a
-// furnished interior, two animated residents, a dressed facade
-// (brick, framed/mullioned windows, cornice, awning, signage, roof
-// deck with planters/AC/string lights) and an enterable street-level
-// storefront pavilion at its base housing the lift. Enter through the
-// door, a breakable window, or the roof hatch (stairs inside); jump in
-// the lift cab / storefront to ride between roof and street.
-// Walls/floors/furniture are dynamic colliders via ctx.movers.
+// Ten explorable rooftop buildings (apartment, office, cafe, penthouse,
+// library, gym, bakery, clinic, arcade, hotel lobby) on large flat
+// roofs near the summit, each with a furnished interior, two animated
+// residents, a dressed facade (sourced CC0 PBR brick/concrete, framed/
+// mullioned windows, cornice, awning, signage, roof deck with
+// planters/AC/string lights, plus per-type dressing: striped bakery
+// awning, clinic cross, arcade neon, hotel canopy) and an enterable
+// street-level storefront pavilion at its base housing the lift. Enter
+// through the door, a breakable window, or the roof hatch (stairs
+// inside); jump in the lift cab / storefront to ride between roof and
+// street. Walls/floors/furniture are dynamic colliders via ctx.movers.
 //
-// Perf: shared unit geometries + cached materials + procedural canvas
-// textures (no downloads); whole buildings cull past 300 m, small
-// detail past 95 m, resident face/accessory detail past 55 m, and the
+// Surfaces are asset-based: CC0 PBR sets pulled by scripts/textures.mjs
+// into art/textures/ (Poly Haven / ambientCG, colour+normal+roughness,
+// 512px WebP, ~620 KiB for the six sets added with the new buildings;
+// see art/textures/LICENSES.md). They load as separate Vite assets on
+// first use; signage/menus/screens stay procedural canvas textures.
+//
+// Perf: shared unit geometries + cached materials, static geometry
+// merged per material; whole buildings cull past 300 m, small detail
+// past 95 m, resident face/accessory detail past 55 m, and the
 // interior point light only burns within 75 m. Beacon + sign stay
 // visible from afar so the buildings remain findable.
-export const INTERIOR_TYPES = ['Apartment', 'Office', 'Cafe', 'Penthouse', 'Library', 'Gym']
-export const INTERIOR_LOD = {building: 300, detail: 95, street: 230, streetDetail: 85,
+export const INTERIOR_TYPES = ['Apartment', 'Office', 'Cafe', 'Penthouse', 'Library', 'Gym',
+  'Bakery', 'Clinic', 'Arcade', 'Hotel']
+// Resident role hook per type (future dialogue/quest wiring reads this
+// off buildings[i].role; today it just labels the two wanderers).
+export const INTERIOR_ROLES = {Apartment: 'tenant', Office: 'worker', Cafe: 'barista',
+  Penthouse: 'owner', Library: 'librarian', Gym: 'trainer', Bakery: 'baker',
+  Clinic: 'nurse', Arcade: 'attendant', Hotel: 'concierge'}
+export const INTERIOR_LOD = {building: 195, detail: 72, street: 165, streetDetail: 72,
   npcDetail: 55, light: 75, npcUpdate: 140}
 export function chooseRoofs(shapes, summit, count = 4, spacing = 170) {
   const candidates = shapes.filter(s => !s.dynamic && s.tag === 'building' && s.roof &&
@@ -41,7 +55,46 @@ const GEO = {
   cyl: new T.CylinderGeometry(.5, .5, 1, 16),
   sphere: new T.SphereGeometry(.5, 16, 12),
   cone: new T.CylinderGeometry(.18, .5, 1, 16),
-  plane: new T.PlaneGeometry(1, 1)
+  plane: new T.PlaneGeometry(1, 1),
+  torus: new T.TorusGeometry(.42, .08, 10, 24),
+  torusThin: new T.TorusGeometry(.47, .03, 8, 36)
+}
+// Sourced CC0 PBR sets (art/textures/, pulled by scripts/textures.mjs).
+// new URL(...) lets Vite emit each WebP as its own /assets file, fetched
+// only when interiors are built; in node/tests there is no document, so
+// materials fall back to their flat tint and nothing is fetched.
+// Literal URLs: Vite only emits new URL() assets it can read statically.
+const PBR = {
+  brick: {color: new URL('../../art/textures/ambientcg-bricks097/color.webp', import.meta.url).href, normal: new URL('../../art/textures/ambientcg-bricks097/normal.webp', import.meta.url).href, roughness: new URL('../../art/textures/ambientcg-bricks097/roughness.webp', import.meta.url).href},
+  darkBrick: {color: new URL('../../art/textures/polyhaven-dark-brick-wall/color.webp', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-dark-brick-wall/normal.webp', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-dark-brick-wall/roughness.webp', import.meta.url).href},
+  concrete: {color: new URL('../../art/textures/polyhaven-concrete-wall-008/color.webp', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-concrete-wall-008/normal.webp', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-concrete-wall-008/roughness.webp', import.meta.url).href},
+  paving: {color: new URL('../../art/textures/ambientcg-pavingstones036/color.webp', import.meta.url).href, normal: new URL('../../art/textures/ambientcg-pavingstones036/normal.webp', import.meta.url).href, roughness: new URL('../../art/textures/ambientcg-pavingstones036/roughness.webp', import.meta.url).href},
+  woodFloor: {color: new URL('../../art/textures/polyhaven-wooden-floor-02/color.webp', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-wooden-floor-02/normal.webp', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-wooden-floor-02/roughness.webp', import.meta.url).href},
+  marble: {color: new URL('../../art/textures/polyhaven-marble-tiles/color.webp', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-marble-tiles/normal.webp', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-marble-tiles/roughness.webp', import.meta.url).href},
+  diamondTile: {color: new URL('../../art/textures/polyhaven-interior-tiles/color.webp', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-interior-tiles/normal.webp', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-interior-tiles/roughness.webp', import.meta.url).href},
+  terrazzo: {color: new URL('../../art/textures/polyhaven-terrazzo-tiles/color.webp', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-terrazzo-tiles/normal.webp', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-terrazzo-tiles/roughness.webp', import.meta.url).href},
+  carpet: {color: new URL('../../art/textures/ambientcg-carpet016/color.webp', import.meta.url).href, normal: new URL('../../art/textures/ambientcg-carpet016/normal.webp', import.meta.url).href, roughness: new URL('../../art/textures/ambientcg-carpet016/roughness.webp', import.meta.url).href}
+}
+const pbrCache = new Map()
+function pbrTex(set, map, rx, ry) {
+  if (typeof document === 'undefined') return null
+  const key = `${set}/${map}/${rx}/${ry}`
+  if (!pbrCache.has(key)) {
+    const tex = new T.TextureLoader().load(PBR[set][map])
+    tex.wrapS = tex.wrapT = T.RepeatWrapping
+    tex.repeat.set(rx, ry)
+    tex.anisotropy = 8
+    if (map === 'color') tex.colorSpace = T.SRGBColorSpace
+    pbrCache.set(key, tex)
+  }
+  return pbrCache.get(key)
+}
+// A full PBR material from a pulled set: colour + normal + roughness.
+function pbrMaterial(set, rx, ry, {tint = 0xffffff, rough = 1, metal = 0,
+  normalScale = .8} = {}) {
+  return material(tint, {rough, metal, map: pbrTex(set, 'color', rx, ry),
+    normal: pbrTex(set, 'normal', rx, ry),
+    roughMap: pbrTex(set, 'roughness', rx, ry), normalScale})
 }
 const texCache = new Map()
 function canvasTex(key, w, h, draw, rx = 1, ry = 1) {
@@ -59,26 +112,6 @@ function canvasTex(key, w, h, draw, rx = 1, ry = 1) {
   }
   return texCache.get(key)
 }
-const shade = (hex, f) => {
-  const n = parseInt(hex.slice(1), 16)
-  const c = v => Math.max(0, Math.min(255, Math.round(v * f)))
-  return `rgb(${c(n >> 16 & 255)},${c(n >> 8 & 255)},${c(n & 255)})`
-}
-const brickTex = (base, rx, ry) => canvasTex(`brick${base}/${rx}/${ry}`, 512, 512, (g, w, h) => {
-  g.fillStyle = '#8d8378'; g.fillRect(0, 0, w, h)
-  const bh = 32, bw = 104
-  for (let row = 0; row < h / bh; row++) for (let col = -1; col < w / bw + 1; col++) {
-    const x = col * bw + (row % 2 ? bw / 2 : 0), y = row * bh
-    g.fillStyle = shade(base, .82 + Math.random() * .36)
-    g.fillRect(x + 3, y + 3, bw - 6, bh - 6)
-    g.fillStyle = 'rgba(255,255,255,.08)'; g.fillRect(x + 3, y + 3, bw - 6, 5)
-    g.fillStyle = 'rgba(0,0,0,.16)'; g.fillRect(x + 3, y + bh - 9, bw - 6, 6)
-    for (let i = 0; i < 26; i++) {
-      g.fillStyle = `rgba(${Math.random() < .5 ? '0,0,0' : '255,240,220'},${Math.random() * .14})`
-      g.fillRect(x + 4 + Math.random() * (bw - 8), y + 4 + Math.random() * (bh - 8), 3, 2)
-    }
-  }
-}, rx, ry)
 const woodTex = (rx, ry) => canvasTex(`wood/${rx}/${ry}`, 512, 512, (g, w, h) => {
   const tones = ['#8a6242', '#7d583a', '#966e4a', '#845c3e']
   for (let p = 0; p < 8; p++) {
@@ -142,15 +175,63 @@ const artTex = i => canvasTex(`art${i}`, 256, 192, (g, w, h) => {
   g.fillStyle = 'rgba(255,255,255,.75)'
   for (let k = 0; k < 4; k++) g.fillRect(24, h - 34 - k * 16, 90 + k * 34, 7)
 })
-const menuTex = () => canvasTex('menu', 512, 256, (g, w, h) => {
+const menuTex = (title = 'MENU', items = ['espresso', 'flat white', 'matcha',
+  'croissant', 'soup of the day']) => canvasTex(`menu${title}`, 512, 256, (g, w, h) => {
   g.fillStyle = '#1c1c22'; g.fillRect(0, 0, w, h)
   g.fillStyle = '#f5e9d0'; g.font = '800 44px system-ui,sans-serif'
-  g.textAlign = 'center'; g.fillText('MENU', w / 2, 56)
+  g.textAlign = 'center'; g.fillText(title, w / 2, 56)
   g.font = '600 27px system-ui,sans-serif'; g.textAlign = 'left'
-  ;['espresso', 'flat white', 'matcha', 'croissant', 'soup of the day'].forEach((s, i) => {
+  items.forEach((s, i) => {
     g.fillText(s, 48, 108 + i * 30)
     g.textAlign = 'right'; g.fillText(`${3 + i}.50`, w - 48, 108 + i * 30); g.textAlign = 'left'
   })
+})
+// Arcade cabinet screen: chunky pixel playfield in one hue family.
+const screenTex = i => canvasTex(`screen${i}`, 256, 256, (g, w, h) => {
+  const pals = [['#0b1026', '#22d3ee', '#f472b6', '#facc15'],
+    ['#160b26', '#a78bfa', '#34d399', '#fb7185'],
+    ['#0a1f14', '#4ade80', '#facc15', '#38bdf8'],
+    ['#260f0b', '#fb923c', '#fde68a', '#f472b6']][i % 4]
+  g.fillStyle = pals[0]; g.fillRect(0, 0, w, h)
+  let seed = 41 + i * 97
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647
+  for (let y = 0; y < 10; y++) for (let x = 0; x < 12; x++)
+    if (rnd() < .42) {
+      g.fillStyle = pals[1 + Math.floor(rnd() * 3)]
+      g.fillRect(14 + x * 19, 22 + y * 15, 15, 11)
+    }
+  g.fillStyle = pals[3]; g.fillRect(w / 2 - 26, h - 42, 52, 10)
+  g.beginPath(); g.arc(w / 2 + (i % 3 - 1) * 34, h - 78, 9, 0, 7); g.fill()
+  g.fillStyle = 'rgba(255,255,255,.9)'; g.font = '800 25px system-ui,sans-serif'
+  g.textAlign = 'center'; g.fillText(`${(i + 3) * 1240}`, w / 2, h - 8)
+})
+const neonTex = (text, colour) => canvasTex(`neon${text}`, 512, 160, (g, w, h) => {
+  g.fillStyle = '#0d0d18'; g.fillRect(0, 0, w, h)
+  g.font = '800 84px system-ui,sans-serif'; g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.shadowColor = colour; g.shadowBlur = 26
+  g.strokeStyle = colour; g.lineWidth = 3
+  g.strokeText(text, w / 2, h / 2); g.strokeText(text, w / 2, h / 2)
+  g.shadowBlur = 6; g.fillStyle = '#ffffff'
+  g.fillText(text, w / 2, h / 2)
+})
+// Clinic vitals monitor: ECG trace + readouts.
+const vitalsTex = () => canvasTex('vitals', 256, 192, (g, w, h) => {
+  g.fillStyle = '#07140f'; g.fillRect(0, 0, w, h)
+  g.strokeStyle = 'rgba(74,222,128,.25)'; g.lineWidth = 1
+  for (let x = 0; x < w; x += 16) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke() }
+  for (let y = 0; y < h; y += 16) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke() }
+  g.strokeStyle = '#4ade80'; g.lineWidth = 3; g.beginPath()
+  for (let x = 0; x <= w; x += 4) {
+    const p = x % 64
+    const y = 78 - (p === 28 ? 44 : p === 32 ? -22 : p === 36 ? 12 : 0)
+    x ? g.lineTo(x, y) : g.moveTo(x, y)
+  }
+  g.stroke()
+  g.fillStyle = '#4ade80'; g.font = '800 34px system-ui,sans-serif'
+  g.fillText('72', 16, 152)
+  g.fillStyle = '#38bdf8'; g.fillText('98', 96, 152)
+  g.fillStyle = '#f472b6'; g.fillText('120/80', 160, 152)
 })
 const marbleTex = () => canvasTex('marble', 256, 256, (g, w, h) => {
   g.fillStyle = '#e9e6df'; g.fillRect(0, 0, w, h)
@@ -183,13 +264,17 @@ const signTex = (text, bg, fg) => canvasTex(`sign${text}${bg}`, 512, 112, (g, w,
 
 const matCache = new Map()
 function material(color, {rough = .68, metal = .06, map = null, emissive = 0,
-  opacity = 1, side = T.FrontSide} = {}) {
-  const key = `${color}/${rough}/${metal}/${map?.uuid ?? ''}/${emissive}/${opacity}/${side}`
+  opacity = 1, side = T.FrontSide, normal = null, roughMap = null,
+  normalScale = .8} = {}) {
+  const key = `${color}/${rough}/${metal}/${map?.uuid ?? ''}/${normal?.uuid ?? ''}/` +
+    `${roughMap?.uuid ?? ''}/${normalScale}/${emissive}/${opacity}/${side}`
   if (!matCache.has(key)) {
     const m = new T.MeshStandardMaterial({color, roughness: rough, metalness: metal,
       emissive, emissiveIntensity: emissive ? .85 : 0,
       transparent: opacity < 1, opacity, side})
-    if (map) m.map = map
+    if (map) { m.map = map; if (emissive) m.emissiveMap = map }
+    if (normal) { m.normalMap = normal; m.normalScale.setScalar(normalScale) }
+    if (roughMap) m.roughnessMap = roughMap
     matCache.set(key, m)
   }
   return matCache.get(key)
@@ -241,7 +326,10 @@ function mergeStatic(root, exclude = new Set()) {
     const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)
     if (!merged) continue
     const m = new T.Mesh(merged, mat)
-    m.frustumCulled = false
+    // Frustum-cull merged building parts: with culling off, every
+    // furnished interior within the distance radius submitted even
+    // behind the camera (~400 draw calls at one roof).
+    merged.computeBoundingSphere()
     root.add(m)
   }
 }
@@ -249,17 +337,27 @@ function mergeStatic(root, exclude = new Set()) {
 export function createInteriors(ctx, {motor, respawn}) {
   const summit = ctx.summit?.position ?? [0, 420, 0]
   const nearby = []
-  const found = motor.geo.query(summit[0] - 650, summit[2] - 650,
-    summit[0] + 650, summit[2] + 650, nearby)
-  let roofs = chooseRoofs(found, summit, INTERIOR_TYPES.length, 170)
-  if (roofs.length < INTERIOR_TYPES.length)
-    roofs = chooseRoofs(found, summit, INTERIOR_TYPES.length, 115)
+  const found = motor.geo.query(summit[0] - 820, summit[2] - 820,
+    summit[0] + 820, summit[2] + 820, nearby)
+  // Ten buildings need more roofs: widen the search and relax spacing
+  // in steps, keeping the widest-spaced full set (or the best partial).
+  let roofs = []
+  for (const spacing of [170, 135, 105, 82, 62]) {
+    const attempt = chooseRoofs(found, summit, INTERIOR_TYPES.length, spacing)
+    if (attempt.length > roofs.length) roofs = attempt
+    if (roofs.length >= INTERIOR_TYPES.length) break
+  }
   const buildings = []
   let nextId = 920000
-  const accents = [0xe01b2f, 0x2563eb, 0xf59e0b, 0x7c3aed, 0x0f766e, 0xdb2777]
-  const accentCss = ['#ff5a6e', '#6ea8ff', '#ffb84d', '#c4a1ff', '#2dd4bf', '#f472b6']
-  const brickBases = ['#8a4a3a', '#7d5a48', '#93503c', '#6e4a52', '#7a6248', '#84504a']
-  const plasterTints = ['#e6ddcb', '#dfe6ea', '#f0e2cc', '#e2d8ea', '#e8e0cc', '#dde8e2']
+  const accents = [0xe01b2f, 0x2563eb, 0xf59e0b, 0x7c3aed, 0x0f766e, 0xdb2777,
+    0xd97706, 0x0e7490, 0xc026d3, 0xb45309]
+  const accentCss = ['#ff5a6e', '#6ea8ff', '#ffb84d', '#c4a1ff', '#2dd4bf', '#f472b6',
+    '#fbbf24', '#22d3ee', '#e879f9', '#f59e0b']
+  // Facade tint multiplied over the sourced brick/concrete PBR.
+  const facadeTints = [0xd8b8a8, 0xcbb59f, 0xe0b49c, 0xbfa8b8, 0xd6c4a4, 0xd8aca4,
+    0xf2ddc4, 0xeef4f2, 0x9a8fb8, 0xe8d3ae]
+  const plasterTints = ['#e6ddcb', '#dfe6ea', '#f0e2cc', '#e2d8ea', '#e8e0cc', '#dde8e2',
+    '#f6e8d2', '#e4f0ee', '#241a38', '#efe3cc']
 
   roofs.forEach((roof, index) => {
     const type = INTERIOR_TYPES[index % INTERIOR_TYPES.length]
@@ -291,22 +389,38 @@ export function createInteriors(ctx, {motor, respawn}) {
     }
     const B = (w, h, d, c, x, y, z, o) => box(group, w, h, d, c, x, y, z, o)
     const Dt = (w, h, d, c, x, y, z, o) => box(detail, w, h, d, c, x, y, z, o)
-    const brick = material(0xffffff, {map: brickTex(brickBases[index], 7, 2), rough: .9})
-    const brickSide = material(0xffffff, {map: brickTex(brickBases[index], 5, 2), rough: .9})
+    // Sourced PBR facade per type: real brick for most, pale concrete
+    // panels for the clinic, near-black brick for the arcade.
+    const facadeSet = type === 'Clinic' ? 'concrete'
+      : type === 'Arcade' ? 'darkBrick' : 'brick'
+    const brick = pbrMaterial(facadeSet, 9, 3, {tint: facadeTints[index]})
+    const brickSide = pbrMaterial(facadeSet, 7, 3, {tint: facadeTints[index]})
+    // Sourced PBR floor per type.
+    const floorMat = {
+      Apartment: () => pbrMaterial('woodFloor', 4, 3),
+      Office: () => pbrMaterial('carpet', 5, 4, {tint: 0x8fa3b8}),
+      Cafe: () => pbrMaterial('woodFloor', 4, 3, {tint: 0xe8cdb2}),
+      Penthouse: () => pbrMaterial('marble', 5, 4, {tint: 0xcfc4de, rough: .55}),
+      Library: () => pbrMaterial('woodFloor', 4, 3, {tint: 0xb98d68}),
+      Gym: () => pbrMaterial('terrazzo', 5, 4, {tint: 0x6b7280}),
+      Bakery: () => pbrMaterial('diamondTile', 4, 3),
+      Clinic: () => pbrMaterial('marble', 6, 5, {tint: 0xdceeea, rough: .45}),
+      Arcade: () => pbrMaterial('carpet', 6, 5, {tint: 0x5b3a7a}),
+      Hotel: () => pbrMaterial('marble', 6, 5, {tint: 0xf2e6d2, rough: .45})
+    }[type]()
     const trim = accents[index]
     const trimMat = material(trim, {rough: .5})
     const stone = material(0x9a958c, {rough: .95})
     const darkMetal = material(0x2b2f36, {rough: .45, metal: .55})
-    const roofMat = material(0x777c82, {map: plasterTex('#6a6e73'), rough: .96})
+    const roofMat = pbrMaterial('concrete', 6, 5, {tint: 0xa8adb2})
     const glassMat = material(0xa8d4e6, {rough: .08, metal: .25, opacity: .34,
       emissive: 0x1a2a33, side: T.DoubleSide})
 
     // ---- shell: deck, floor, roof + hatch, walls with openings ----
-    B(W + 7, .14, D + 7, material(0xffffff, {map: woodTex(6, 5), rough: .9}),
+    B(W + 7, .14, D + 7, pbrMaterial('paving', 7, 6, {tint: 0xcfc8bc}),
       cx, floorY - .05, cz, {collide: [W + 7, .14, D + 7], tag: 'building'})
     B(W, .25, D, 0x6b4a35, cx, floorY, cz, {collide: true})
-    B(W - .5, .07, D - .5, material(0xffffff, {map: woodTex(5, 4), rough: .62}),
-      cx, floorY + .15, cz)
+    B(W - .5, .07, D - .5, floorMat, cx, floorY + .15, cz)
     const hatchW = 4.6
     B(W - hatchW, .28, D, roofMat, cx - hatchW / 2, floorY + H, cz, {collide: true})
     B(hatchW, .28, D - 4.6, roofMat, cx + W / 2 - hatchW / 2, floorY + H, cz - 2.3,
@@ -347,6 +461,13 @@ export function createInteriors(ctx, {motor, respawn}) {
     // Interior lining: plaster accent wall (north), skirting, beams.
     Dt(W - .6, H - .4, .06, material(0xffffff, {map: plasterTex(plasterTints[index]), rough: .94}),
       cx, floorY + H / 2, cz - D / 2 + .22)
+    if (type === 'Clinic' || type === 'Bakery')
+      Dt(W - .6, 1.5, .09, pbrMaterial(type === 'Clinic' ? 'diamondTile' : 'terrazzo',
+        8, 1, {tint: type === 'Clinic' ? 0xdff2ee : 0xf2ddc0, rough: .5}),
+        cx, floorY + .95, cz - D / 2 + .24)
+    if (type === 'Hotel')
+      Dt(W - .6, 1.15, .09, pbrMaterial('marble', 8, 1, {tint: 0xe8dcc4, rough: .45}),
+        cx, floorY + .75, cz - D / 2 + .24)
     for (let i = 0; i < 4; i++)
       Dt(.28, .3, D - .6, 0x4a3626, cx - W / 2 + 2.4 + i * (W - 4.8) / 3, floorY + H - .32, cz,
         {rough: .85})
@@ -391,8 +512,19 @@ export function createInteriors(ctx, {motor, respawn}) {
     doorLeaf.rotation.y = -.85
     detail.add(doorLeaf)
     box(doorLeaf, 1.1, 3.0, .09, trimMat, .55, 1.5, 0)
-    box(doorLeaf, .82, 1.7, .05, glassMat, .55, 1.95, .03)
-    box(doorLeaf, .3, .06, .06, darkMetal, .92, 1.45, .1)
+    box(doorLeaf, .82, 1.7, .12, glassMat, .55, 1.95, 0)
+    // Panel moulding + handle on both faces (the plain back read as a
+    // flat slab from inside).
+    for (const face of [-1, 1]) {
+      for (const [py, ph] of [[1.95, 1.86], [.62, .95]]) {
+        box(doorLeaf, .94, .07, .04, darkMetal, .55, py + ph / 2, face * .065)
+        box(doorLeaf, .94, .07, .04, darkMetal, .55, py - ph / 2, face * .065)
+        box(doorLeaf, .07, ph, .04, darkMetal, .1, py, face * .065)
+        box(doorLeaf, .07, ph, .04, darkMetal, 1.0, py, face * .065)
+      }
+      box(doorLeaf, .3, .06, .06, darkMetal, .92, 1.45, face * .11)
+      box(doorLeaf, .07, .22, .07, darkMetal, .8, 1.45, face * .08)
+    }
     Dt(3.4, .16, 1.15, stone, cx, floorY + .08, cz + D / 2 + .75)
     Dt(3.9, .14, 1.7, trimMat, cx, floorY + 3.38, cz + D / 2 + .8, {rx: .32, rough: .85})
     const signBoard = material(0xffffff, {
@@ -402,6 +534,56 @@ export function createInteriors(ctx, {motor, respawn}) {
       Dt(.16, .34, .16, darkMetal, cx + side * 1.75, floorY + 2.75, cz + D / 2 + .32)
       Dt(.11, .2, .11, material(0xffd9a0, {emissive: 0xffb45e, rough: .4}),
         cx + side * 1.75, floorY + 2.72, cz + D / 2 + .32)
+    }
+    // Per-type facade dressing for the new buildings.
+    if (type === 'Bakery') {
+      // Striped awning slats over the plain one + A-frame board + crates
+      // of baguettes flanking the door.
+      for (let i = 0; i < 7; i++)
+        Dt(.56, .05, 1.78, i % 2 ? 0xf6ead2 : trimMat, cx - 1.68 + i * .56,
+          floorY + 3.47, cz + D / 2 + .8, {rx: .32, rough: .9})
+      Dt(1.05, 1.35, .08, material(0xffffff, {
+        map: menuTex('FRESH', ['sourdough', 'baguette', 'rye', 'brioche', 'tarts']),
+        rough: .85}), cx + 3.1, floorY + .72, cz + D / 2 + 1.7, {rx: -.22})
+      Dt(1.05, 1.35, .08, 0x4a3626, cx + 3.1, floorY + .72, cz + D / 2 + 2.05, {rx: .22})
+      for (const side of [-1, 1]) {
+        Dt(1.15, .55, .8, 0x8a6a44, cx + side * 2.6, floorY + .3, cz + D / 2 + .75,
+          {rough: .9})
+        for (let i = 0; i < 4; i++)
+          Dt(.16, 1.05, .16, 0xd9a05b, cx + side * 2.6 - .36 + i * .24,
+            floorY + .95, cz + D / 2 + .75, {geo: GEO.sphere, rz: (i - 1.5) * .14, rough: .85})
+      }
+    } else if (type === 'Clinic') {
+      // Projecting red-cross sign + frosted band across the door glass.
+      Dt(.14, 1.5, 1.5, 0xf4f7f5, cx + 3.4, floorY + 3.5, cz + D / 2 + .85, {rough: .5})
+      Dt(.18, .95, .3, material(0xd92323, {emissive: 0x7a0d0d, rough: .5}),
+        cx + 3.4, floorY + 3.5, cz + D / 2 + .85)
+      Dt(.18, .3, .95, material(0xd92323, {emissive: 0x7a0d0d, rough: .5}),
+        cx + 3.4, floorY + 3.5, cz + D / 2 + .85)
+      Dt(.9, .5, .06, material(0xdff2ee, {opacity: .8, rough: .6}),
+        cx - .6, floorY + 2.3, cz + D / 2 + .1)
+      Dt(2.6, .5, .12, material(0xffffff, {map: signTex('walk-ins', '#0e3a42', '#a5f3fc'),
+        rough: .6}), cx - 3.6, floorY + 2.5, cz + D / 2 + .3)
+    } else if (type === 'Arcade') {
+      // Neon board over the door + poster cases either side.
+      Dt(3.9, 1.1, .18, material(0xffffff, {map: neonTex('ARCADE', '#e879f9'),
+        emissive: 0xdddddd, rough: .5}), cx + 6.4, floorY + 2.75, cz + D / 2 + .38)
+      for (const side of [-1, 1]) {
+        Dt(1.35, 1.9, .14, darkMetal, cx + side * 3.3, floorY + 1.9, cz + D / 2 + .28)
+        Dt(1.15, 1.7, .06, material(0xffffff, {map: screenTex(side > 0 ? 1 : 2),
+          emissive: 0x999999, rough: .6}), cx + side * 3.3, floorY + 1.9, cz + D / 2 + .37)
+      }
+    } else if (type === 'Hotel') {
+      // Entrance canopy on brass posts, red carpet, vertical banner.
+      Dt(4.8, .16, 2.6, 0x3b2d1e, cx, floorY + 3.62, cz + D / 2 + 1.25, {rough: .6})
+      Dt(4.9, .3, .14, material(0xc9a227, {rough: .35, metal: .7}),
+        cx, floorY + 3.5, cz + D / 2 + 2.52)
+      for (const side of [-1, 1])
+        Dt(.13, 3.55, .13, material(0xc9a227, {rough: .35, metal: .75}),
+          cx + side * 2.25, floorY + 1.78, cz + D / 2 + 2.4, {geo: GEO.cyl})
+      Dt(2.2, .05, 3.4, material(0x8a1420, {rough: .96}), cx, floorY + .06, cz + D / 2 + 1.9)
+      Dt(.85, 3.1, .12, material(0xffffff, {map: signTex('HOTEL', '#3b2d1e', '#f5d67b'),
+        rough: .7}), cx - 4.1, floorY + 2.2, cz + D / 2 + .32, {rz: Math.PI / 2})
     }
     // Beacon + floating label (far group).
     const sign = label(type, accentCss[index])
@@ -428,7 +610,8 @@ export function createInteriors(ctx, {motor, respawn}) {
     B(.3, H, 3.4, 0x3a4048, lift.x - 1.7, wy, lift.z, {collide: true, rough: .4, metal: .5})
     B(3.4, .18, 3.4, 0x22262e, lift.x, floorY + H - .1, lift.z)
     Dt(2.4, .08, .5, material(0xfff2c4, {emissive: 0xccaa55}), lift.x, floorY + H - .35, lift.z)
-    Dt(.5, .34, .08, material(0x101418, {emissive: trim}), lift.x + 1.85, floorY + 2.6, lift.z)
+    Dt(.44, .32, .06, darkMetal, lift.x + 1.85, floorY + 2.6, lift.z)
+    Dt(.34, .22, .08, material(0x101418, {emissive: trim}), lift.x + 1.85, floorY + 2.6, lift.z)
     Dt(3.0, .06, 3.0, material(0xffffff, {map: tileTex(), rough: .5}), lift.x, baseY + .03, lift.z)
     // Roof-deck dressing: planters, AC unit, vent, railing, string lights.
     const planter = (x, z) => {
@@ -671,6 +854,369 @@ export function createInteriors(ctx, {motor, respawn}) {
       floorLamp(6.4, -5.9); plant(-8.2, 6.4, 1.15)
       F(detail, 1.15, 1.15, .12, 0xe8e2d4, 0, 3.2, -7.08, {geo: GEO.cyl, rx: Math.PI / 2})
       pendant(-3.4, .4); pendant(2.8, .4)
+    } else if (type === 'Bakery') {
+      const loaf = (dx, dy, dz, s = 1, colour = 0xd9a05b) => {
+        F(detail, .62 * s, .34 * s, .36 * s, colour, dx, dy, dz,
+          {geo: GEO.sphere, rough: .85})
+        F(detail, .4 * s, .05, .07, 0xf2ddae, dx, dy + .16 * s, dz, {rough: .9})
+      }
+      rug(-1.5, -3.4, 9.5, 1.7, '#8a3b2e', '#f2ddae')
+      counter(-1.5, -5.9, 9.5, 0x7a4a2e)
+      F(detail, 6.4, 1.45, .16, material(0xffffff, {
+        map: menuTex('BAKERY', ['sourdough', 'baguette', 'croissant', 'cinnamon roll', 'fruit tart']),
+        rough: .85}), -3.4, 2.9, -7.05)
+      // Glass display case in front of the counter, two shelves of bakes.
+      F(group, 5.6, .82, 1.05, 0x5a3a24, -3.6, .41, -4.35,
+        {rough: .7, collide: [5.7, 1.35, 1.15], tag: 'prop'})
+      F(detail, 5.6, .58, 1.0, glassMat, -3.6, 1.12, -4.35)
+      F(detail, 5.7, .07, 1.1, 0xc9a227, -3.6, 1.44, -4.35, {rough: .35, metal: .65})
+      for (let i = 0; i < 6; i++) {
+        loaf(-6.0 + i * .95, .98, -4.5, .9, [0xd9a05b, 0xb56847, 0xe8c98a][i % 3])
+        loaf(-6.0 + i * .95, 1.24, -4.18, .72, [0xe8c98a, 0xd9a05b, 0xc47b4a][i % 3])
+      }
+      // Tiered cake stand + till on the counter.
+      F(detail, .09, .5, .09, 0xc9a227, 1.6, 1.4, -5.9, {geo: GEO.cyl, metal: .7})
+      F(detail, 1.05, .06, 1.05, 0xf4efe2, 1.6, 1.18, -5.9, {geo: GEO.cyl, rough: .35})
+      F(detail, .78, .34, .78, 0xf2b8c6, 1.6, 1.38, -5.9, {geo: GEO.cyl, rough: .8})
+      F(detail, .8, .06, .8, 0xf4efe2, 1.6, 1.62, -5.9, {geo: GEO.cyl, rough: .35})
+      F(detail, .52, .28, .52, 0xfff6e8, 1.6, 1.79, -5.9, {geo: GEO.cyl, rough: .8})
+      F(detail, .62, .5, .55, 0x2b2f36, -5.9, 1.4, -6.0, {rough: .45, metal: .4})
+      F(detail, .5, .34, .05, material(0x0a1f14, {emissive: 0x14532d, rough: .3}),
+        -5.9, 1.72, -5.78, {rx: -.3})
+      // Bread shelves along the north-east wall.
+      F(group, 5.4, 2.6, .5, 0x6b4a35, 4.6, 1.3, -6.95,
+        {rough: .8, collide: [5.5, 2.6, .6], tag: 'prop'})
+      for (let shelfRow = 0; shelfRow < 3; shelfRow++) {
+        F(detail, 5.1, .07, .62, 0x8a6a44, 4.6, .62 + shelfRow * .78, -6.82)
+        for (let i = 0; i < 6; i++)
+          loaf(2.35 + i * .9, .82 + shelfRow * .78, -6.82, .95,
+            [0xd9a05b, 0xc47b4a, 0xe8c98a, 0xa8663a][(i + shelfRow) % 4])
+      }
+      // Deck oven on the east wall: steel body, glowing window, flue.
+      F(group, 1.7, 2.5, 3.6, 0x9aa3ad, 8.0, 1.25, -5.0,
+        {rough: .38, metal: .65, collide: [1.8, 2.5, 3.7], tag: 'prop'})
+      for (const dz of [-5.85, -4.15]) {
+        F(detail, .08, .72, 1.35, material(0x2a1408, {emissive: 0xcc5510, rough: .6}),
+          7.12, 1.55, dz)
+        F(detail, .07, .09, 1.3, darkMetal, 7.1, 2.05, dz)
+        for (let i = 0; i < 3; i++)
+          F(detail, .13, .13, .13, 0x22262e, 7.12, .82, dz - .45 + i * .45, {geo: GEO.cyl, rz: Math.PI / 2})
+      }
+      F(detail, .42, 1.9, .42, 0x8b939c, 8.35, 3.4, -5.0, {geo: GEO.cyl, metal: .6, rough: .4})
+      // Flour sacks + crates by the oven and west wall.
+      for (const [dx, dz] of [[6.7, -1.9], [7.55, -1.75], [7.1, -1.05]])
+        F(detail, .78, .62, .58, 0xe8ddc8, dx, .31, dz, {geo: GEO.sphere, rough: .96})
+      for (let i = 0; i < 3; i++)
+        F(group, 1.25, .52, .9, 0x8a6a44, -8.6, .27 + i * .54, -5.6,
+          {rough: .9, collide: i ? undefined : [1.3, 1.65, .95], tag: 'prop'})
+      // Cafe tables south, clear of the door swing.
+      for (const [dx, dz] of [[-6.2, .8], [-2.2, 1.8], [2.2, .9], [-4.2, 4.9], [.6, 5.3]]) {
+        F(group, 1.55, .09, 1.55, 0xf2e6d2, dx, .76, dz,
+          {geo: GEO.cyl, rough: .5, collide: [1.45, .85, 1.45], tag: 'prop'})
+        F(detail, .12, .72, .12, 0x6b4a35, dx, .38, dz, {geo: GEO.cyl})
+        chair(dx - 1.2, dz, Math.PI / 2, 0x7a5a3d)
+        chair(dx + 1.2, dz, -Math.PI / 2, 0x7a5a3d)
+        loaf(dx + .28, .9, dz + .18, .55)
+        F(detail, .16, .13, .16, 0xffffff, dx - .3, .87, dz - .2, {geo: GEO.cyl})
+      }
+      plant(8.35, 1.6, 1.1); art(-8.95, 2.2, Math.PI / 2, 3, 1.8, 1.25)
+      pendant(-4.5, -4.4); pendant(-1.2, -4.4); pendant(2.1, -4.4); pendant(-2, 2.6)
+    } else if (type === 'Clinic') {
+      const cross = (dx, dy, dz, s = 1, ry = 0) => {
+        const g = new T.Group()
+        g.position.set(cx + dx, baseY + dy, cz + dz); g.rotation.y = ry
+        detail.add(g)
+        const red = material(0xd92323, {rough: .5})
+        box(g, .3 * s, .95 * s, .07, red, 0, 0, 0)
+        box(g, .95 * s, .3 * s, .07, red, 0, 0, 0)
+      }
+      rug(-5.6, 1.2, 4.6, 6.4, '#cfe4e0', '#0e7490')
+      // Reception desk north-west with cross, monitor and papers.
+      counter(-4.6, -5.9, 6.2, 0x155e63)
+      cross(-4.6, .62, -5.28, .8)
+      F(detail, 1.15, .72, .06, material(0x0a1420, {rough: .25, emissive: 0x14324a}),
+        -6.2, 1.58, -6.05, {rx: -.08})
+      F(detail, .95, .04, .34, 0x22262e, -6.2, 1.18, -5.75)
+      F(detail, .7, .03, .5, 0xf4f7f5, -3.6, 1.17, -5.8, {ry: .25})
+      F(detail, .55, .1, .4, 0x9c3d38, -2.7, 1.2, -6.0, {ry: -.15})
+      chair(-6.2, -4.75, Math.PI, 0x155e63)
+      F(detail, 4.8, .85, .14, material(0xffffff, {
+        map: signTex('clinic · reception', '#0e3a42', '#a5f3fc'), rough: .6}),
+        -4.6, 3.15, -7.05)
+      cross(1.8, 3.0, -7.08, 1.15)
+      // Linked waiting chairs along the west wall.
+      F(detail, .14, .12, 5.6, darkMetal, -8.55, .42, .6)
+      for (let i = 0; i < 5; i++) {
+        const dz = -1.7 + i * 1.15
+        F(group, .62, .09, .95, i % 2 ? 0x2a9db8 : 0x1d7a94, -8.45, .52, dz,
+          {rough: .7, collide: [.7, .95, 1.0], tag: 'prop'})
+        F(detail, .09, .78, .95, i % 2 ? 0x2a9db8 : 0x1d7a94, -8.78, .95, dz, {rough: .7})
+        F(detail, .09, .48, .09, darkMetal, -8.3, .24, dz - .38, {geo: GEO.cyl})
+        F(detail, .09, .48, .09, darkMetal, -8.3, .24, dz + .38, {geo: GEO.cyl})
+      }
+      table(-4.9, 4.4, 1.5, 1.0, 0xd8e2e0); booksOn(-5.1, .83, 4.4, 3)
+      plant(-5.5, 6.5, 1.15)
+      // Exam bed north-east: frame, mattress, paper sheet, raised head.
+      F(group, 1.25, .55, 3.5, 0xb9c0c6, 5.4, .45, -4.7,
+        {rough: .4, metal: .5, collide: [1.35, 1.05, 3.6], tag: 'prop'})
+      F(detail, 1.15, .22, 3.35, 0x7fb3c8, 5.4, .84, -4.7, {rough: .85})
+      F(detail, 1.0, .05, 2.3, 0xf7fafc, 5.4, .98, -4.25, {rough: .95})
+      F(detail, 1.1, .18, 1.05, 0x9cc8da, 5.4, 1.08, -6.05, {rx: -.42, rough: .85})
+      F(detail, .78, .2, .5, 0xf4f7f5, 5.4, 1.16, -6.15, {rx: -.42, rough: .95})
+      for (const sx of [-1, 1]) for (const sz of [-1, 1])
+        F(detail, .09, .45, .09, darkMetal, 5.4 + sx * .5, .22, -4.7 + sz * 1.55,
+          {geo: GEO.cyl})
+      // Privacy curtain on a rail, pleated panels south of the bed.
+      F(detail, 4.6, .06, .06, darkMetal, 5.2, 2.72, -2.55, {geo: GEO.cyl, rz: Math.PI / 2})
+      for (let i = 0; i < 9; i++)
+        F(detail, .5, 2.25, .07, i % 2 ? 0x2a9db8 : 0x35b6cc,
+          3.15 + i * .52, 1.55, -2.55 + (i % 2 ? .09 : -.09), {rough: .94})
+      // Vitals monitor + IV stand beside the bed.
+      F(detail, .08, 1.35, .08, darkMetal, 3.9, .68, -5.9, {geo: GEO.cyl})
+      F(detail, .55, .07, .55, darkMetal, 3.9, .04, -5.9, {geo: GEO.cyl})
+      F(detail, 1.05, .78, .09, 0x141a22, 3.9, 1.72, -5.9, {rough: .35})
+      F(detail, .92, .64, .04, material(0xffffff, {map: vitalsTex(), emissive: 0xaaaaaa,
+        rough: .4}), 3.9, 1.72, -5.84)
+      F(detail, .06, 2.05, .06, 0xb9c0c6, 6.75, 1.03, -6.1, {geo: GEO.cyl, metal: .6})
+      F(detail, .62, .06, .06, 0xb9c0c6, 6.75, 2.08, -6.1, {geo: GEO.cyl, rz: Math.PI / 2})
+      F(detail, .26, .42, .1, material(0xdff2ee, {opacity: .75, rough: .3}), 6.48, 1.82, -6.1)
+      // Supply cabinets + sink counter south-east (clear of the stairs).
+      F(group, 3.6, 2.3, .55, 0xe4ecea, 2.2, 1.15, -6.95,
+        {rough: .55, collide: [3.7, 2.3, .65], tag: 'prop'})
+      for (let i = 0; i < 3; i++) {
+        F(detail, 1.05, 1.9, .05, 0xcfe0dc, 1.05 + i * 1.18, 1.2, -6.65)
+        F(detail, .2, .05, .06, darkMetal, 1.42 + i * 1.18, 1.2, -6.6)
+      }
+      cross(2.2, 2.62, -6.62, .55)
+      counter(4.9, 6.55, 3.6, 0xd8e2e0)
+      F(detail, 1.0, .1, .7, 0x9aa3ad, 4.3, 1.12, 6.55, {rough: .3, metal: .6})
+      F(detail, .07, .5, .07, 0xb9c0c6, 4.3, 1.4, 6.85, {geo: GEO.cyl, metal: .7})
+      F(detail, .07, .07, .42, 0xb9c0c6, 4.3, 1.64, 6.68, {geo: GEO.cyl, rx: Math.PI / 2})
+      // Wheelchair by the door, scale, posters, clock.
+      const wheel = (dx, dz) => {
+        F(detail, .72, .72, .72, 0x2b2f36, dx, .37, dz,
+          {geo: GEO.torus, ry: Math.PI / 2, rough: .5, metal: .4})
+        F(detail, .1, .1, .12, 0xb9c0c6, dx, .37, dz, {geo: GEO.cyl, rx: Math.PI / 2})
+      }
+      F(group, .68, .09, .62, 0x243b4a, -3.4, .55, 5.9,
+        {rough: .85, collide: [.85, 1.05, .95], tag: 'prop'})
+      F(detail, .68, .72, .09, 0x243b4a, -3.4, .95, 6.22, {rough: .85})
+      wheel(-3.78, 6.05); wheel(-3.02, 6.05)
+      for (const sx of [-1, 1]) {
+        F(detail, .07, .07, .55, darkMetal, -3.4 + sx * .36, .78, 5.95)
+        F(detail, .16, .16, .16, 0x2b2f36, -3.4 + sx * .3, .09, 5.45, {geo: GEO.sphere})
+        F(detail, .3, .05, .22, darkMetal, -3.4 + sx * .18, .14, 5.35)
+      }
+      F(detail, .62, .09, .5, 0xd8e2e0, 7.9, .06, .9, {rough: .5, metal: .3})
+      F(detail, .09, 1.5, .09, 0xb9c0c6, 7.9, .82, 1.12, {geo: GEO.cyl, metal: .6})
+      F(detail, .72, .3, .14, 0xe4ecea, 7.9, 1.68, 1.12, {rough: .5})
+      art(-8.95, -4.6, Math.PI / 2, 1, 1.6, 1.15)
+      F(detail, 1.05, 1.05, .1, 0xf4f7f5, -.6, 3.05, -7.08, {geo: GEO.cyl, rx: Math.PI / 2})
+      F(detail, .06, .42, .05, 0x141a22, -.6, 3.18, -7.0)
+      F(detail, .34, .06, .05, 0x141a22, -.46, 3.05, -7.0)
+      pendant(-4.6, -3.2); pendant(2.5, .6); pendant(-5.4, 3.4)
+    } else if (type === 'Arcade') {
+      const cabinet = (dx, dz, ry, i) => {
+        const g = new T.Group()
+        g.position.set(cx + dx, baseY, cz + dz); g.rotation.y = ry
+        group.add(g)
+        const body = [0x2a1a4a, 0x4a1030, 0x0f2f4a, 0x3a2408][i % 4]
+        box(g, 1.08, 1.92, .88, body, 0, .96, 0, {rough: .55})
+        box(g, .92, .78, .07, material(0xffffff, {map: screenTex(i),
+          emissive: 0xaaaaaa, rough: .35}), 0, 1.38, .42, {rx: -.16})
+        box(g, 1.0, .3, .08, material([0xe879f9, 0x22d3ee, 0xfacc15, 0x4ade80][i % 4],
+          {emissive: [0x86198f, 0x155e75, 0x854d0e, 0x14532d][i % 4], rough: .5}),
+          0, 1.94, .4)
+        box(g, 1.0, .09, .42, 0x14101f, 0, .88, .52, {rx: .28, rough: .6})
+        box(g, .05, .3, .05, darkMetal, -.28, 1.05, .58, {rz: .18})
+        box(g, .13, .13, .13, 0xe01b2f, -.33, 1.22, .58, {geo: GEO.sphere, rough: .35})
+        for (let b = 0; b < 3; b++)
+          box(g, .11, .06, .11, [0xfacc15, 0x22d3ee, 0xf472b6][b],
+            .08 + b * .2, .97, .6, {geo: GEO.cyl, rough: .4})
+        box(g, .5, .62, .05, 0x1c1826, 0, .42, .45, {rough: .5, metal: .3})
+        box(g, .07, .16, .04, 0xc9a227, -.13, .5, .48, {metal: .7, rough: .35})
+        box(g, .07, .16, .04, 0xc9a227, .13, .5, .48, {metal: .7, rough: .35})
+        const swap = Math.abs(Math.sin(ry)) > .5
+        solid(cx + dx, baseY + .96, cz + dz, swap ? 1.0 : 1.18, 1.95,
+          swap ? 1.18 : 1.0, 'prop')
+      }
+      // North row facing in, west row, centre back-to-back pair row.
+      for (let i = 0; i < 5; i++) cabinet(-6.6 + i * 1.72, -6.75, 0, i)
+      for (let i = 0; i < 3; i++) cabinet(-8.75, -2.6 + i * 1.85, Math.PI / 2, i + 5)
+      for (let i = 0; i < 3; i++) {
+        cabinet(-3.4 + i * 1.72, -.4, 0, i + 8)
+        cabinet(-3.4 + i * 1.72, -1.55, Math.PI, i + 11)
+      }
+      for (const dx of [-3.4, -1.68, .04])
+        F(detail, .55, .62, .55, 0x4a1030, dx, .31, .75, {geo: GEO.cyl, rough: .8})
+      F(detail, 6.8, 1.35, .16, material(0xffffff, {map: neonTex('PLAY!', '#22d3ee'),
+        emissive: 0xdddddd, rough: .5}), -3.2, 3.35, -7.05)
+      // Pinball east: slanted glass playfield + backbox.
+      F(group, 1.15, .72, 2.3, 0x2a1a4a, 5.7, .62, -4.6,
+        {rough: .55, collide: [1.25, 1.15, 2.4], tag: 'prop'})
+      F(detail, 1.02, .08, 2.05, material(0xffffff, {map: screenTex(2),
+        emissive: 0x999999, rough: .3}), 5.7, 1.06, -4.6, {rx: .1})
+      F(detail, 1.08, .06, 2.1, glassMat, 5.7, 1.16, -4.6, {rx: .1})
+      F(group, 1.15, 1.05, .28, 0x1c1030, 5.7, 1.62, -5.85, {rough: .55})
+      F(detail, .95, .82, .05, material(0xffffff, {map: screenTex(1),
+        emissive: 0xaaaaaa, rough: .4}), 5.7, 1.64, -5.69)
+      for (const sx of [-1, 1]) for (const sz of [-1, 1])
+        F(detail, .08, .62, .08, darkMetal, 5.7 + sx * .46, .31, -4.6 + sz * .98,
+          {geo: GEO.cyl})
+      // Claw machine south-east: glass tank of plush, gantry + claw.
+      F(group, 1.7, .85, 1.35, 0xc026d3, 5.1, .43, 4.9,
+        {rough: .5, collide: [1.8, 2.3, 1.45], tag: 'prop'})
+      F(detail, 1.6, 1.25, 1.25, glassMat, 5.1, 1.52, 4.9)
+      F(detail, 1.78, .22, 1.43, 0x86198f, 5.1, 2.26, 4.9, {rough: .5})
+      F(detail, 1.5, .3, .07, material(0xfacc15, {emissive: 0x854d0e, rough: .5}),
+        5.1, 2.26, 5.62)
+      for (let i = 0; i < 14; i++)
+        F(detail, .34, .34, .34, [0xf472b6, 0x22d3ee, 0xfacc15, 0x4ade80, 0xa78bfa][i % 5],
+          4.55 + (i % 4) * .38, 1.02 + Math.floor(i / 8) * .3, 4.55 + (i % 3) * .36,
+          {geo: GEO.sphere, rough: .95})
+      F(detail, 1.4, .07, .07, darkMetal, 5.1, 2.08, 4.9)
+      F(detail, .07, .34, .07, darkMetal, 4.85, 1.9, 4.9, {geo: GEO.cyl})
+      for (let i = 0; i < 3; i++)
+        F(detail, .05, .3, .05, 0xb9c0c6, 4.85 + (i - 1) * .13, 1.62, 4.9,
+          {rz: (i - 1) * .5, metal: .7})
+      F(detail, .62, .4, .06, 0x1c1826, 4.75, .48, 5.6)
+      F(detail, .13, .13, .13, 0xe01b2f, 5.55, .98, 5.62, {geo: GEO.sphere, rough: .35})
+      // Air-hockey table centre-south + token machine + prize shelf.
+      F(group, 3.4, .78, 1.9, 0x1d4ed8, -2.6, .48, 4.3,
+        {rough: .55, collide: [3.5, 1.0, 2.0], tag: 'prop'})
+      F(detail, 3.15, .07, 1.65, 0xf4f7f5, -2.6, .9, 4.3, {rough: .3})
+      F(detail, .07, .03, 1.65, 0xe01b2f, -2.6, .95, 4.3)
+      F(detail, .85, .04, .85, 0x38bdf8, -2.6, .95, 4.3, {geo: GEO.cyl, rough: .5})
+      for (const dx of [-3.9, -1.3])
+        F(detail, .34, .12, .34, 0xe01b2f, dx, .99, 4.3, {geo: GEO.cyl, rough: .45})
+      F(group, .95, 1.9, .6, 0x854d0e, 2.9, .95, 6.75,
+        {rough: .5, metal: .35, collide: [1.05, 1.9, .7], tag: 'prop'})
+      F(detail, .7, .5, .06, material(0xfacc15, {emissive: 0x854d0e, rough: .5}),
+        2.9, 1.55, 6.43)
+      shelf(3.4, -6.9, 0, 3.6)
+      for (let i = 0; i < 5; i++)
+        F(detail, .42, .42, .42, [0xf472b6, 0x4ade80, 0x22d3ee, 0xfacc15, 0xa78bfa][i],
+          2.1 + i * .68, 2.95, -6.78, {geo: GEO.sphere, rough: .95})
+      plant(8.35, 1.8, 1.0)
+      pendant(-3.2, 2.2); pendant(2.8, -2.6)
+    } else if (type === 'Hotel') {
+      const brass = material(0xc9a227, {rough: .32, metal: .75})
+      const darkWood = material(0x3b2a1c, {rough: .55})
+      rug(0, .6, 10.5, 7.6, '#6d1420', '#c9a227')
+      // Reception desk + key rack + clock + sign on the north wall.
+      counter(-.6, -6.0, 9.6, 0x3b2a1c)
+      F(detail, 9.7, .12, .1, brass, -.6, .98, -5.4)
+      F(detail, .3, .14, .3, brass, -2.6, 1.22, -5.85, {geo: GEO.sphere})
+      F(detail, .8, .06, .58, 0x6d1420, -.4, 1.18, -5.9, {ry: .18, rough: .8})
+      for (const dx of [-4.4, 3.2]) {
+        F(detail, .07, .5, .07, brass, dx, 1.4, -6.1, {geo: GEO.cyl})
+        F(detail, .48, .3, .48, material(0x2e6b3e, {emissive: 0x1d4d2a, rough: .7}),
+          dx, 1.78, -6.1, {geo: GEO.cone})
+      }
+      F(group, 7.6, 2.0, .18, darkWood, -1.2, 2.35, -7.08,
+        {collide: [7.7, 2.0, .3], tag: 'prop'})
+      for (let row = 0; row < 4; row++) for (let col = 0; col < 12; col++) {
+        const dx = -4.55 + col * .61, dy = 1.68 + row * .44
+        F(detail, .34, .3, .05, 0x54382a, dx, dy, -6.96)
+        if ((row * 7 + col * 3) % 4) {
+          F(detail, .05, .16, .04, brass, dx, dy - .05, -6.92)
+          F(detail, .14, .1, .03, 0x6d1420, dx, dy - .18, -6.92)
+        }
+      }
+      F(detail, 1.15, 1.15, .1, 0xf2e6d2, 4.6, 2.9, -7.08, {geo: GEO.cyl, rx: Math.PI / 2})
+      F(detail, .07, .45, .05, 0x241a10, 4.6, 3.05, -7.0)
+      F(detail, .36, .07, .05, 0x241a10, 4.78, 2.9, -7.0)
+      F(detail, 4.6, .62, .14, material(0xffffff, {
+        map: signTex('reception', '#3b2d1e', '#f5d67b'), rough: .6}), -.6, 3.72, -7.05)
+      // Marble columns with brass collars.
+      for (const dx of [-5.6, 5.6]) for (const dz of [-1.6, 2.8]) {
+        F(group, .78, H - .5, .78, pbrMaterial('marble', 2, 3, {tint: 0xf2e6d2, rough: .4}),
+          dx, (H - .5) / 2, dz, {geo: GEO.cyl, collide: [.85, H - .5, .85], tag: 'prop'})
+        F(detail, .95, .22, .95, brass, dx, .14, dz, {geo: GEO.cyl})
+        F(detail, .95, .22, .95, brass, dx, H - .72, dz, {geo: GEO.cyl})
+      }
+      // Lounge west: sofa, armchairs, coffee table, floor lamp.
+      sofa(-6.9, .4, Math.PI / 2, 0x5b2333)
+      const armchair = (dx, dz, ry) => {
+        const g = new T.Group()
+        g.position.set(cx + dx, baseY, cz + dz); g.rotation.y = ry
+        group.add(g)
+        box(g, 1.25, .55, 1.1, 0x3a6b54, 0, .42, 0, {rough: .92})
+        box(g, 1.25, .9, .3, 0x3a6b54, 0, .88, -.45, {rough: .92})
+        for (const sx of [-1, 1])
+          box(g, .3, .4, 1.1, 0x3a6b54, sx * .55, .82, 0, {rough: .92})
+        box(g, .8, .16, .85, 0x4a7d64, 0, .76, .05, {rough: .95})
+        const swap = Math.abs(Math.sin(ry)) > .5
+        solid(cx + dx, baseY + .55, cz + dz, swap ? 1.2 : 1.35, 1.1,
+          swap ? 1.35 : 1.2, 'prop')
+      }
+      armchair(-3.1, -1.5, -Math.PI / 2 + .3)
+      armchair(-3.1, 2.3, -Math.PI / 2 - .3)
+      table(-5.0, .4, 1.15, 2.3, 0x3b2a1c); booksOn(-5.0, .83, .1, 3)
+      floorLamp(-8.35, -2.2); plant(-8.3, 3.6, 1.25)
+      // Grand piano east with propped lid, keys and bench.
+      F(group, 2.15, .62, 3.1, 0x111114, 5.5, .78, .9,
+        {rough: .22, metal: .25, collide: [2.3, 1.15, 3.25], tag: 'prop'})
+      F(detail, 2.05, .07, 2.9, 0x1c1c20, 5.95, 1.42, .9, {rz: -.42, rough: .22, metal: .25})
+      F(detail, .06, 1.05, .06, darkWood, 6.35, .95, .2, {rz: .5})
+      F(detail, 1.75, .09, .42, 0xf7f2e4, 5.5, .92, 2.62, {rough: .4})
+      for (let i = 0; i < 14; i++)
+        F(detail, .055, .05, .24, 0x111114, 4.78 + i * .115, .98, 2.56)
+      for (const [dx, dz] of [[4.7, -.35], [6.3, -.35], [5.5, 2.35]])
+        F(detail, .16, .62, .16, 0x111114, dx, .31, dz, {geo: GEO.cyl})
+      F(group, 1.5, .14, .5, 0x111114, 5.5, .56, 3.45,
+        {rough: .4, collide: [1.55, .65, .55], tag: 'prop'})
+      for (const sx of [-1, 1])
+        F(detail, .1, .5, .1, 0x111114, 5.5 + sx * .62, .25, 3.45, {geo: GEO.cyl})
+      // Luggage cart by the door: brass frame, stacked suitcases.
+      F(group, 1.5, .14, .95, 0x6d1420, -4.4, .32, 5.7,
+        {rough: .8, collide: [1.6, 1.5, 1.05], tag: 'prop'})
+      for (const sx of [-1, 1]) {
+        F(detail, .08, 1.85, .08, brass, -4.4 + sx * .68, 1.2, 5.7, {geo: GEO.cyl})
+        F(detail, .3, .3, .12, 0x22262e, -4.4 + sx * .6, .16, 5.7,
+          {geo: GEO.cyl, rx: Math.PI / 2})
+      }
+      F(detail, 1.44, 1.44, .08, brass, -4.4, 2.12, 5.7, {geo: GEO.torus})
+      const suitcase = (dx, dy, dz, colour, ry = 0) => {
+        F(detail, 1.05, .62, .34, colour, dx, dy, dz, {ry, rough: .75})
+        F(detail, 1.07, .1, .36, 0x3b2a1c, dx, dy, dz, {ry, rough: .8})
+        F(detail, .34, .07, .08, 0x3b2a1c, dx, dy + .36, dz, {ry})
+      }
+      suitcase(-4.4, .72, 5.7, 0x7a4a2e)
+      suitcase(-4.35, 1.36, 5.72, 0x335270, .12)
+      suitcase(3.9, .34, -4.6, 0x5b2333, -.2)
+      suitcase(3.95, .34, -3.7, 0x2e4a3e, .15)
+      // Rope queue in front of reception.
+      for (const dx of [-3.4, -.6, 2.2]) {
+        F(detail, .09, .95, .09, brass, dx, .48, -3.9, {geo: GEO.cyl})
+        F(detail, .17, .17, .17, brass, dx, 1.0, -3.9, {geo: GEO.sphere})
+        F(detail, .42, .06, .42, brass, dx, .03, -3.9, {geo: GEO.cyl})
+      }
+      for (const dx of [-2.0, .8])
+        F(detail, 2.75, .07, .07, 0x8a1420, dx, .82, -3.9, {rough: .95})
+      // Chandeliers: brass rings of bulbs on chains.
+      for (const [dx, dz, r] of [[0, .6, 1.55], [-.6, -4.2, 1.1]]) {
+        F(detail, .05, .85, .05, brass, dx, H - .55, dz, {geo: GEO.cyl})
+        F(detail, r * 2, r * 2, r * .7, brass, dx, H - 1.05, dz,
+          {geo: GEO.torusThin, rx: Math.PI / 2})
+        for (let i = 0; i < 10; i++) {
+          const a = i / 10 * Math.PI * 2
+          F(detail, .14, .2, .14, bulbMat, dx + Math.cos(a) * r * .94, H - .92,
+            dz + Math.sin(a) * r * .94, {geo: GEO.sphere})
+        }
+      }
+      // Grandfather clock + concierge desk + palms.
+      F(group, .85, 2.9, .5, darkWood, -8.85, 1.45, -4.6,
+        {collide: [.95, 2.9, .6], tag: 'prop'})
+      F(detail, .62, .62, .06, 0xf2e6d2, -8.85, 2.42, -4.32, {geo: GEO.cyl, rx: Math.PI / 2})
+      F(detail, .4, 1.15, .05, glassMat, -8.85, 1.25, -4.32)
+      F(detail, .05, .85, .04, brass, -8.85, 1.35, -4.36)
+      F(detail, .2, .2, .05, brass, -8.85, .92, -4.36, {geo: GEO.cyl, rx: Math.PI / 2})
+      counter(4.9, 6.45, 2.9, 0x3b2a1c)
+      F(detail, 1.9, .5, .12, material(0xffffff, {
+        map: signTex('concierge', '#3b2d1e', '#f5d67b'), rough: .6}), 4.9, 2.35, 6.95)
+      plant(8.35, 5.9, 1.3); plant(-5.5, 6.4, 1.15)
+      art(8.95, -3.4, -Math.PI / 2, 0, 2.0, 1.4)
     } else { // Gym
       F(detail, 13, .05, 9.5, material(0x2c3138, {rough: .96}), -.5, .03, .4)
       for (let i = 0; i < 4; i++)
@@ -719,7 +1265,7 @@ export function createInteriors(ctx, {motor, respawn}) {
     S(.35, 3.9, 5.2, brickSide, sx - 3.5, 1.95, sz, {collide: true})          // back
     for (const side of [-1, 1])
       S(7.2, 3.9, .35, brick, sx, 1.95, sz + side * 2.6, {collide: true})    // sides
-    S(7.7, .35, 5.9, darkMetal, sx, 4.05, sz, {collide: true})               // roof slab
+    S(7.7, .35, 5.9, roofMat, sx, 4.05, sz, {collide: true})                 // roof slab
     S(7.9, .22, 6.1, trimMat, sx, 3.82, sz)                                  // fascia band
     // Glazed front (+x) with a door gap at z +0.5..+2.1.
     S(.3, .75, 3.1, brickSide, sx + 3.5, .55, sz - 1.05, {collide: true})
@@ -772,7 +1318,13 @@ export function createInteriors(ctx, {motor, respawn}) {
     streetGroup.add(shopLight)
 
     // ---- two residents wandering the furnished interior -------------
-    const waypoints = [[-4.2, .4], [-.5, 2.6], [3.4, -.6], [0, -3.4], [-5.8, 3.2], [4.6, 3.4]]
+    // Wander points kept clear of each type's furniture.
+    const waypoints = {
+      Bakery: [[-3.6, -3.2], [.8, -3.4], [4.8, -2.6], [-4.4, 3.2], [1.8, 3.6], [5.6, 1.2]],
+      Clinic: [[-4.6, -3.6], [-5.8, .8], [-1.5, -1.2], [1.2, 2.4], [-2.8, 4.2], [3.4, -1.4]],
+      Arcade: [[-3.2, 1.9], [.6, 2.2], [3.6, .4], [-6.4, 3.4], [1.4, -3.6], [-5.6, -4.2]],
+      Hotel: [[-.6, -2.6], [2.6, 1.2], [-1.8, 3.8], [3.2, 4.6], [-4.6, -3.0], [.4, -.6]]
+    }[type] ?? [[-4.2, .4], [-.5, 2.6], [3.4, -.6], [0, -3.4], [-5.8, 3.2], [4.6, 3.4]]
     const npcs = [0, 1].map(k => {
       const fig = makeFigure({detailed: !ctx.low, seed: 101 + index * 37 + k * 613})
       fig.group.position.set(cx + waypoints[k * 3][0], baseY, cz + waypoints[k * 3][1])
@@ -787,7 +1339,8 @@ export function createInteriors(ctx, {motor, respawn}) {
     mergeStatic(streetDetail)
     mergeStatic(streetGroup, new Set([streetDetail, shopLight]))
     ctx.scene.add(group, far, streetGroup)
-    buildings.push({type, group, detail, far, streetGroup, streetDetail, colliders, panes,
+    buildings.push({type, role: INTERIOR_ROLES[type], group, detail, far, streetGroup,
+      streetDetail, colliders, panes,
       light, shopLight, centre: {x: cx, z: cz}, floorY, W, D, lift, street, beacon,
       npcs, npc: npcs[0], waypoints})
   })
@@ -808,16 +1361,26 @@ export function createInteriors(ctx, {motor, respawn}) {
   const angleLerp = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t
   function step(dt, player, action, input, lamp = 0) {
     elapsed += dt; liftCooldown -= dt
+    // Quality governor sheds interior radius too, not just pixels.
+    const lod = ctx.quality?.detail ?? 1
     for (const b of buildings) {
       const roofDist = Math.hypot(player.x - b.centre.x, player.y - b.floorY,
         player.z - b.centre.z)
       const streetDist = Math.hypot(player.x - b.street.x, player.y - 2, player.z - b.street.z)
-      b.group.visible = roofDist < INTERIOR_LOD.building
-      b.detail.visible = roofDist < INTERIOR_LOD.detail
-      b.streetGroup.visible = streetDist < INTERIOR_LOD.street
-      b.streetDetail.visible = streetDist < INTERIOR_LOD.streetDetail
-      b.light.intensity = roofDist < INTERIOR_LOD.light ? 14 + 46 * lamp : 0
-      b.shopLight.intensity = streetDist < 60 ? 8 + 26 * lamp : 0
+      b.group.visible = roofDist < INTERIOR_LOD.building*lod
+      // Beacon/sign would fill the interior view close up, and are
+      // pointless across the city.
+      b.far.visible = roofDist > 28 && roofDist < 650
+      b.detail.visible = roofDist < INTERIOR_LOD.detail*lod
+      b.streetGroup.visible = streetDist < INTERIOR_LOD.street*lod
+      b.streetDetail.visible = streetDist < INTERIOR_LOD.streetDetail*lod
+      // Lights are visibility-culled, not just dimmed: a visible
+      // PointLight at intensity 0 still costs every standard-material
+      // fragment in the scene, and ten buildings carried twenty.
+      b.light.visible = roofDist < INTERIOR_LOD.light
+      b.light.intensity = b.light.visible ? 14 + 46 * lamp : 0
+      b.shopLight.visible = streetDist < 60
+      b.shopLight.intensity = b.shopLight.visible ? 8 + 26 * lamp : 0
       b.beacon.material.opacity = .10 + .08 * Math.sin(elapsed * 2.4)
       // Residents: wander between waypoints, idle and look about.
       if (roofDist < INTERIOR_LOD.npcUpdate) for (const npc of b.npcs) {
@@ -875,11 +1438,16 @@ export function createInteriors(ctx, {motor, respawn}) {
       if (s.life <= 0) { ctx.scene.remove(s.mesh); shards.splice(i, 1) }
     }
   }
-  function shapes() {
+  function shapes(player) {
     const out = []
-    for (const b of buildings)
+    for (const b of buildings) {
+      // Distance-filter like the subway: 516 colliders through every
+      // physics update was pure overhead across the city.
+      if (player && Math.hypot(b.centre.x-player.x,b.centre.z-player.z) > 220 &&
+          Math.hypot(b.street.x-player.x,b.street.z-player.z) > 220) continue
       for (const c of b.colliders)
         if (!(c.tag === 'glass' && b.panes.some(p => p.collider === c && p.broken))) out.push(c)
+    }
     return out
   }
   return {step, shapes, buildings}

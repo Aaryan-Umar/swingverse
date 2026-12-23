@@ -81,8 +81,8 @@ export function dressTile(t,bands,{street = -19.2,low = false,heightAt,suppresse
     const clear = (x,z,r) => footprints.clear(x,z,r)
     const own = streetPlan(plan,bounds)
     const edges = faces(plan,bounds,own.segments)
-    lampFaces(plan,edges,street,stream(1),out,{clear,shapes})
-    signalJunctions(own.junctions,street,stream(2),out,{clear,shapes})
+    lampFaces(plan,edges,street,stream(1),out,{clear,shapes,bounds,segments:own.segments})
+    signalJunctions(own.junctions,street,stream(2),out,{clear,shapes,reference:own.nearby})
     streetMetal(plan,edges,own.junctions,street+LIFT,stream(15),out,{clear})
     pavements(plan,edges,street+KERB,out,{shapes})
   }

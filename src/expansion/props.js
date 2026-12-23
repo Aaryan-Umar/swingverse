@@ -28,7 +28,10 @@ export function propCounts(settings,low=false) {
     busStops:cap(4*people),
     parked:cap(10*traffic),
     coneClusters:cap(5*traffic),
-    lamps:cap(14),
+    // The native cities already light every street; these are the
+    // varied extras, and at 14 pooled around the player they doubled
+    // the lamp density on top of the native rows.
+    lamps:cap(8),
     pigeonFlocks:cap(3*people),
     birds:cap(7*people),
     crosswalks:6
@@ -796,6 +799,10 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
   }
 
   function addCrosswalk(x,y,z,yaw,length) {
+    // One zebra a crossing: repeated calls for the same junction
+    // stacked stripes on stripes.
+    if (pools.crosswalks.some(c => c.placed &&
+        Math.hypot(c.group.position.x-x,c.group.position.z-z) < 12)) return
     const item = pools.crosswalks.find(c => !c.placed) ||
       pools.crosswalks[0]
     if (!item) return
@@ -814,6 +821,13 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
       coneClusters:'cones',lamps:'lamp',pigeonFlocks:'pigeons'}[item.kind]
     const spot = place(kind,player)
     if (!spot) { item.retry = rand(.8,2.2); return }
+    // Prop lamps keep their distance from each other: placement only
+    // validates the pavement, so without this the pool clustered on
+    // the nearest kerbs and doubled the native lamp rows.
+    if (item.kind === 'lamps' && pools.lamps.some(o => o !== item && o.placed &&
+        Math.hypot(o.group.position.x-spot.x,o.group.position.z-spot.z) < 30)) {
+      item.retry = rand(.8,2.2); return
+    }
     item.placed = true
     item.spot = spot
     if (item.kind === 'pigeonFlocks') {
@@ -842,9 +856,12 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
       w.group.scale.setScalar(w.spec.height/1.72)
       const dist = Math.hypot(w.group.position.x-player.x,
         w.group.position.z-player.z)
-      const showDetail = dist < 75
+      const showDetail = dist < 42
       if (showDetail !== w.detailShown) {
         w.detailShown = showDetail
+        // Swap the skinned body geometry too, not just accessories:
+        // waiters otherwise stayed at full detail forever.
+        w.setDetail?.(showDetail)
         for (const m of w.detailParts || []) m.visible = showDetail
       }
       const watching = dist < 20

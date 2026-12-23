@@ -58,6 +58,11 @@ export function firmament(ctx,sky){
         }
         return v;
       }
+      // Two octaves for the thin cirrus: it is a faint wash, and the
+      // full fbm cost 32 hashes on every sky pixel even when clear.
+      float cirrusFbm(vec3 p){
+        return .62*cloudNoise(p)+.38*cloudNoise(p*2.13+vec3(11.7,3.1,7.9));
+      }
       vec3 twilight(vec3 d,float h) {
         if(h<.074)return vec3(0.);
         vec3 field=d*148.;
@@ -177,9 +182,12 @@ export function firmament(ctx,sky){
           // layer rides above the deck even when it is clear.
           float cover=clamp(storm.y,0.,1.);
           float rainAmt=clamp(weather.x,0.,1.);
-          float cirrus=cloudFbm(ray*vec3(1.6,9.,1.6)+vec3(time*.0022,0.,time*.0009));
-          float cirrusAmt=smoothstep(.58,.92,cirrus)*(.10+.30*cover)
-            *smoothstep(.015,.14,up)*(1.-nightAmt*.8);
+          float cirrusAmt=0.;
+          if(up>.01&&nightAmt<.92){
+            float cirrus=cirrusFbm(ray*vec3(1.6,9.,1.6)+vec3(time*.0022,0.,time*.0009));
+            cirrusAmt=smoothstep(.52,.86,cirrus)*(.10+.30*cover)
+              *smoothstep(.015,.14,up)*(1.-nightAmt*.8);
+          }
           physical=mix(physical,mix(vec3(.85,.55,.48),vec3(.92,.94,.97),dayAmt),
             clamp(cirrusAmt,0.,.55)*(1.-rainAmt*.7));
           if(cover>.01){

@@ -1,5 +1,6 @@
 import { minimap } from './minimap.js'
 import { cityName } from '../../map.js'
+import { getWaypoint,setWaypoint } from '../../map-places.js'
 import { Vector3 } from 'three'
 
 const style = `
@@ -461,7 +462,20 @@ export function hud(blocks,water,north) {
     map.canvas.hidden=!shows
     root.classList.toggle('mapped',shows)
     if (shows) map.draw(run,camera,t,!run.roaming && (state==='ready' || state==='run'),others)
-    if (!racing) { guide(camera,state==='ready' ? course[mark] : null,run.motor,state==='ready'); return }
+    if (!racing) {
+      // Free roam: guide to the building/subway picked on the big
+      // map, clearing on arrival.
+      let target = state==='ready' ? course[mark] : null
+      const wp = !target && run.roaming ? getWaypoint() : null
+      if (wp && run.motor) {
+        const d = Math.hypot(wp.x-run.motor.position.x,
+          wp.z-run.motor.position.z)
+        if (d < 12) setWaypoint(null)
+        else target = {point:new Vector3(wp.x,wp.y??0,wp.z),r:3}
+      }
+      guide(camera,target,run.motor,state==='ready')
+      return
+    }
     const done=state==='done'
     text(leg,done ? (run.record?'New best':'Finish') : (legs.find(l=>l.end>=mark)||legs.at(-1)).name)
     text(total,mark+' / '+course.length)

@@ -7,6 +7,8 @@ import {createStreetLife} from './streetlife.js'
 import {createParkour} from './parkour.js'
 import {createInteriors} from './interiors.js'
 import {createSubway} from './subway.js'
+import {createLandmarks,SUNSET_LANDMARKS} from './landmarks.js'
+import {setMapPlaces} from '../map-places.js'
 
 // Free-roam expansion systems that sit beside the motor rather than inside
 // it: health/damage/death, the helicopter, weather, day/night,
@@ -29,6 +31,20 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
   const interiors = createInteriors(ctx,{motor,respawn})
   const subway = createSubway(ctx,{motor,settings,
     hurt:(amount,kind) => hurt(amount,kind),kill:kind => kill(kind)})
+  const landmarks = createLandmarks(ctx,{motor})
+  // Mark explorable buildings (at their street lift) and subway
+  // entrances on the minimap and big map, so they are easy to travel
+  // to; the atlas pick-to-travel does the moving.
+  const places = [
+    ...interiors.buildings.map(b => ({name:b.type,kind:'building',
+      x:b.street.x,y:0,z:b.street.z})),
+    ...subway.entrances.map(e => ({
+      name:e.kind === 'station' ? e.name+' station' : 'Emergency exit',
+      kind:e.kind === 'station' ? 'subway' : 'exit',x:e.x,y:-19.05,z:e.z})),
+    ...(ctx.island ? [] : SUNSET_LANDMARKS.map(l => ({
+      name:l.name,kind:'landmark',x:l.x,y:0,z:l.z})))
+  ]
+  setMapPlaces(places)
   let lastInput = {}
   const freeRoam = () => !routes || routes.state === 'idle'
   // Native traffic only — no expansion cars. Sunset's fleet positions
@@ -41,7 +57,7 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
   ctx.movers = (t,p) => [
     ...streetLife.offsetNativeCars(
       moversBefore ? moversBefore(t,p) : [],t,freeRoam() ? p : null),
-    ...helicopter.shapes(t),...interiors.shapes(),...subway.shapes(p)]
+    ...helicopter.shapes(t),...interiors.shapes(p),...subway.shapes(p)]
   ctx.swingAnchor = (origin,aim) => freeRoam() ? helicopter.swingAnchor(origin,aim) : null
 
   // HUD: health bar, damage vignette and a little blood on death/rotor.
@@ -189,6 +205,7 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
     streetLife.step(dt,p,action)
     interiors.step(dt,p,action,lastInput,atmosphere.current.lamp)
     if (freeRoam()) subway.step(dt,p,action)
+    landmarks.step(dt,p,atmosphere.current.lamp)
     health.step(dt)
     if (health.dead && settings.health && freeRoam()) {
       deadFor += dt
@@ -209,7 +226,7 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
   }
 
   const frame = () => { const a = atmosphere.frame(ctx.camera); parkour.frame(); return a }
-  const api = {settings,health,helicopter,atmosphere,streetLife,parkour,interiors,subway,before,after,frame,freeRoam,
+  const api = {settings,health,helicopter,atmosphere,streetLife,parkour,interiors,subway,places,before,after,frame,freeRoam,
     hurt,kill,revive,lights:{hemi,sunLight}}
   ctx.expansion = api
   return api

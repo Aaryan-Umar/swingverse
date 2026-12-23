@@ -779,6 +779,7 @@ export function createHelicopter(ctx) {
       state.position.z+cos*ahead-sin*lateral)
     spot.position.copy(tmpA)
     spot.target.position.copy(tmpB)
+    spot.visible = lamp > .02
     spot.intensity = lamp*9500
     searchLens.material.color.setHex(lamp > .05 ? 0xfff6da : 0x8a8f98)
     const beamDir = tmpC.subVectors(tmpB,tmpA)

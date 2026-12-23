@@ -2,8 +2,8 @@ import * as T from 'three'
 import {densityScale} from './settings.js'
 import {nativeReaction,desiredSpeed,stepHeldCar,newHeldCar,densityKeep,
   carSize,STOP_GAP} from '../island/traffic/react.js'
-import {createStreetProps,propCounts,envTexture,contactShadow,
-  suitNormal} from './props.js'
+import {createStreetProps,propCounts} from './props.js'
+import {makeFigure,poseFigure,figureSpec} from './npc-figure.js'
 
 export {propCounts}
 
@@ -116,271 +116,17 @@ export function heliReaction({dist,personality=0}) {
 const rand = (a,b) => a+Math.random()*(b-a)
 const pick = list => list[Math.floor(Math.random()*list.length)]
 const clamp = (v,a,b) => Math.min(b,Math.max(a,v))
-// Muted, lived-in clothing palette (the old one was toy-bright).
-const topColours = [0x3a4552,0x6e2a30,0x2c4a3a,0x6b4a2f,0x2a435f,0x463a5c,
-  0x2a5a5e,0x8a4a2a,0xd8d5cc,0x22262c,0x9a6a34,0x39584a,0x7d3350,0x33507d,
-  0xb08a3e,0x4a7d9c,0xa85a74,0x6d7d3a,0x8c8c84,0x54443a]
-const bottomColours = [0x2a3038,0x1c1f24,0x3d434c,0x2c3e57,0x4a453e,
-  0x2e2a26,0x6b4a2f,0x5c3a28,0x3d4a2e,0x6e6a60]
-
-// Shared geometries/materials: ~38 people must not mean hundreds of
-// unique geometries. Every part is a unit shape scaled per mesh, and
-// materials are cached by colour/finish, so variety is free.
-const unitBox = new T.BoxGeometry(1,1,1)
-const unitSphere = new T.SphereGeometry(1,16,12)
-const unitCyl = new T.CylinderGeometry(1,1,1,14)
-// Tapered variants: shoulders/waist and limb taper are most of what
-// separates a person from a stack of primitives.
-const torsoGeo = new T.CylinderGeometry(1,.79,1,16)
-const thighGeo = new T.CylinderGeometry(1,.76,1,12)
-const shinGeo = new T.CylinderGeometry(1,.68,1,12)
-const armGeo = new T.CylinderGeometry(1,.78,1,12)
-const matCache = new Map()
-function mat(color,roughness=.6,metalness=0) {
-  const key = `${color}/${roughness}/${metalness}`
-  if (!matCache.has(key)) {
-    const m = new T.MeshStandardMaterial({color,roughness,metalness,
-      envMap:envTexture(),envMapIntensity:metalness > .25 ? .9 : .32})
-    // Cloth/hair get the CC0 ambientCG Fabric085 weave normal shared
-    // with the suits (see ASSET-LICENCES.md); skin stays smooth.
-    const fabric = roughness >= .78 ? suitNormal('fabric') : null
-    if (fabric) {
-      m.normalMap = fabric
-      m.normalScale = new T.Vector2(.2,.2)
-    }
-    matCache.set(key,m)
-  }
-  return matCache.get(key)
-}
-// NOTE scale semantics: box parts take full width/height/depth, but
-// sphere/cylinder parts take RADII (diameter = 2*scale). The old
-// people passed diameters to cylinders/spheres, giving 0.88 m torsos
-// and 0.41 m heads; every dimension below is a real measurement.
-function part(geo,w,h,d,color,x=0,y=0,z=0,roughness=.6,metalness=0) {
-  const m = new T.Mesh(geo,mat(color,roughness,metalness))
-  m.scale.set(w,h,d); m.position.set(x,y,z); return m
+// Pedestrian appearance + figure: the shared skinned MPFB figure in
+// npc-figure.js (real proportions/face/hair, clothing shader, merged
+// accessories, hi/low LOD). personSpec/makePerson keep their old
+// signatures for props.js waiters and tests.
+export {HAIR_STYLES} from './npc-figure.js'
+export const personSpec = rolls => figureSpec(rolls)
+let personSeed = 1
+export function makePerson(detailed = true) {
+  return makeFigure({detailed, seed: personSeed++ * 7919 + 13})
 }
 
-// A pedestrian's appearance as data: human proportions and variety
-// (height/build, skin, hair style/colour, clothing layers, dress/shorts,
-// hat/glasses/beard/bag/backpack) chosen from seeded rolls so it is
-// unit-testable and every civilian reads as a person, not a capsule.
-const skinTones = [0x5c3a21,0x8d5524,0xa0663a,0xc68642,0xe0ac69,0xf1c27d,0xffdbac]
-const hairColours = [0x111111,0x2a1a12,0x3b2314,0x6b4423,0x9a6b3f,0xc9a86a,
-  0xb8b0a4,0x7a2e1d,0xd6d3d1,0x991b1b]
-export const HAIR_STYLES = ['crop','crop','long','bun','ponytail','bob',
-  'curly','buzz','bald','hat','cap']
-export function personSpec(rolls) {
-  const r = i => rolls[i%rolls.length]
-  const pickFrom = (list,i) => list[Math.floor(r(i)*list.length)%list.length]
-  const dress = r(8) < .2
-  const child = r(19) < .07
-  const older = !child && r(20) < .12
-  return {
-    age:child?'child':older?'older':'adult',
-    height:child?1.14+r(0)*.24:1.56+r(0)*.32, // children 1.14-1.38 m
-    build:.86+r(1)*.36,           // slim to broad
-    skin:pickFrom(skinTones,2),
-    hair:older?pickFrom([0xb8b0a4,0xd6d3d1,0x9a6b3f],3):pickFrom(hairColours,3),
-    hairStyle:pickFrom(HAIR_STYLES,4),
-    top:pickFrom(topColours,5),
-    bottom:pickFrom(bottomColours,6),
-    shoes:pickFrom([0x1a1a1c,0xd8d5cc,0x6e2a30,0x33507d,0x4a453e,0x9a6a34,0x8c8c84],7),
-    dress,
-    bag:r(9) < .3,
-    stoop:older?.14:r(10) < .05?.1:0,
-    jacket:r(11) < .45,           // open jacket over a shirt
-    shirt:pickFrom(topColours,12),
-    shorts:!dress && r(13) < .22,
-    sleeves:r(14) < .55,          // long sleeves vs bare forearms
-    glasses:r(15) < .18,
-    beard:r(16) < .16,
-    backpack:r(17) < .24,
-    scarf:r(18) < .12,
-    headphones:!child && r(21) < .14,
-    coffee:!child && r(22) < .16,     // takeaway cup in hand
-    shopping:r(23) < .15,             // carrier bags
-    hood:r(24) < .13,                 // hoodie hood up
-    headscarf:!child && r(25) < .07,
-    hivis:!child && r(26) < .06,      // worker vest + hard hat
-    tie:!child && r(27) < .1
-  }
-}
-
-export function makePerson(detailed=true) {
-  const spec = personSpec(Array.from({length:28},()=>Math.random()))
-  const detailParts = [] // face/accessories, LOD-hidden at distance
-  const detail = mesh => { detailParts.push(mesh); return mesh }
-  const g = new T.Group(), b = spec.build
-  // Accessory mesh budget: variety must not stack into draw calls.
-  const room = () => {
-    let n = 0; g.traverse(o => { if (o.isMesh) n++ }); return n < 32
-  }
-  const hipY = .88, shoulderY = 1.4
-  // Hips + tapered torso + rounded shoulders: a clothed human trunk
-  // at real measurements (0.41 m shoulders, 0.33 m waist, scaled by
-  // build), not the old 0.88 m cylinder. A jacket is two angled side
-  // panels over a contrasting shirt front.
-  g.add(part(unitBox,.32*b,.19,.21,spec.dress?spec.top:spec.bottom,0,.9,0,.82))
-  if (spec.jacket && detailed) {
-    g.add(part(torsoGeo,.195*b,.56,.13,spec.shirt,0,1.16,0,.88))
-    for (const side of [-1,1]) {
-      const panel = part(unitBox,.13*b,.54,.25,spec.top,side*.15*b,1.16,.008,.85)
-      panel.rotation.y = side*-.16
-      g.add(panel)
-    }
-  } else {
-    g.add(part(torsoGeo,.205*b,.56,.135,spec.top,0,1.16,0,.86))
-    if (detailed && !spec.dress) // zip line down the front
-      g.add(part(unitBox,.02,.5,.015,0x2a2e34,0,1.16,.132,.88))
-  }
-  g.add(part(unitSphere,.205*b,.085,.13,spec.top,0,1.415,0,.86)) // shoulders
-  if (detailed) // belt line where top meets bottoms
-    g.add(part(unitCyl,.172*b,.055,.122,0x2a241e,0,.965,0,.72))
-  if (spec.dress) { // skirt flare to the knees
-    const skirt = new T.Mesh(new T.CylinderGeometry(.165*b,.3*b,.5,14),
-      mat(spec.top,.88))
-    skirt.position.y = .63; g.add(skirt)
-  }
-  if (spec.hivis && detailed && room()) { // worker: fluorescent vest, silver bands
-    g.add(detail(part(torsoGeo,.218*b,.5,.145,0xa8c93a,0,1.16,0,.78)))
-    g.add(detail(part(unitCyl,.2*b,.065,.14,0xc9ccd1,0,1.05,0,.38,.35)))
-  }
-  if (spec.tie && detailed && !spec.hivis && room())
-    g.add(detail(part(unitBox,.065,.4,.015,pick(topColours),0,1.18,.14,.72)))
-  if (spec.scarf && detailed)
-    g.add(part(unitCyl,.115,.11,.115,pick(topColours),0,1.43,0,.95))
-  if (spec.backpack && detailed) {
-    g.add(part(unitBox,.32*b,.44,.16,pick(topColours),0,1.18,-.19,.9))
-    g.add(part(unitBox,.24*b,.19,.05,pick(bottomColours),0,1.06,-.285,.9))
-  } else if (spec.bag && detailed)
-    g.add(part(unitBox,.28,.34,.11,pick(topColours),.29*b,1.0,-.04,.88))
-  // Head group so it can look at the player independently of the body.
-  // Skull 0.17 wide x 0.22 tall x 0.19 deep: a head, not an egg.
-  const head = new T.Group(); head.position.y = 1.46; g.add(head)
-  if (spec.age === 'child') head.scale.setScalar(1.18)
-  head.add(part(unitCyl,.042,.11,.042,spec.skin,0,0,0,.62)) // neck
-  head.add(part(unitSphere,.086,.112,.094,spec.skin,0,.155,0,.58)) // skull/face
-  head.add(part(unitSphere,.062,.07,.07,spec.skin,0,.075,.018,.58)) // jaw/chin
-  if (detailed) {
-    // Eyes, brows, nose, mouth: small dark marks that read as a face
-    // at street distance without a texture.
-    for (const side of [-1,1]) {
-      head.add(part(unitSphere,.013,.016,.008,0x1a130e,side*.033,.175,.088,.35))
-      head.add(part(unitBox,.032,.008,.008,spec.hair,side*.033,.205,.09,.9))
-      head.add(part(unitSphere,.014,.024,.018,spec.skin,side*.086,.15,0,.62)) // ear
-    }
-    head.add(part(unitBox,.02,.045,.025,spec.skin,0,.135,.095,.58)) // nose
-    head.add(part(unitBox,.038,.009,.008,0x8a5a4a,0,.07,.082,.65)) // mouth
-    if (spec.glasses)
-      head.add(part(unitBox,.13,.04,.012,0x1a1c20,0,.175,.095,.3,.2))
-    if (spec.beard)
-      head.add(part(unitSphere,.075,.075,.065,spec.hair,0,.045,.03,.95))
-  }
-  const hairMat = mat(spec.hair,.9)
-  const hairCap = (arc,scaleY=1.18,y=.165,z=-.008) => {
-    const cap = new T.Mesh(
-      new T.SphereGeometry(.093,16,10,0,Math.PI*2,0,Math.PI*arc),hairMat)
-    cap.scale.set(1,scaleY,1.06); cap.position.set(0,y,z); head.add(cap)
-  }
-  if (['crop','bun','long','ponytail','bob'].includes(spec.hairStyle))
-    hairCap(.56)
-  if (spec.hairStyle === 'buzz') hairCap(.5,1.12,.17)
-  if (spec.hairStyle === 'curly') { // afro/curls: a bigger rough sphere
-    head.add(part(unitSphere,.115,.125,.115,spec.hair,0,.21,-.015,.98))
-  }
-  if (spec.hairStyle === 'bun')
-    head.add(part(unitSphere,.045,.045,.045,spec.hair,0,.285,-.075,.92))
-  if (spec.hairStyle === 'ponytail') {
-    const tail = part(unitCyl,.032,.36,.032,spec.hair,0,.02,-.105,.92)
-    tail.rotation.x = .14; head.add(tail)
-  }
-  if (spec.hairStyle === 'long')
-    head.add(part(unitBox,.17,.44,.05,spec.hair,0,-.02,-.09,.92))
-  if (spec.hairStyle === 'bob')
-    head.add(part(unitBox,.19,.26,.17,spec.hair,0,.07,-.025,.92))
-  if (spec.hairStyle === 'hat') {
-    head.add(part(unitCyl,.155,.018,.155,spec.top,0,.245,0,.88))
-    head.add(part(unitCyl,.095,.11,.095,spec.top,0,.3,0,.88))
-  }
-  if (spec.hairStyle === 'cap') {
-    const cap = new T.Mesh(
-      new T.SphereGeometry(.095,16,8,0,Math.PI*2,0,Math.PI*.52),
-      mat(spec.top,.88))
-    cap.scale.set(1,1.05,1.05); cap.position.y = .185; head.add(cap)
-    head.add(part(unitBox,.13,.015,.11,spec.top,0,.215,.125,.88)) // brim
-  }
-  if (detailed && spec.headscarf && room()) { // wraps hair, drapes to shoulders
-    const wrap = part(unitSphere,.102,.125,.108,pick(topColours),0,.17,-.018,.92)
-    head.add(detail(wrap))
-    head.add(detail(part(unitBox,.19,.28,.04,wrap.material.color.getHex(),
-      0,-.06,-.085,.92)))
-  } else if (detailed && spec.hood && room()) { // hoodie hood up around the head
-    head.add(detail(part(unitSphere,.11,.135,.115,spec.top,0,.16,-.04,.92)))
-  }
-  if (detailed && spec.hivis && room()) { // hard hat over whatever hair
-    head.add(detail(part(unitCyl,.145,.02,.145,0xe8b93a,0,.255,0,.45)))
-    head.add(detail(part(unitSphere,.105,.075,.105,0xe8b93a,0,.27,0,.45)))
-  }
-  if (detailed && spec.headphones && !spec.headscarf && !spec.hood && room()) {
-    head.add(detail(part(unitBox,.03,.05,.03,0x1a1c20,0,.285,0,.5)))
-    for (const side of [-1,1]) {
-      const cup = part(unitCyl,.045,.035,.045,0x2a2e36,side*.095,.165,0,.5)
-      cup.rotation.z = Math.PI/2
-      head.add(detail(cup))
-    }
-  }
-  // Jointed tapered limbs: thigh+shin+shoe, upper arm+forearm+hand.
-  // Shorts and short sleeves show skin; low quality drops the second
-  // segment (and face/bag) to save draw calls.
-  const legs = [], arms = []
-  const legTop = spec.dress ? spec.skin : spec.bottom
-  const legLow = spec.dress || spec.shorts ? spec.skin : spec.bottom
-  for (const side of [-1,1]) {
-    const hip = new T.Group(); hip.position.set(side*.095*b,hipY,0); g.add(hip)
-    hip.add(part(thighGeo,.072*b,.46,.08,legTop,0,-.22,0,.84))
-    let knee = null
-    if (detailed) {
-      knee = new T.Group(); knee.position.y = -.44; hip.add(knee)
-      knee.add(part(shinGeo,.055*b,.42,.06,legLow,0,-.2,0,.84))
-      knee.add(part(unitBox,.095,.065,.25,spec.shoes,0,-.42,.045,.55))
-    } else {
-      hip.add(part(unitBox,.095,.065,.25,spec.shoes,0,-.85,.045,.55))
-    }
-    legs.push({hip,knee})
-    const shoulder = new T.Group()
-    shoulder.position.set(side*.225*b,shoulderY-.04,0); g.add(shoulder)
-    shoulder.add(part(armGeo,.052*b,.32,.058,spec.top,0,-.15,0,.86))
-    let elbow = null
-    if (detailed) {
-      elbow = new T.Group(); elbow.position.y = -.31; shoulder.add(elbow)
-      elbow.add(part(armGeo,.042*b,.28,.047,
-        spec.sleeves?spec.top:spec.skin,0,-.13,0,spec.sleeves?.86:.62))
-      elbow.add(part(unitSphere,.038,.05,.04,spec.skin,0,-.3,0,.62))
-    } else {
-      shoulder.add(part(unitSphere,.038,.05,.04,spec.skin,0,-.36,0,.62))
-    }
-    arms.push({shoulder,elbow})
-  }
-  if (detailed && spec.coffee && !spec.shopping && room()) {
-    g.add(detail(part(unitCyl,.032,.11,.032,0xf0ece2,.27,.8,.13,.7)))
-    g.add(detail(part(unitCyl,.035,.03,.035,0x6b4a2f,.27,.845,.13,.8)))
-  }
-  if (detailed && spec.shopping && room()) {
-    g.add(detail(part(unitBox,.22,.32,.12,pick(topColours),-.31,.62,.05,.9)))
-    if (!spec.bag)
-      g.add(detail(part(unitBox,.19,.27,.11,pick(topColours),.31,.66,-.03,.9)))
-  }
-  const phone = part(unitBox,.075,.15,.015,0x101216,.3,1.54,.26,.3,.3)
-  phone.visible = false; g.add(phone)
-  const flash = new T.Mesh(new T.SphereGeometry(.07,8,6),
-    new T.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0}))
-  flash.position.set(.3,1.62,.34); g.add(flash)
-  // Grounding: no shadow-map shadows for people in game.
-  g.add(contactShadow(.62,.62,.34))
-  g.traverse(o => { if (o.isMesh) o.frustumCulled = false })
-  return {group:g,legs,arms,head,phone,flash,spec,detailParts}
-}
 
 export function createStreetLife(ctx,{motor,settings}) {
   const geo = motor.geo, nearby = []
@@ -565,7 +311,7 @@ export function createStreetLife(ctx,{motor,settings}) {
       talk:null,talkCool:rand(2,10),
       idle:0,idleCool:rand(6,26),cross:null,flee:0,dip:0,
       detailShown:true,lookPoint:null}
-    agent.group.scale.setScalar(agent.scale)
+    // Group scale (height/build) is set by makeFigure.
     agent.group.visible = false
     ctx.scene.add(agent.group); people.push(agent)
     assign(agent,player)
@@ -1072,51 +818,30 @@ export function createStreetLife(ctx,{motor,settings}) {
       }
       if (a.gather > 0 && dist <= 4.6) { desiredYaw = toPlayer; speed = 0 }
       turnToward(a,desiredYaw,7,dt)
-      // Walk cycle: stride, knee bend on swing-through, counter-swinging
-      // arms with elbow bend, shoulder/hip counter-rotation and bob.
+      // Pose via the shared figure's modes: walk cycle with counter-
+      // swinging arms/shoulders, idle breathing/look-about, talk
+      // gestures, phone, and the player reactions (wave/photo/dodge/
+      // flinch/cheer/guard). Head tracking overrides the pose below.
       a.phase += dt*(1.7+speed*2.7)
       const stride = Math.min(1,speed/1.35)
-      const swing = Math.sin(a.phase)*stride*.55
-      a.legs[0].hip.rotation.x = swing; a.legs[1].hip.rotation.x = -swing
-      a.legs[0].hip.rotation.z = .03; a.legs[1].hip.rotation.z = -.03
-      if (a.legs[0].knee) {
-        a.legs[0].knee.rotation.x = Math.max(0,-Math.cos(a.phase))*stride*.8
-        a.legs[1].knee.rotation.x = Math.max(0,Math.cos(a.phase))*stride*.8
-      }
       const chatting = a.talk?.phase === 'chat'
       const speaking = chatting &&
         Math.sin(elapsed*.55+a.phase) > -.2 // turns at talking
-      const waveArm = a.wave > 0 || a.cheer > 0
-      const armsUp = a.photo > 0 ? -2.5 : a.dodge > 0 || a.flinch > 0 ? -2.3
-        : a.flee > 0 ? -2.75 // shielding face from the downdraft
-        : a.stopFor > 0 ? -1.15
-        : a.idle > 0 ? -1.05 // phone held up in front
-        : speaking ? -.85+Math.sin(elapsed*3.1+a.phase)*.35 // gesturing
-        : null
-      a.arms[0].shoulder.rotation.x = armsUp ?? -swing*.8
-      a.arms[1].shoulder.rotation.x = armsUp ?? swing*.8
-      a.arms[0].shoulder.rotation.y = Math.sin(a.phase)*stride*.18
-      a.arms[1].shoulder.rotation.y = -Math.sin(a.phase)*stride*.18
-      if (a.arms[0].elbow) {
-        const bend = a.photo > 0 ? -.2 : a.dodge > 0 || a.flinch > 0 ? -.5
-          : a.flee > 0 ? -1.15 : a.stopFor > 0 ? -.7
-          : a.idle > 0 ? -.8 : speaking ? -.55 : null
-        a.arms[0].elbow.rotation.x = bend ?? -.3-Math.max(0,swing)*.6
-        a.arms[1].elbow.rotation.x = bend ?? -.3-Math.max(0,-swing)*.6
-        a.arms[1].elbow.rotation.z = waveArm
-          ? Math.sin(elapsed*10+a.phase)*.6 : 0
-        a.arms[0].elbow.rotation.z = a.cheer > 0
-          ? -Math.sin(elapsed*10+a.phase)*.6 : 0
-      }
-      a.arms[0].shoulder.rotation.z =
-        a.cheer > 0 ? -2.65+Math.sin(elapsed*9+a.phase)*.3
-        : a.dodge > 0 || a.flinch > 0 ? -.55 : .08
-      a.arms[1].shoulder.rotation.z =
-        waveArm ? 2.65 : a.dodge > 0 || a.flinch > 0 ? .55 : -.08
+      let mode = 'walk', posePhase = a.phase, amount = stride
+      if (a.dodge > 0 || a.flee > 0) { mode = 'dodge'; posePhase = elapsed+a.phase }
+      else if (a.flinch > 0) mode = 'flinch'
+      else if (a.cheer > 0) { mode = 'cheer'; posePhase = elapsed+a.phase }
+      else if (a.photo > 0) mode = 'photo'
+      else if (a.wave > 0) { mode = 'wave'; posePhase = elapsed+a.phase }
+      else if (a.stopFor > 0) mode = 'guard'
+      else if (a.idle > 0) mode = 'phone'
+      else if (chatting) { mode = 'talk'; posePhase = elapsed+a.phase }
+      else if (speed < .08) { mode = 'idle'; posePhase = elapsed*.9+a.phase }
+      poseFigure(a,mode,posePhase,amount)
       // Head tracks the player when interested — yaw and pitch, so
       // overhead swings are watched/photographed looking up — else it
-      // faces travel with a slight bob and any stoop.
-      let headTarget = 0, pitchTarget = a.spec.stoop*.6
+      // keeps the pose's own look-about.
+      let headTarget = a.head.rotation.y, pitchTarget = a.head.rotation.x
       if (a.idle > 0) pitchTarget = .48 // down at the phone
       else if (chatting) { // face partner, nod along
         pitchTarget = .06+Math.sin(elapsed*2.4+a.phase)*
@@ -1141,21 +866,21 @@ export function createStreetLife(ctx,{motor,settings}) {
       a.headYaw += clamp(headTarget-a.headYaw,-5*dt,5*dt)
       a.headPitch += clamp(pitchTarget-a.headPitch,-4*dt,4*dt)
       a.head.rotation.y = a.headYaw
-      a.head.rotation.x = a.headPitch+Math.sin(a.phase*2)*stride*.03
-      a.group.rotation.z = Math.sin(a.phase)*stride*.04
-      a.group.rotation.x = a.spec.stoop+speed*.03
-      a.hop = (a.cheer > 0 ? Math.abs(Math.sin(a.cheer*8))*.17
-        : a.flinch > 0 ? Math.abs(Math.sin(a.flinch*11))*.09
-        : a.react > 0 ? Math.abs(Math.sin(a.react*9))*.1 : 0)
-        +Math.abs(Math.cos(a.phase))*stride*.012
+      a.head.rotation.x = a.headPitch
+      a.group.rotation.x = 0; a.group.rotation.z = 0
+      a.hop = (a.flinch > 0 ? Math.abs(Math.sin(a.flinch*11))*.07
+        : a.react > 0 && a.cheer <= 0 ? Math.abs(Math.sin(a.react*9))*.08 : 0)
       a.phone.visible = a.photo > 0 || a.idle > 0
-      if (a.idle > 0) a.phone.position.set(0,1.22,.3)
-      else a.phone.position.set(.3,1.54,.26)
-      // LOD: face/accessory detail only within 75 m.
-      const showDetail = dist < 75
+      if (a.idle > 0) { a.phone.position.set(.07,1.21,.3); a.phone.rotation.x = .5 }
+      else { a.phone.position.set(0,1.60,.42); a.phone.rotation.x = -.25 }
+      // LOD: detailed body + accessories within 42 m, low body beyond
+      // (setDetail swaps the skinned geometry and hides accessories).
+      // At 60 m the detailed skinned bodies were a measurable slice
+      // of the frame; 42 m is past where the swap reads.
+      const showDetail = dist < 42
       if (showDetail !== a.detailShown) {
         a.detailShown = showDetail
-        for (const m of a.detailParts || []) m.visible = showDetail
+        a.setDetail(showDetail)
       }
       // Repeated flash while photographing, not one blink.
       const flashing = a.photo > 0 && (a.photo%0.55) > .42

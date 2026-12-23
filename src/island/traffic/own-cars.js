@@ -227,7 +227,7 @@ export function stepOwnCar(state,env,dt) {
 // expansion wiring {player:{x,y,z,vy}|null,density,honk} read live;
 // with no player (races, menus) cars run exactly on native timing.
 export function createOwnSim({cars,positions,shared,detailedCap=64,
-    farCap=640,simCap=140}) {
+    farCap=640,simCap=190}) {
   const n = cars.length
   const out = new Float32Array(n*4), speed = new Float32Array(n)
   const motion = new Float32Array(n*2), active = []
@@ -236,6 +236,10 @@ export function createOwnSim({cars,positions,shared,detailedCap=64,
   const near = positions.narrow?.()
   const states = new Map()       // id -> own state (simulated cars)
   let detailed = new Set(), far = [], candidates = []
+  // Pooled per-frame scratch (update runs every frame; fresh Maps,
+  // Sets and pose objects over hundreds of cars were GC pressure).
+  const poses = new Map(), poseCells = new Map(), simIds = []
+  const simSet = new Set(), heldList = []
   let lastTime = null, honkCd = 0, centre = {x:0,z:0}
   let playerPrev = null, playerVel = {x:0,z:0}
   let allBodies = null, allScale = null
@@ -286,7 +290,12 @@ export function createOwnSim({cars,positions,shared,detailedCap=64,
       for (const id of ids) {
         if (!sampled.has(id)) continue
         const s = states.get(id)
-        out[4*id] = scratchOut[4*id]; out[4*id+1] = scratchOut[4*id+1]
+        // Residual correction for the quantised lag: without it a car
+        // stopped for the player creeps forward at native speed then
+        // snaps back every 0.05 s bucket — the back-and-forth glitch.
+        const back = (s.lag-lag)*scratchSpeed[id]
+        out[4*id] = scratchOut[4*id]-scratchOut[4*id+2]*back
+        out[4*id+1] = scratchOut[4*id+1]-scratchOut[4*id+3]*back
         out[4*id+2] = scratchOut[4*id+2]; out[4*id+3] = scratchOut[4*id+3]
         s.laggedSpeed = scratchSpeed[id]; s.seen = time
       }
@@ -304,13 +313,19 @@ export function createOwnSim({cars,positions,shared,detailedCap=64,
     if (time > (lastTime ?? -Infinity)) lastTime = time
     honkCd = Math.max(0,honkCd-dt)
     positions(out,time,null,speed,motion,centre,352,active,near)
-    candidates = []
+    // Candidate records are pooled: this runs every frame over
+    // hundreds of cars and fresh objects were pure GC pressure.
+    let candCount = 0
     active.forEach((id,order) => {
       if (!densityKeep(id,scale)) return
       const x = out[4*id], z = out[4*id+1]
       const dx = x-centre.x, dz = z-centre.z
-      candidates.push({id,x,z,order,dist:Math.sqrt(dx*dx+dz*dz)})
+      const c = candidates[candCount] ??= {id:0,x:0,z:0,order:0,dist:0}
+      c.id = id; c.x = x; c.z = z; c.order = order
+      c.dist = Math.sqrt(dx*dx+dz*dz)
+      candCount++
     })
+    candidates.length = candCount
     candidates.sort((a,b) => a.dist-b.dist)
     const reselect = time-selectAt > 1/30 ||
       Math.hypot(centre.x-selectCentre.x,centre.z-selectCentre.z) > 25
@@ -321,10 +336,12 @@ export function createOwnSim({cars,positions,shared,detailedCap=64,
       .map(c => c.id))
     // Far silhouettes: everyone else in range, thinned where queues
     // would read as one solid block, nearest kept.
-    far = []
+    // Far entries are their own pooled {id} records: candidate
+    // records are reused next frame, so far must not alias them.
+    let farCount = 0
     const farCells = new Map()
     for (const c of candidates) {
-      if (far.length >= farCap || detailed.has(c.id)) continue
+      if (farCount >= farCap || detailed.has(c.id)) continue
       if (c.dist > 125) {
         let crowded = false
         const ci = Math.floor(c.x/4.4), cj = Math.floor(c.z/4.4)
@@ -342,8 +359,10 @@ export function createOwnSim({cars,positions,shared,detailedCap=64,
         if (!list) farCells.set(key,list = [])
         list.push(c)
       }
-      far.push(c)
+      const entry = far[farCount] ??= {id:0}
+      entry.id = c.id; farCount++
     }
+    far.length = farCount
     }
     const player = shared.player
     if (!player || scale <= 0) {
@@ -360,33 +379,48 @@ export function createOwnSim({cars,positions,shared,detailedCap=64,
     const playerHeight = player.y-STREET_Y
     // Simulate the nearest cars to the player (detailed or not), so a
     // queue never drives through a held leader just out of detail.
-    const simIds = []
+    // The radius must reach a car still far enough behind a held
+    // queue to stop for it: at 125 m a car at pace entered the sim
+    // already inside its braking distance and drove into the queue.
+    simIds.length = 0
     for (const c of candidates) {
       if (c.dist > 165 || simIds.length >= simCap) break
-      if (Math.hypot(c.x-player.x,c.z-player.z) < 125) simIds.push(c.id)
+      const dx = c.x-player.x, dz = c.z-player.z
+      if (dx*dx+dz*dz < 165*165) simIds.push(c.id)
     }
-    const simSet = new Set(simIds)
-    for (const id of [...states.keys()])
-      if (!simSet.has(id) &&
-          Math.hypot(out[4*id]-player.x,out[4*id+1]-player.z) > 170)
-        states.delete(id)
+    simSet.clear()
+    for (const id of simIds) simSet.add(id)
+    for (const id of states.keys())
+      if (!simSet.has(id)) {
+        const dx = out[4*id]-player.x, dz = out[4*id+1]-player.z
+        if (dx*dx+dz*dz > 170*170) states.delete(id)
+      }
     // Rendered poses before this step, for obstacle tests. Held cars
     // still carry last step's lagged pose in `out` only until the
     // native sample above overwrote it, so use their stored pose.
-    const poses = new Map(), poseCells = new Map()
+    for (const list of poseCells.values()) list.length = 0
     for (const c of candidates) {
       if (c.dist > 175 && !states.has(c.id)) continue
       const s = states.get(c.id)
-      const pose = s && s.seen > 0 && (s.lag > .02 || s.hold > .05)
-        ? {x:s.x,z:s.z,dx:s.dx,dz:s.dz} : poseOf(c.id)
-      poses.set(c.id,pose)
+      let pose = poses.get(c.id)
+      if (!pose) poses.set(c.id,pose = {x:0,z:0,dx:0,dz:1})
+      if (s && s.seen > 0 && (s.lag > .02 || s.hold > .05)) {
+        pose.x = s.x; pose.z = s.z; pose.dx = s.dx; pose.dz = s.dz
+      } else {
+        const p = poseOf(c.id)
+        pose.x = p.x; pose.z = p.z; pose.dx = p.dx; pose.dz = p.dz
+      }
       const key = (Math.floor(pose.x/28)+2048)*4096+Math.floor(pose.z/28)+2048
       let list = poseCells.get(key)
       if (!list) poseCells.set(key,list = [])
       list.push(c.id)
     }
+    heldList.length = 0
+    for (const held of states.values()) heldList.push(held)
     const steps = dt > 1/34 ? 2 : 1, sub = dt/steps
     for (let k = 0;k < steps;k++) {
+      heldList.length = 0
+      for (const held of states.values()) heldList.push(held)
       for (const id of simIds) {
         const pose = poses.get(id) ?? poseOf(id)
         const distP = Math.hypot(pose.x-player.x,pose.z-player.z)
@@ -395,10 +429,10 @@ export function createOwnSim({cars,positions,shared,detailedCap=64,
         // yield to: native timing already keeps this car safe.
         if (!s && distP > 68) {
           let heldNear = false
-          for (const held of states.values())
-            if (Math.hypot(held.x-pose.x,held.z-pose.z) < 50) {
-              heldNear = true; break
-            }
+          for (const held of heldList) {
+            const hx = held.x-pose.x, hz = held.z-pose.z
+            if (hx*hx+hz*hz < 2500) { heldNear = true; break }
+          }
           if (!heldNear) continue
         }
         const dims = dimsOf(cars[id].type)
@@ -408,7 +442,8 @@ export function createOwnSim({cars,positions,shared,detailedCap=64,
         const nativeSpeed = speed[id]
         const react = nativeReaction({gap,across,
           speed:s ? s.speed : nativeSpeed,playerHeight,
-          wid:dims.w,len:dims.len})
+          wid:dims.w,len:dims.len,wasInLane:!!s?.inLane})
+        if (s) s.inLane = react.inLane
         let obstacleGap = react.obstacleGap, obstacleSpeed = 0
         let stopGap = STOP_GAP, clearBehind = Infinity
         let clearLeft = true, clearRight = true
@@ -436,14 +471,23 @@ export function createOwnSim({cars,positions,shared,detailedCap=64,
           const ahead = rx*pose.dx+rz*pose.dz
           const side = rx*-pose.dz+rz*pose.dx // + = other on our left
           const dot = pose.dx*op.dx+pose.dz*op.dz
-          const oSpeed = speedOf(otherId)
+          // The leader's rendered pace, not its state speed: a held
+          // car whose lagged pose still waits at a stop bar is not
+          // moving, however fast its catch-up speed reads, and a
+          // follower allowed that speed drives into it.
+          const os = states.get(otherId)
+          const oSpeed = os
+            ? Math.min(os.speed,(os.laggedSpeed ?? os.speed)*1.45)
+            : speedOf(otherId)
           if (dot > .72 && Math.abs(side) < 1.7) {
             const leaderGap = ahead-(dims.len+od.len)/2
-            // Only a held leader is braked for: native spacing behind
-            // an unheld leader is already safe, and re-spacing every
-            // native queue would fight the route solver.
-            if (leaderGap > -1 && leaderGap < 44 && leaderGap < obstacleGap &&
-                states.has(otherId)) {
+            // A held leader is braked for, and so is any leader of a
+            // held follower: native spacing is safe only while both
+            // keep native timing, and a follower catching its queue
+            // back up otherwise overshoots into the car ahead.
+            // Re-spacing unheld queues would fight the route solver.
+            if (leaderGap > -6 && leaderGap < 44 && leaderGap < obstacleGap &&
+                (states.has(otherId) || s)) {
               obstacleGap = Math.max(0,leaderGap)
               obstacleSpeed = oSpeed
               stopGap = headwayGap(oSpeed)
@@ -471,7 +515,7 @@ export function createOwnSim({cars,positions,shared,detailedCap=64,
         }
         // New states only near the player, except a queue forming
         // behind a held leader, which may stretch further back.
-        if (!s && distP > 68 && !(distP < 122 && obstacleGap < 44)) continue
+        if (!s && distP > 68 && !(distP < 165 && obstacleGap < 44)) continue
         const engaged = obstacleGap < 52 || react.speedCap < Infinity ||
           (s && (s.hold > .05 || s.lag > .02 || s.lateral || s.reverse))
         if (!engaged) { if (s) states.delete(id); continue }
@@ -488,10 +532,12 @@ export function createOwnSim({cars,positions,shared,detailedCap=64,
         stepOwnCar(s,{nativeSpeed,laggedSpeed:s.laggedSpeed,
           obstacleGap,obstacleSpeed,stopGap,speedCap:react.speedCap,
           swerve:swerveTarget({gap,across,speed:me.speed,clearLeft,clearRight}),
-          playerInFront:react.inLane && gap < 11,
+          // Only the car actually stopped by the player reverses for
+          // them; a queued follower has a leader as its obstacle.
+          playerInFront:react.inLane && gap < 11 && obstacleGap >= gap-.01,
           clearBehind,turnSignal,wheelR:dims.wheelR},sub)
         if (react.honk && s.honkCd <= 0 && honkCd <= 0) {
-          shared.honk?.(); s.honkCd = 2.6; honkCd = .9
+          shared.honk?.(); s.honkCd = 4.5; honkCd = 1.8
         }
         if (s.lag < .03 && s.hold < .08 && !s.lateral && !s.reverse &&
             obstacleGap >= 52 && react.speedCap === Infinity)
