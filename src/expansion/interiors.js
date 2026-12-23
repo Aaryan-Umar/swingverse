@@ -1,6 +1,8 @@
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {makeFigure, poseFigure} from './npc-figure.js'
+import {createEntryGuide} from '../hud.js'
+import {MAP_ENTRY_LEGEND} from '../map-places.js'
 
 // Ten explorable rooftop buildings (apartment, office, cafe, penthouse,
 // library, gym, bakery, clinic, arcade, hotel lobby) on large flat
@@ -48,6 +50,113 @@ export function chooseRoofs(shapes, summit, count = 4, spacing = 170) {
   return chosen
 }
 export const glassBreaks = speed => speed > 9
+
+// ---- entry guidance geometry (pure, tested) -----------------------
+// Markers show only near their building; prompts only near an entry.
+export const ENTRY_MARKER_RANGE = 95
+export const HATCH_W = 4.6, HATCH_D = 5.6
+// Stairs to the hatch climb southward, low at the north end to the
+// top step directly under the hatch gap. (They used to climb north
+// under the solid roof slab, so the hatch could be dropped through
+// but never climbed out of.) Head clearance: the highest step still
+// under the slab (dz 1.56, top floorY+2.41) leaves ~1.85 m.
+export function hatchStairs(W, D, H) {
+  return Array.from({length: 9}, (_, i) =>
+    ({dx: W / 2 - 1.9, dy: .35 + i * (H / 9), dz: -2.2 + i * .94}))
+}
+// Every way in/out of one building, in world metres. The street door
+// is the map marker / waypoint target; the pavilion centre is where
+// the lift trigger lives.
+export function entryPoints({cx, cz, floorY, W, D, H = 4.4, pavilion, lift}) {
+  return {
+    door: {x: cx, y: floorY, z: cz + D / 2},
+    hatch: {x: cx + W / 2 - HATCH_W / 2, y: floorY + H, z: cz + D / 2 - HATCH_D / 2},
+    streetDoor: {x: pavilion.x + 3.5, y: 0, z: pavilion.z + 1.3},
+    pavilion: {x: pavilion.x, y: 0, z: pavilion.z},
+    lift: {x: lift.x, y: floorY, z: lift.z}
+  }
+}
+// Distance from the player's chest to the nearest point of a window
+// pane. Breaking used to measure to the pane's centre only, so a
+// fast hit anywhere off-centre bounced off unbreakable glass.
+export function paneDistance(pane, player) {
+  const clamp = (v, c, half) => Math.max(c - half, Math.min(c + half, v))
+  return Math.hypot(player.x - clamp(player.x, pane.x, pane.w / 2),
+    player.y + .9 - clamp(player.y + .9, pane.y, .95),
+    player.z - clamp(player.z, pane.z, pane.d / 2))
+}
+// Which entry prompt (if any) fits where the player is. Pure over
+// building records {type, centre, floorY, W, D, entry}.
+export function guideState(buildings, player) {
+  let best = null
+  const consider = (rank, kind, b, dist, nearDist) => {
+    if (!best || rank < best.rank || (rank === best.rank && dist < best.dist))
+      best = {rank, kind, name: b.type, dist, nearDist}
+  }
+  for (const b of buildings) {
+    const e = b.entry
+    if (!e) continue
+    const roofDist = Math.hypot(player.x - b.centre.x, player.y - b.floorY,
+      player.z - b.centre.z)
+    const streetDist = Math.hypot(player.x - e.pavilion.x, player.y - 2,
+      player.z - e.pavilion.z)
+    const nearDist = Math.min(roofDist, streetDist)
+    const inside = Math.abs(player.x - b.centre.x) < b.W / 2 &&
+      Math.abs(player.z - b.centre.z) < b.D / 2 &&
+      player.y > b.floorY - 1.5 && player.y < b.floorY + (b.H ?? 4.4)
+    if (inside) {
+      const liftDist = Math.hypot(player.x - e.lift.x, player.z - e.lift.z)
+      if (liftDist < 2.8) consider(0, 'lift', b, liftDist, nearDist)
+      else consider(2, 'inside', b, roofDist, nearDist)
+      continue
+    }
+    if (player.y < 5 && Math.abs(player.x - e.pavilion.x) < 3.5 &&
+        Math.abs(player.z - e.pavilion.z) < 2.6)
+      consider(0, 'pavilion', b, streetDist, nearDist)
+    else if (player.y < 8) {
+      const d = Math.hypot(player.x - e.streetDoor.x, player.z - e.streetDoor.z)
+      if (d < 13) consider(1, 'streetDoor', b, d, nearDist)
+    }
+    if (player.y > b.floorY - 3) {
+      const doorDist = Math.hypot(player.x - e.door.x, player.z - e.door.z)
+      if (doorDist < 14 && player.z > b.centre.z)
+        consider(1, 'door', b, doorDist, nearDist)
+      const hatchDist = Math.hypot(player.x - e.hatch.x, player.z - e.hatch.z)
+      if (hatchDist < 9 && player.y > b.floorY + 2.9)
+        consider(1, 'hatch', b, hatchDist, nearDist)
+    }
+    if ((roofDist < 30 && player.y > b.floorY - 16) ||
+        (streetDist < 30 && player.y < 10))
+      consider(3, 'near', b, nearDist, nearDist)
+  }
+  return best
+}
+// Where the street lift pavilion stands. The default spot (just east
+// of the host building) can be inside a neighbouring building in a
+// dense block, which would seal the street entrance. Search nearby
+// offsets for a footprint clear of building shapes (and of pavilions
+// already placed), preferring the closest to the default spot.
+export function choosePavilionSpot(shapes, host, taken = []) {
+  const base = {x: host.x + host.w / 2 + 7, z: host.z}
+  const clear = (x, z) => {
+    // Pavilion footprint 7.6 x 5.8 plus door apron to the east.
+    const x0 = x - 4.3, x1 = x + 6.3, z0 = z - 3.4, z1 = z + 3.4
+    for (const s of shapes) {
+      if (s.tag !== 'building' || !(s.maxY > 4)) continue
+      if (s.x + s.w / 2 > x0 && s.x - s.w / 2 < x1 &&
+          s.z + s.d / 2 > z0 && s.z - s.d / 2 < z1) return false
+    }
+    return !taken.some(t => Math.abs(t.x - x) < 10 && Math.abs(t.z - z) < 9)
+  }
+  if (clear(base.x, base.z)) return base
+  const offsets = []
+  for (const dz of [-9, 9, -18, 18, -27, 27, -36, 36])
+    offsets.push([0, dz], [9, dz], [-4, dz])
+  for (const dx of [9, 18, 27]) offsets.push([dx, 0])
+  for (const [dx, dz] of offsets)
+    if (clear(base.x + dx, base.z + dz)) return {x: base.x + dx, z: base.z + dz}
+  return base // nowhere clear nearby: keep the default, markers still guide
+}
 
 // ---- shared geometry / materials / procedural textures -------------
 const GEO = {
@@ -348,6 +457,7 @@ export function createInteriors(ctx, {motor, respawn}) {
     if (roofs.length >= INTERIOR_TYPES.length) break
   }
   const buildings = []
+  const pavilionSpots = []
   let nextId = 920000
   const accents = [0xe01b2f, 0x2563eb, 0xf59e0b, 0x7c3aed, 0x0f766e, 0xdb2777,
     0xd97706, 0x0e7490, 0xc026d3, 0xb45309]
@@ -421,13 +531,13 @@ export function createInteriors(ctx, {motor, respawn}) {
       cx, floorY - .05, cz, {collide: [W + 7, .14, D + 7], tag: 'building'})
     B(W, .25, D, 0x6b4a35, cx, floorY, cz, {collide: true})
     B(W - .5, .07, D - .5, floorMat, cx, floorY + .15, cz)
-    const hatchW = 4.6
+    const hatchW = HATCH_W, hatchD = HATCH_D
     B(W - hatchW, .28, D, roofMat, cx - hatchW / 2, floorY + H, cz, {collide: true})
-    B(hatchW, .28, D - 4.6, roofMat, cx + W / 2 - hatchW / 2, floorY + H, cz - 2.3,
+    B(hatchW, .28, D - hatchD, roofMat, cx + W / 2 - hatchW / 2, floorY + H, cz - hatchD / 2,
       {collide: true})
     // Hatch rim + open hatch door leaning by the gap.
-    Dt(hatchW, .18, .22, darkMetal, cx + W / 2 - hatchW / 2, floorY + H + .18, cz + D / 2 - 4.6)
-    Dt(.22, .18, 4.6, darkMetal, cx + W / 2 - hatchW, floorY + H + .18, cz + D / 2 - 2.3)
+    Dt(hatchW, .18, .22, darkMetal, cx + W / 2 - hatchW / 2, floorY + H + .18, cz + D / 2 - hatchD)
+    Dt(.22, .18, hatchD, darkMetal, cx + W / 2 - hatchW, floorY + H + .18, cz + D / 2 - hatchD / 2)
     Dt(3.4, .1, 4.2, darkMetal, cx + W / 2 - hatchW - 1.2, floorY + H + .5, cz + D / 2 - 2.3,
       {rz: .5})
     const wy = floorY + H / 2
@@ -477,7 +587,7 @@ export function createInteriors(ctx, {motor, respawn}) {
       const collider = {id: nextId++, x, y: floorY + 1.95, z, w, h: 1.9, d, yaw: 0,
         vx: 0, vy: 0, vz: 0, tag: 'glass', grip: false, roof: false}
       colliders.push(collider)
-      panes.push({mesh: m, collider, broken: false, x, z, y: floorY + 1.95})
+      panes.push({mesh: m, collider, broken: false, x, z, y: floorY + 1.95, w, d})
       const len = alongX ? w : d
       const frame = (off, horiz) => {
         if (alongX) Dt(horiz ? len + .3 : .14, horiz ? .16 : 2.05, .5, stone,
@@ -595,15 +705,15 @@ export function createInteriors(ctx, {motor, respawn}) {
     beacon.position.set(cx, floorY + H + 45, cz)
     beacon.frustumCulled = false
     far.add(beacon)
-    // Stairs up to the hatch along the east wall, with a handrail.
-    for (let i = 0; i < 9; i++) {
-      const y = floorY + .35 + i * (H / 9)
-      B(2.2, .22, 1.05, material(0xffffff, {map: woodTex(1, 1), rough: .7}),
-        cx + W / 2 - 1.6, y, cz + D / 2 - 2.2 - i * 1.02, {collide: true})
-      if (i % 2 === 0) Dt(.07, 1.0, .07, darkMetal, cx + W / 2 - 2.65, y + .55,
-        cz + D / 2 - 2.2 - i * 1.02)
+    // Stairs up to the hatch along the east wall, with a handrail:
+    // low at the north end, top step under the hatch (hatchStairs).
+    for (const [i, st] of hatchStairs(W, D, H).entries()) {
+      B(2.0, .22, 1.05, material(0xffffff, {map: woodTex(1, 1), rough: .7}),
+        cx + st.dx, floorY + st.dy, cz + st.dz, {collide: true})
+      if (i % 2 === 0) Dt(.07, 1.0, .07, darkMetal, cx + st.dx - 1.05,
+        floorY + st.dy + .55, cz + st.dz)
     }
-    Dt(.08, .08, 9.4, darkMetal, cx + W / 2 - 2.65, floorY + 2.9, cz + D / 2 - 6.3, {rx: .46})
+    Dt(.08, .08, 8.6, darkMetal, cx + W / 2 - 2.95, floorY + 3.2, cz + 1.56, {rx: -.48})
     // Elevator cab, SW corner: framed, lit, floor indicator.
     const lift = {x: cx - W / 2 + 2.1, z: cz + D / 2 - 2.1}
     B(3.4, H, .3, 0x3a4048, lift.x, wy, lift.z - 1.7, {collide: true, rough: .4, metal: .5})
@@ -741,12 +851,12 @@ export function createInteriors(ctx, {motor, respawn}) {
         -3.8, 1.65, -1.2)
       floorLamp(-6.6, -5.4); plant(-1.2, -5.6)
       // Bed with headboard, pillows, blanket (NE, clear of the stairs).
-      F(group, 3.1, .55, 4.3, 0x5a4632, 4.6, .28, -4.6, {collide: [3.2, .8, 4.4], tag: 'prop'})
-      F(detail, 2.9, .32, 4.05, 0xe8e2d4, 4.6, .68, -4.6, {rough: .95})
-      F(detail, 2.9, .16, 2.5, trimMat, 4.6, .86, -3.85, {rough: .95})
-      F(detail, 3.1, 1.35, .18, 0x4a3626, 4.6, .95, -6.8)
+      F(group, 3.1, .55, 4.3, 0x5a4632, 4.6, .28, -4.95, {collide: [3.2, .8, 4.4], tag: 'prop'})
+      F(detail, 2.9, .32, 4.05, 0xe8e2d4, 4.6, .68, -4.95, {rough: .95})
+      F(detail, 2.9, .16, 2.5, trimMat, 4.6, .86, -4.2, {rough: .95})
+      F(detail, 3.1, 1.35, .18, 0x4a3626, 4.6, .95, -7.08)
       for (const sx of [-1, 1])
-        F(detail, 1.15, .24, .72, 0xf4efe2, 4.6 + sx * .72, .92, -6.25, {rough: .96})
+        F(detail, 1.15, .24, .72, 0xf4efe2, 4.6 + sx * .72, .92, -6.55, {rough: .96})
       F(detail, .8, .62, .55, 0x6b4a35, 2.55, .31, -6.3)
       F(detail, .3, .42, .3, bulbMat, 2.55, .85, -6.3, {geo: GEO.cone})
       // Kitchen run along the south wall + dining set.
@@ -797,7 +907,7 @@ export function createInteriors(ctx, {motor, respawn}) {
       for (let i = 0; i < 4; i++)
         F(detail, .16, .2, .16, 0xf4efe2, 3.2 + i * .42, 1.25, -5.7, {geo: GEO.cyl})
       shelf(6.9, -6.9, 0, 3.4)
-      for (const [dx, dz] of [[-6, .6], [-2, 1.6], [2.2, .8], [6, 1.8], [-4, 4.6], [.4, 5.2], [4.8, 5.0]]) {
+      for (const [dx, dz] of [[-6, .6], [-2, 1.6], [2.2, .8], [6, 1.8], [-4, 4.6], [-1.4, 5.1], [4.8, 5.0]]) {
         F(group, 1.65, .09, 1.65, 0xe8e0d0, dx, .76, dz,
           {geo: GEO.cyl, rough: .45, collide: [1.55, .85, 1.55], tag: 'prop'})
         F(detail, .12, .72, .12, darkMetal, dx, .38, dz, {geo: GEO.cyl})
@@ -910,7 +1020,7 @@ export function createInteriors(ctx, {motor, respawn}) {
         F(group, 1.25, .52, .9, 0x8a6a44, -8.6, .27 + i * .54, -5.6,
           {rough: .9, collide: i ? undefined : [1.3, 1.65, .95], tag: 'prop'})
       // Cafe tables south, clear of the door swing.
-      for (const [dx, dz] of [[-6.2, .8], [-2.2, 1.8], [2.2, .9], [-4.2, 4.9], [.6, 5.3]]) {
+      for (const [dx, dz] of [[-6.2, .8], [-2.2, 1.8], [2.2, .9], [-4.2, 4.9], [-1.5, 5.2]]) {
         F(group, 1.55, .09, 1.55, 0xf2e6d2, dx, .76, dz,
           {geo: GEO.cyl, rough: .5, collide: [1.45, .85, 1.45], tag: 'prop'})
         F(detail, .12, .72, .12, 0x6b4a35, dx, .38, dz, {geo: GEO.cyl})
@@ -1244,19 +1354,21 @@ export function createInteriors(ctx, {motor, respawn}) {
       }
       F(group, .62, 1.05, 1.7, 0x9c3d38, -7.9, .55, -3.4, {collide: [.75, 1.2, 1.8], tag: 'prop'})
       F(detail, .55, .14, .9, 0x22262e, -7.9, 1.32, -3.9)
-      F(detail, .07, 1.1, .07, darkMetal, 1.8, H - .7, 5.6, {geo: GEO.cyl})
-      F(detail, .62, 1.5, .62, 0x7a2e35, 1.8, H - 2.0, 5.6, {geo: GEO.cyl, rough: .85})
+      F(detail, .07, 1.1, .07, darkMetal, 3.6, H - .7, 5.6, {geo: GEO.cyl})
+      F(detail, .62, 1.5, .62, 0x7a2e35, 3.6, H - 2.0, 5.6, {geo: GEO.cyl, rough: .85})
       plant(8.4, 6.4); pendant(-3, .5); pendant(3.5, .5)
     }
     // Ceiling lights + interior point light (distance-gated in step).
     for (const dx of [-W / 4, W / 4])
       Dt(2.6, .09, 1.1, material(0xfff2c4, {emissive: 0xccaa55}), cx + dx, floorY + H - .22, cz)
-    const light = new T.PointLight(0xffe2b0, 0, 36, 1.6)
-    light.position.set(cx, floorY + H - .8, cz)
-    group.add(light)
+    // Light places, not lights: a fixed pool (below) serves the
+    // nearest buildings. Per-building lights toggled visible changed
+    // NUM_POINT_LIGHTS and recompiled every lit material = freeze.
+    const light = {x: cx, y: floorY + H - .8, z: cz, dist: 36, decay: 1.6}
 
     // ---- street storefront pavilion (lift lobby / shop) -------------
-    const street = {x: roof.x + roof.w / 2 + 7, z: roof.z}
+    const street = choosePavilionSpot(found, roof, pavilionSpots)
+    pavilionSpots.push(street)
     const sx = street.x, sz = street.z
     const S = (w, h, d, c, x, y, z, o) => box(streetGroup, w, h, d, c, x, y, z, o)
     const SD = (w, h, d, c, x, y, z, o) => box(streetDetail, w, h, d, c, x, y, z, o)
@@ -1302,8 +1414,8 @@ export function createInteriors(ctx, {motor, respawn}) {
     streetDetail.add(poster)
     SD(.55, .6, .55, 0x9a5a40, sx + 2.6, .58, sz - 1.9, {geo: GEO.cyl, rough: .9})
     SD(.68, .72, .68, 0x2e6b3e, sx + 2.45, 1.42, sz - 2.0, {geo: GEO.sphere, rough: .96})
-    SD(1.5, .08, 1.5, 0xe8e0d0, sx + 1.2, 1.02, sz + 1.3, {geo: GEO.cyl, rough: .45})
-    SD(.12, .72, .12, darkMetal, sx + 1.2, .62, sz + 1.3, {geo: GEO.cyl})
+    SD(1.5, .08, 1.5, 0xe8e0d0, sx + 1.2, 1.02, sz - 1.2, {geo: GEO.cyl, rough: .45})
+    SD(.12, .72, .12, darkMetal, sx + 1.2, .62, sz - 1.2, {geo: GEO.cyl})
     for (const dz of [-1.2, 1.2]) {
       SD(.035, .7, .035, darkMetal, sx, 3.5, sz + dz, {geo: GEO.cyl})
       SD(.5, .32, .5, trimMat, sx, 3.05, sz + dz, {geo: GEO.cone, rough: .45, metal: .3})
@@ -1313,9 +1425,73 @@ export function createInteriors(ctx, {motor, respawn}) {
     kioskSign.scale.set(15, 3.75, 1)
     kioskSign.position.set(sx, 6.6, sz)
     streetGroup.add(kioskSign)
-    const shopLight = new T.PointLight(0xffe2b0, 0, 20, 1.7)
-    shopLight.position.set(sx, 3.1, sz)
-    streetGroup.add(shopLight)
+    const shopLight = {x: sx, y: 3.1, z: sz, dist: 20, decay: 1.7}
+
+    // ---- entry markers: glowing door/hatch/lift frames -------------
+    // Separate unmerged groups, distance-culled in step (only the
+    // nearest building's markers ever draw). Basic material, shared
+    // geometry: no lights, no per-frame allocation.
+    const entry = entryPoints({cx, cz, floorY, W, D, H,
+      pavilion: street, lift})
+    const guideMat = new T.MeshBasicMaterial({color: trim, transparent: true,
+      opacity: .92, depthWrite: false})
+    const roofGuide = new T.Group(), streetGuide = new T.Group()
+    const chevrons = []
+    const gbox = (parent, w, h, d, x, y, z) => {
+      const m = mesh(GEO.box, w, h, d, guideMat, x, y, z)
+      m.renderOrder = 9
+      parent.add(m)
+      return m
+    }
+    const chevron = (parent, x, y, z) => {
+      const m = mesh(GEO.cone, .95, 1.15, .95, guideMat, x, y, z, {rx: Math.PI})
+      m.renderOrder = 9
+      parent.add(m)
+      chevrons.push({mesh: m, y})
+      return m
+    }
+    const guideLabel = (parent, text, x, y, z, w = 7) => {
+      const sprite = label(text, accentCss[index])
+      sprite.scale.set(w, w / 4, 1)
+      sprite.position.set(x, y, z)
+      sprite.material.depthTest = false
+      sprite.renderOrder = 11
+      parent.add(sprite)
+      return sprite
+    }
+    // Rooftop door frame (visible from the deck and from inside).
+    for (const side of [-1, 1])
+      gbox(roofGuide, .18, 3.2, .8, cx + side * 1.35, floorY + 1.6, cz + D / 2)
+    gbox(roofGuide, 2.9, .2, .8, cx, floorY + 3.3, cz + D / 2)
+    chevron(roofGuide, cx, floorY + 4.7, cz + D / 2 + 1.3)
+    guideLabel(roofGuide, 'ENTER', cx, floorY + 5.9, cz + D / 2 + 1.3)
+    // Hatch rim glow + chevron over the gap.
+    const hx = entry.hatch.x, hz = entry.hatch.z
+    gbox(roofGuide, hatchW, .16, .16, hx, floorY + H + .24, cz + D / 2 - hatchD)
+    gbox(roofGuide, hatchW, .16, .16, hx, floorY + H + .24, cz + D / 2)
+    gbox(roofGuide, .16, .16, hatchD, cx + W / 2 - hatchW, floorY + H + .24, hz)
+    gbox(roofGuide, .16, .16, hatchD, cx + W / 2, floorY + H + .24, hz)
+    chevron(roofGuide, hx, floorY + H + 2.0, hz)
+    guideLabel(roofGuide, 'HATCH', hx, floorY + H + 3.2, hz, 6)
+    // Lift cab opening frame + label (exit guidance from inside).
+    for (const side of [-1, 1])
+      gbox(roofGuide, .16, 3.2, .16, lift.x + 1.78, floorY + 1.6, lift.z + side * 1.55)
+    gbox(roofGuide, .16, .18, 3.3, lift.x + 1.78, floorY + 3.3, lift.z)
+    guideLabel(roofGuide, 'LIFT', lift.x + 1.4, floorY + 3.95, lift.z, 5.5)
+    // Street lift door frame, chevron, label and a short light beam.
+    for (const dz of [.42, 2.18])
+      gbox(streetGuide, .8, 3.2, .18, sx + 3.5, 1.6, sz + dz)
+    gbox(streetGuide, .8, .2, 1.95, sx + 3.5, 3.3, sz + 1.3)
+    chevron(streetGuide, sx + 4.7, 4.7, sz + 1.3)
+    guideLabel(streetGuide, 'ENTER · LIFT', sx + 4.5, 5.9, sz + 1.3, 9.5)
+    const beam = new T.Mesh(GEO.cyl, new T.MeshBasicMaterial({color: trim,
+      transparent: true, opacity: .15, blending: T.AdditiveBlending,
+      depthWrite: false, side: T.DoubleSide}))
+    beam.scale.set(.55, 10, .55)
+    beam.position.set(sx + 4.4, 5, sz + 1.3)
+    beam.frustumCulled = false
+    streetGuide.add(beam)
+    roofGuide.visible = streetGuide.visible = false
 
     // ---- two residents wandering the furnished interior -------------
     // Wander points kept clear of each type's furniture.
@@ -1338,14 +1514,23 @@ export function createInteriors(ctx, {motor, respawn}) {
       ...npcs.map(n => n.group)]))
     mergeStatic(streetDetail)
     mergeStatic(streetGroup, new Set([streetDetail, shopLight]))
-    ctx.scene.add(group, far, streetGroup)
+    ctx.scene.add(group, far, streetGroup, roofGuide, streetGuide)
     buildings.push({type, role: INTERIOR_ROLES[type], group, detail, far, streetGroup,
       streetDetail, colliders, panes,
-      light, shopLight, centre: {x: cx, z: cz}, floorY, W, D, lift, street, beacon,
+      light, shopLight, centre: {x: cx, z: cz}, floorY, W, D, H, lift, beacon,
+      // street is the actual lift door (map marker / waypoint /
+      // travel target); pavilion is the lobby centre (lift trigger).
+      street: {x: entry.streetDoor.x, z: entry.streetDoor.z},
+      pavilion: street, entry, roofGuide, streetGuide, chevrons,
       npcs, npc: npcs[0], waypoints})
   })
 
-  let liftCooldown = 0, elapsed = 0
+  const lightPool = Array.from({length:4},() => {
+    const light = new T.PointLight(0xffe2b0,0,36,1.6)
+    ctx.scene.add(light); return light
+  })
+  let liftCooldown = 0, elapsed = 0, legendAt = 0
+  const guide = createEntryGuide(MAP_ENTRY_LEGEND)
   const shards = []
   function breakPane(pane) {
     pane.broken = true
@@ -1363,10 +1548,11 @@ export function createInteriors(ctx, {motor, respawn}) {
     elapsed += dt; liftCooldown -= dt
     // Quality governor sheds interior radius too, not just pixels.
     const lod = ctx.quality?.detail ?? 1
+    const desiredLights = []
     for (const b of buildings) {
       const roofDist = Math.hypot(player.x - b.centre.x, player.y - b.floorY,
         player.z - b.centre.z)
-      const streetDist = Math.hypot(player.x - b.street.x, player.y - 2, player.z - b.street.z)
+      const streetDist = Math.hypot(player.x - b.pavilion.x, player.y - 2, player.z - b.pavilion.z)
       b.group.visible = roofDist < INTERIOR_LOD.building*lod
       // Beacon/sign would fill the interior view close up, and are
       // pointless across the city.
@@ -1374,14 +1560,20 @@ export function createInteriors(ctx, {motor, respawn}) {
       b.detail.visible = roofDist < INTERIOR_LOD.detail*lod
       b.streetGroup.visible = streetDist < INTERIOR_LOD.street*lod
       b.streetDetail.visible = streetDist < INTERIOR_LOD.streetDetail*lod
-      // Lights are visibility-culled, not just dimmed: a visible
-      // PointLight at intensity 0 still costs every standard-material
-      // fragment in the scene, and ten buildings carried twenty.
-      b.light.visible = roofDist < INTERIOR_LOD.light
-      b.light.intensity = b.light.visible ? 14 + 46 * lamp : 0
-      b.shopLight.visible = streetDist < 60
-      b.shopLight.intensity = b.shopLight.visible ? 8 + 26 * lamp : 0
+      if (roofDist < INTERIOR_LOD.light)
+        desiredLights.push({d:roofDist,place:b.light,
+          intensity:14 + 46 * lamp})
+      if (streetDist < 60)
+        desiredLights.push({d:streetDist,place:b.shopLight,
+          intensity:8 + 26 * lamp})
       b.beacon.material.opacity = .10 + .08 * Math.sin(elapsed * 2.4)
+      // Entry markers: culled to the building's neighbourhood, and
+      // height-gated so street markers don't show from the roof (or
+      // rooftop markers through the host building from the street).
+      b.roofGuide.visible = roofDist < ENTRY_MARKER_RANGE && player.y > b.floorY - 16
+      b.streetGuide.visible = streetDist < ENTRY_MARKER_RANGE && player.y < 12
+      if (b.roofGuide.visible || b.streetGuide.visible)
+        for (const c of b.chevrons) c.mesh.position.y = c.y + Math.sin(elapsed * 3) * .22
       // Residents: wander between waypoints, idle and look about.
       if (roofDist < INTERIOR_LOD.npcUpdate) for (const npc of b.npcs) {
         npc.setDetail(roofDist < INTERIOR_LOD.npcDetail)
@@ -1410,18 +1602,18 @@ export function createInteriors(ctx, {motor, respawn}) {
       // Breakable glass.
       if (roofDist < 40) for (const pane of b.panes) {
         if (pane.broken) continue
-        const d = Math.hypot(player.x - pane.x, player.y + .9 - pane.y, player.z - pane.z)
-        if (d < 1.15 && glassBreaks(motor.velocity.length())) breakPane(pane)
+        if (paneDistance(pane, player) < 1.3 && glassBreaks(motor.velocity.length()))
+          breakPane(pane)
       }
       // Elevator: jump inside the cab to ride down; jump in/at the
       // street storefront to ride up.
       if (liftCooldown <= 0 && input?.jumpDown) {
         const inCab = Math.abs(player.x - b.lift.x) < 1.7 &&
           Math.abs(player.z - b.lift.z) < 1.7 && Math.abs(player.y - b.floorY) < 2.2
-        const atShop = Math.hypot(player.x - b.street.x, player.z - b.street.z) < 4.6 &&
+        const atShop = Math.hypot(player.x - b.pavilion.x, player.z - b.pavilion.z) < 4.6 &&
           player.y < 5
         if (inCab) {
-          respawn([b.street.x + 5.6, .15, b.street.z + 1.3], motor.yaw)
+          respawn([b.pavilion.x + 5.6, .15, b.pavilion.z + 1.3], motor.yaw)
           liftCooldown = 1.2
         } else if (atShop) {
           respawn([b.lift.x, b.floorY + .25, b.lift.z], motor.yaw)
@@ -1429,6 +1621,23 @@ export function createInteriors(ctx, {motor, respawn}) {
         }
       }
     }
+    // HUD prompt + first-time toast + big-map legend.
+    const state = guideState(buildings, player)
+    if (state && state.nearDist < 65) guide.toastOnce()
+    guide.prompt(state)
+    if (elapsed - legendAt > .3) {
+      legendAt = elapsed
+      guide.mapLegend(buildings.length > 0 && typeof document !== 'undefined' &&
+        !!document.querySelector('#atlas-title')?.getClientRects().length)
+    }
+    desiredLights.sort((a,b) => a.d-b.d)
+    lightPool.forEach((light,i) => {
+      const want = desiredLights[i]
+      if (!want) { light.intensity = 0; return }
+      light.position.set(want.place.x,want.place.y,want.place.z)
+      light.distance = want.place.dist; light.decay = want.place.decay
+      light.intensity = want.intensity
+    })
     for (let i = shards.length - 1; i >= 0; i--) {
       const s = shards[i]; s.life -= dt; s.vy -= 18 * dt
       s.mesh.position.x += s.vx * dt
@@ -1444,7 +1653,7 @@ export function createInteriors(ctx, {motor, respawn}) {
       // Distance-filter like the subway: 516 colliders through every
       // physics update was pure overhead across the city.
       if (player && Math.hypot(b.centre.x-player.x,b.centre.z-player.z) > 220 &&
-          Math.hypot(b.street.x-player.x,b.street.z-player.z) > 220) continue
+          Math.hypot(b.pavilion.x-player.x,b.pavilion.z-player.z) > 220) continue
       for (const c of b.colliders)
         if (!(c.tag === 'glass' && b.panes.some(p => p.collider === c && p.broken))) out.push(c)
     }

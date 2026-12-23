@@ -19,6 +19,11 @@
 // row a device cannot hold is made smaller for its whole class.
 
 export const MB = 1048576
+// The frame's own budget, beside the device's: work moved off the frame
+// (perf.js) runs in slices of sliceMs; a frame over hitchMs is felt as a
+// stutter and over freezeMs as a freeze, and is recorded and left out of
+// the governor's judgement (quality.js) rather than answered with a resize.
+export const FRAME_BUDGET = Object.freeze({sliceMs:4,hitchMs:50,freezeMs:200})
 // What one builder holds of the page's own memory: its plan, the far data
 // and its building heap.
 export const BUILDER = 160*MB

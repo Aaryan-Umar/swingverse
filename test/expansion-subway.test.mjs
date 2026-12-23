@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {chooseNetwork, trainState, entrancesLocal, localToWorld, worldToLocal,
+import {chooseNetwork, entrancePlacement, ENTRANCE_FOOTPRINT, trainState,
+  entrancesLocal, localToWorld, worldToLocal,
   STATION_U, STATION_NAMES, PLATFORM_Y, TRACK_Y, CEILING_Y} from '../src/expansion/subway.js'
 import {setUndergroundZones, undergroundAt} from '../src/expansion/subway-zones.js'
 import {geometry} from '../src/game/motion/geometry.js'
@@ -95,4 +96,76 @@ test('walking down the entrance stair reaches the mezzanine, and back up', () =>
 test('station geometry depths leave headroom and a platform drop', () => {
   assert.ok(CEILING_Y-PLATFORM_Y>4.4)
   assert.ok(PLATFORM_Y-TRACK_Y>.9 && PLATFORM_Y-TRACK_Y<1.4)
+})
+
+test('signals are red only while their train approaches or passes', async () => {
+  const {signalRed} = await import('../src/expansion/subway.js')
+  assert.equal(signalRed(0,1,50),true) // approaching
+  assert.equal(signalRed(60,1,50),true) // just passed, still clearing
+  assert.equal(signalRed(200,1,50),false) // cleared
+  assert.equal(signalRed(-200,1,50),false) // far behind
+  assert.equal(signalRed(0,-1,-50),true) // opposite direction
+  assert.equal(signalRed(-200,-1,50),false) // cleared, opposite direction
+})
+
+test('depth fade only claims the subway footprint below street', async () => {
+  const {depthFade,PLATFORM_Y} = await import('../src/expansion/subway.js')
+  const {STREET_Y} = await import('../src/expansion/streetlife.js')
+  assert.equal(depthFade(STREET_Y,0,0),0)
+  assert.equal(depthFade(PLATFORM_Y,0,0),1)
+  assert.equal(depthFade(PLATFORM_Y,900,0),0)
+  assert.equal(depthFade(PLATFORM_Y,0,200),0)
+  const mid = depthFade(STREET_Y-4.5,0,0)
+  assert.ok(mid>0 && mid<1)
+})
+
+test('trains never reach the buffer stops or end walls', async () => {
+  const {BUFFER_U,END_WALL_U,TRAIN_CAR_LEN} =
+    await import('../src/expansion/subway.js')
+  for (const dir of [1,-1])
+    for (let t=0;t<240;t+=.25) {
+      const front = Math.abs(trainState(t,dir).u)+TRAIN_CAR_LEN/2
+      assert.ok(front<BUFFER_U-4,`front ${front} vs buffer ${BUFFER_U}`)
+    }
+  assert.ok(END_WALL_U>BUFFER_U)
+})
+
+test('placement hard-rejects road: all-pavement beats near-summit carriageway', () => {
+  // Carriageway everywhere near the summit; the only pavement is a
+  // band 120 m north. The old scorer sat entrances in the road for
+  // centrality; the footprint must now land wholly on sidewalk.
+  const sample = (x,z) => ({blocked:false,sidewalk:z>104&&z<132})
+  const net = chooseNetwork(sample,[94,460,0])
+  const placed = entrancePlacement(sample,net)
+  assert.equal(placed.road,0,`road samples ${placed.road}`)
+  assert.equal(placed.blocked,0)
+  assert.equal(placed.valid,true)
+})
+
+test('placement prefers stairwells aligned along the street', () => {
+  // Same footprint coverage either way; only the street direction
+  // differs. Pavement running along the stair axis (v) must outscore
+  // pavement running across it, where the stairwell would straddle
+  // kerb and building line.
+  const net = {x:0,z:0,yaw:0}
+  const alongStreet = (x,z) => ({
+    blocked:false,
+    sidewalk:Math.abs(((x+57.5)%115+115)%115-57.5)<4})
+  const acrossStreet = (x,z) => ({blocked:false,sidewalk:z>24&&z<48})
+  const a = entrancePlacement(alongStreet,net)
+  const b = entrancePlacement(acrossStreet,net)
+  assert.equal(a.road,0); assert.equal(b.road,0)
+  assert.ok(a.align>b.align,`align ${a.align} vs ${b.align}`)
+  assert.ok(a.score>b.score)
+})
+
+test('entrance footprint covers the railed opening, not the road', () => {
+  // Railing line is u ±2.35, v from -7.2 (back rail) to +0.4 (head);
+  // every scored sample stays inside that rectangle plus the head
+  // pavement, so a valid placement cannot overhang the carriageway.
+  for (const [du,dv] of ENTRANCE_FOOTPRINT) {
+    assert.ok(Math.abs(du)<=2.4,`du ${du}`)
+    assert.ok(dv>=-7.2&&dv<=1.4,`dv ${dv}`)
+  }
+  assert.ok(ENTRANCE_FOOTPRINT.length>=15)
 })

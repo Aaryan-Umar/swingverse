@@ -12,6 +12,11 @@ export const GUIDE = {
     ['Move', 'W', 'A', 'S', 'D'],
     ['Sprint / timed pull on a swing', 'Shift'],
     ['Walk (hold)', 'C'],
+    ['Crouch (hold, tap to latch, sprint to slide)', 'X'],
+    ['Dodge roll', 'Z'],
+    ['Strafe / backpedal facing (hold)', 'Alt'],
+    ['Emotes (wave, point, selfie, thumbs up)', '1', '2', '3', '4'],
+    ['Emote wheel (hold + WASD)', 'Y'],
     ['Swing (hold)', 'E'],
     ['Jump / zip in the air', 'Space'],
     ['Dive', 'Q', 'Ctrl'],
@@ -22,7 +27,8 @@ export const GUIDE = {
     ['Face the checkpoint', 'T'],
     ['Big map', 'N'],
     ['Leaderboard', 'Tab'],
-    ['Restart', 'R', 'V'],
+    ['First / third person', 'V'],
+    ['Restart', 'R'],
     ['Radio on or off', 'M'],
     ['Radio tuner', 'U'],
     ['Dance, and change it', 'G', '← →'],
@@ -39,6 +45,7 @@ export const GUIDE = {
     ['Take a corner', '~Throw Swing sideways'],
     ['Jump', '~Jump button'],
     ['Dive', '~Dive button'],
+    ['First / third person', '~Pause, then View'],
     ['Face the checkpoint', '~Tap the arrow'],
     ['Big map', '~Tap the map'],
     ['Pause', '~Pause, top right']
@@ -48,9 +55,13 @@ export const GUIDE = {
     ['Look', 'Right stick'],
     ['Zoom', 'LB', 'RB'],
     ['Sprint', 'LT'],
+    ['Crouch (hold)', 'X'],
+    ['Dodge roll', '~Click the left stick'],
+    ['Emotes', '~D-pad'],
     ['Swing (hold)', 'RT'],
     ['Jump', 'A'],
     ['Dive', 'B'],
+    ['First / third person', '~Pause, then View'],
     ['Face the checkpoint', '~Click the right stick'],
     ['Big map', 'Y'],
     ['Restart', 'View'],
@@ -75,14 +86,27 @@ export const times = speed => `${+speed.toFixed(2)}×`
 
 // The camera's settings under the lists (sense.js), the same on every tab:
 // the vertical look the other way round, and how fast every look turns.
-export const camera = ({invert = false, speed = 1} = {}) =>
+export const camera = ({invert = false, speed = 1, view, fpFov, fpSensitivity, fpBob} = {}) =>
   `<section class="camera" aria-labelledby="camera-title"><h3 id="camera-title">Camera</h3>`+
   `<div class="row"><span id="invert-label">Invert vertical look</span>`+
   `<button type="button" class="flip" data-act="invert" aria-pressed="${invert}" aria-labelledby="invert-label">${invert ? 'On' : 'Off'}</button></div>`+
   `<div class="row speed"><label for="look-speed">Look speed</label>`+
   `<input type="range" id="look-speed" data-act="speed" min="${SLOWEST}" max="${FASTEST}" step="${STEP}" value="${speed}" aria-valuetext="${times(speed)}">`+
   `<output for="look-speed">${times(speed)}</output></div>`+
-  `<p class="note">For the mouse, touch, the arrow keys and a gamepad's stick. 1× is the game's own.</p></section>`
+  `<p class="note">For the mouse, touch, the arrow keys and a gamepad's stick. 1× is the game's own.</p>`+
+  (view === undefined ? '' :
+  `<div class="row"><span id="view-label">First person</span>`+
+  `<button type="button" class="flip" data-act="view" aria-pressed="${view === 'first'}" aria-labelledby="view-label">${view === 'first' ? 'On' : 'Off'}</button></div>`+
+  `<div class="row speed"><label for="fp-fov">First-person field of view</label>`+
+  `<input type="range" id="fp-fov" data-act="fpFov" min="60" max="100" step="1" value="${fpFov}" aria-valuetext="${fpFov} degrees">`+
+  `<output for="fp-fov">${fpFov}°</output></div>`+
+  `<div class="row speed"><label for="fp-sensitivity">First-person look sensitivity</label>`+
+  `<input type="range" id="fp-sensitivity" data-act="fpSensitivity" min=".4" max="2" step=".05" value="${fpSensitivity}" aria-valuetext="${times(fpSensitivity)}">`+
+  `<output for="fp-sensitivity">${times(fpSensitivity)}</output></div>`+
+  `<div class="row"><span id="fp-bob-label">Head bob</span>`+
+  `<button type="button" class="flip" data-act="fpBob" aria-pressed="${!!fpBob}" aria-labelledby="fp-bob-label">${fpBob ? 'On' : 'Off'}</button></div>`+
+  `<p class="note">V steps between first and third person. In first person the wheel or a pinch widens or narrows the field of view, and Auto cam rests.</p>`)+
+  `</section>`
 
 // The page, on `device` ('keyboard', 'touch' or 'gamepad'). `direct`: opened
 // straight from play, with an X back to the game. `sense`: the camera's
@@ -107,11 +131,14 @@ export function controlsPanel({device, sense = null}) {
   }
   // The slider moves the view's speed as it goes, and says it.
   node.addEventListener('input',e=>{
-    if (e.target.dataset?.act !== 'speed' || !sense) return
-    sense.setSpeed(e.target.value)
-    const said = times(sense.speed)
-    e.target.setAttribute('aria-valuetext',said)
-    node.querySelector('output[for="look-speed"]').textContent = said
+    const act = e.target.dataset?.act
+    if (!sense || !['speed','fpFov','fpSensitivity'].includes(act)) return
+    if (act === 'speed') sense.setSpeed(e.target.value)
+    else if (act === 'fpFov') sense.setFpFov?.(e.target.value)
+    else sense.setFpSensitivity?.(e.target.value)
+    const said = act === 'fpFov' ? sense.fpFov+'°' : times(act === 'speed' ? sense.speed : sense.fpSensitivity)
+    e.target.setAttribute('aria-valuetext',act === 'fpFov' ? sense.fpFov+' degrees' : said)
+    node.querySelector(`output[for="${e.target.id}"]`).textContent = said
   })
   node.addEventListener('click',e=>{
     const hit = e.target.closest('button')
@@ -122,6 +149,18 @@ export function controlsPanel({device, sense = null}) {
       sense.setInvert(!sense.invert)
       hit.setAttribute('aria-pressed',String(sense.invert))
       hit.textContent = sense.invert ? 'On' : 'Off'
+      return
+    }
+    if (hit.dataset.act === 'view' && sense?.setView) {
+      sense.setView(sense.view === 'first' ? 'third' : 'first')
+      hit.setAttribute('aria-pressed',String(sense.view === 'first'))
+      hit.textContent = sense.view === 'first' ? 'On' : 'Off'
+      return
+    }
+    if (hit.dataset.act === 'fpBob' && sense?.setFpBob) {
+      sense.setFpBob(!sense.fpBob)
+      hit.setAttribute('aria-pressed',String(!!sense.fpBob))
+      hit.textContent = sense.fpBob ? 'On' : 'Off'
       return
     }
     if (hit.dataset.device && hit.dataset.device !== shown) {

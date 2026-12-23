@@ -42,7 +42,7 @@ test('controls.js honours the chord without stranding held keys', () => {
   assert.match(controls, /if \(!state\.paused && directions\.has\(code\)\) keys\.add\(code\)/)
   // ...and keyup clears keys and actions unconditionally, Ctrl or not,
   // so no key can stick down after the chord.
-  assert.match(controls, /if \(e\.type === 'keyup'\) \{\s+keys\.delete\(code\)\s+held\[actions\[code\]\]\?\.set\(code, false\)/)
+  assert.match(controls, /if \(e\.type === 'keyup'\) \{\s+keys\.delete\(code\)[\s\S]{0,120}held\[actions\[code\]\]\?\.set\(code, false\)/)
   // The bindings themselves are unchanged: Q and Ctrl dive, W moves.
   assert.match(controls, /KeyQ:'dive', ControlLeft:'dive', ControlRight:'dive'/)
 })

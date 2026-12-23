@@ -44,6 +44,10 @@ export const SETTINGS = [
   {do:'quality', name:'Graphics', choice:true, show:s=>({value:title(s.quality||'auto'), icon:'gauge'})},
   // The camera assist: on, the view turns by itself to follow the player.
   {do:'toggleAssist', name:'Auto cam', label:'Auto camera, follows you', show:onOff('assist','auto','manual')},
+  // First person from the eyes, or the third-person boom (V, or a click
+  // of the left stick). A choice, lit both ways.
+  {do:'toggleView', name:'View', label:'View, first or third person', choice:true,
+    show:s=>({value:s.view==='first'?'First':'Third', icon:s.view==='first'?'manual':'auto'})},
   // One switch for the phone's pulse and the gamepad's rumble: shown where
   // the phone can vibrate (navigator.vibrate, which an iPhone lacks) or the
   // pad in use can rumble.

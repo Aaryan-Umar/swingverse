@@ -1,3 +1,5 @@
+import {FRAME_BUDGET} from './budget.js'
+
 // Live quality control. One object describes what the renderer and the
 // world may spend this frame. A governor moves it along a single ladder from
 // frame times: resolution first, then whole features, and back up again when
@@ -186,6 +188,12 @@ export function createGovernor(quality,{goal=50,now=()=>performance.now(),arrivi
 
   function frame(seconds,cpuMs=0){
     if(arriving?.())arrived=now()/1000
+    // A freeze (a shader link, a chunk decode, a collection) is followed
+    // by catch-up work the frame loop owes, which reads as a main thread
+    // setting the rate and sheds effort or resolution — another resize,
+    // another long frame, for a cause quality cannot shorten. The window
+    // holding the freeze and the frames after it are not judged at all.
+    if(seconds*1000>=FRAME_BUDGET.freezeMs){reset();settle=Math.max(settle,8);return false}
     if(settle>0){settle--;return false}
     spans.push(Math.min(.28,seconds));works.push(cpuMs)
     let duration=0

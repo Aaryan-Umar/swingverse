@@ -18,14 +18,22 @@ Speed builds over a chain of well-timed releases: let go early on the upswing to
 
 On a touch screen the three action buttons sit together under the right thumb: Swing where it rests, Jump above it and Dive below. The thumb finds them by feel, from well outside their drawn edges, and after a jump or a dive can slide back down onto Swing without lifting, to catch a line again. A thumb on Swing stays on Swing however far it drags to aim. A pressed button lights up and, where the phone can, gives a short pulse; **Vibration** in the pause menu turns that off, and reduced motion silences it.
 
-A **camera assist** can turn the view for you, on a keyboard, a touch screen or a gamepad. It is off until you turn on **Auto cam** in the pause menu, and the browser remembers it. The view then comes round by itself to sit behind the way you are going, on foot, in the water, in the air and on a line, in a race as in free roam: gently at a walk, quicker at speed, and not at all for a small turn or a wobble on the line. It stays put while you stand still, run along a wall, or come back toward the camera. Where a wall would push the view up against you it holds its turn until there is room, or turns to the free side. Drag the view, or move the mouse or the right stick, and it is yours at once; a moment after you let go it eases back behind. It turns only the view, as your hand would: the checkpoint is still yours to find with its arrow or **F**.
+A **camera assist** can turn the view for you, on a keyboard, a touch screen or a gamepad. It is off until you turn on **Auto cam** in the pause menu, and the browser remembers it. The view then comes round by itself to sit behind the way you are going, on foot, in the water, in the air and on a line, in a race as in free roam: gently at a walk, quicker at speed, and not at all for a small turn or a wobble on the line. It stays put while you stand still, run along a wall, or come back toward the camera. Where a wall would push the view up against you it holds its turn until there is room, or turns to the free side. Drag the view, or move the mouse or the right stick, and it is yours at once; a moment after you let go it eases back behind. It turns only the view, as your hand would: the checkpoint is still yours to find with its arrow or **F**. The assist rests in first person, where the view is yours alone.
+
+**First person** (**V**, or **View** in the pause menu) puts the camera in the head: your arms, the web and the body below stay in the picture, the view bobs a little with your stride, leans into a swing and a wall-run, looks a little way into the flight, and the lens opens with speed. The wheel widens or narrows its field of view; the Controls page sets that field, its look sensitivity and the head bob, and the browser remembers all of it.
 
 | Action | Keyboard and mouse | Touch | Standard gamepad |
 | --- | --- | --- | --- |
 | Move (camera-relative) | WASD | Drag from lower left | Left stick |
 | Slow walk / sprint | Hold C / Shift | Push farther to run | Tilt gently / hold LT |
+| Crouch / slide | Hold X (tap to latch; sprint + X slides) | — | Hold X |
+| Dodge roll | Z (with WASD for direction) | — | Click the left stick |
+| Strafe / backpedal facing | Hold Alt + WASD | — | — |
+| Emotes | 1 wave, 2 point, 3 selfie, 4 thumbs up; hold Y + WASD for the wheel | — | D-pad |
+| Vault | Run at a waist-high obstacle (or jump into it) | Run at it | Run at it |
 | Look | Click to capture the mouse, right drag or arrow keys | Drag on the right | Right stick |
 | Zoom | Wheel | Pinch above the sticks | LB / RB |
+| First / third person | V | Pause, then View | Pause, then View |
 | Face the next checkpoint in a race | F (T works too) | Tap the arrow that points to it | Click the right stick |
 | Jump | Space | Jump | A |
 | Swing | Hold E | Hold Swing and drag to aim | Hold RT |
@@ -40,7 +48,8 @@ Keyboard shortcuts:
 
 | Key | Action |
 | --- | --- |
-| R | Restart on the summit; during a race or on its results card, a clean retry (V works too) |
+| R | Restart on the summit; during a race or on its results card, a clean retry |
+| V | First person, from the eyes, or back to third person; the browser remembers it |
 | Tab | Leaderboard (Tab again to close; Shift+Tab moves between buttons) |
 | F | Face the next checkpoint in a race (T works too) |
 | N | Big map (N again, Esc or a click outside it to close) |

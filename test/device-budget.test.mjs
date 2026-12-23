@@ -101,7 +101,7 @@ test('nothing a page went through makes the pages after it hold less',() => {
     assert.deepEqual(budget({...iphone,...past}),budget(iphone),JSON.stringify(past))
   // The budget keeps no note in the browser of what a page went through,
   // and reads none: only the arm of the comparison a browser drew.
-  assert.deepEqual(Object.keys(made).sort(),['ARMS','BUILDER','CLASSES','MB','TRIAL','armKey','armOf','budget','classOf','crew'])
+  assert.deepEqual(Object.keys(made).sort(),['ARMS','BUILDER','CLASSES','FRAME_BUDGET','MB','TRIAL','armKey','armOf','budget','classOf','crew'])
   const page = ['../src/budget.js','../src/main.js','../src/island/spare.js','../src/island/reach.js']
     .map(f => readFileSync(new URL(f,import.meta.url),'utf8')).join('\n')
   assert.doesNotMatch(page,/swing-budget|history\(\(\)=>localStorage|past\?\.(step|played)/)

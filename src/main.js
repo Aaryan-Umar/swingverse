@@ -300,6 +300,13 @@ function realtime(ctx,game,wardrobe){
     haptics:pulse,
     multiplayer:online,
     toggleAssist(){assist.set(!assist.on);sync()},
+    // V, a click of the left stick, or the pause menu's View switch:
+    // step between the boom and the eyes (game/first-person.js). Kept.
+    toggleView(){
+      const view=game.lens.toggleView()
+      ui.say(view==='first'?'First person':'Third person',1400)
+      sync()
+    },
     // Off leaves the room at once and lets go of all of it; on begins as
     // a new page would.
     toggleMultiplayer(){
@@ -467,7 +474,10 @@ function realtime(ctx,game,wardrobe){
         const hidden=ctx.scene.children.map(o=>[o,o.visible])
         for(const [o] of hidden)o.visible=o===game.actor.root
         previewFrame={pos:cam.position.clone(),quat:cam.quaternion.clone(),yaw:game.motor.yaw,
-          hidden,background:ctx.scene.background}
+          fov:cam.fov,near:cam.near,hidden,background:ctx.scene.background}
+        // The preview is framed for the boom's lens, whatever view play
+        // is in: first person's wide field would shrink the figure.
+        cam.fov=44;cam.near=.097;cam.updateProjectionMatrix()
         ctx.scene.background=new Color(0x050b14)
         game.actor.studio?.(true)
         standPose()
@@ -481,6 +491,7 @@ function realtime(ctx,game,wardrobe){
       }else if(previewFrame){
         cam.position.copy(previewFrame.pos)
         cam.quaternion.copy(previewFrame.quat)
+        cam.fov=previewFrame.fov;cam.near=previewFrame.near;cam.updateProjectionMatrix()
         game.motor.yaw=previewFrame.yaw
         game.actor.root.rotation.y=previewFrame.yaw
         game.actor.studio?.(false)
@@ -623,7 +634,17 @@ function realtime(ctx,game,wardrobe){
     current:()=>courses?.current??null,main:()=>actions.mainCourse(),race:entry=>actions.pickCourse(entry),
     make:()=>actions.maker()}},look:()=>actions.look(),resume}),'map')
   // Controls: every control, for the device in use first.
-  ui.menu.offer(controlsPanel({device:()=>ui.device,sense}),'controls')
+  // The Controls page's camera settings: the look's own (sense.js) and
+  // first person's (expansion/settings.js, through the lens for the view).
+  const cameraSettings={
+    get invert(){return sense.invert},setInvert:v=>sense.setInvert(v),
+    get speed(){return sense.speed},setSpeed:v=>sense.setSpeed(v),
+    get view(){return game.lens.view},setView:v=>{game.lens.setView(v);sync()},
+    get fpFov(){return expansionSettings.fpFov},setFpFov:v=>expansionSettings.set('fpFov',Number(v)),
+    get fpSensitivity(){return expansionSettings.fpSensitivity},
+    setFpSensitivity:v=>expansionSettings.set('fpSensitivity',Number(v)),
+    get fpBob(){return expansionSettings.fpBob},setFpBob:v=>expansionSettings.set('fpBob',!!v)}
+  ui.menu.offer(controlsPanel({device:()=>ui.device,sense:cameraSettings}),'controls')
   if(!proof)remember()
   // Courses players make: the maker, and a course a link brings, loaded the
   // first time either is wanted and never before.
@@ -716,7 +737,7 @@ function realtime(ctx,game,wardrobe){
       boundary:game.motor.action.boundary,quality:quality.mode,board:board.available,
       health:expansionSettings.health,weather:expansionSettings.weather,sky:expansionSettings.sky,
       traffic:expansionSettings.traffic,people:expansionSettings.people,style:expansionSettings.style,
-      hood:expansionSettings.hoodUp&&!wardrobe.worn.suit})
+      hood:expansionSettings.hoodUp&&!wardrobe.worn.suit,view:game.lens.view})
     sound.update(game.listen())
     radio?.sync()
     pending=0;lastStep=prev=performance.now()

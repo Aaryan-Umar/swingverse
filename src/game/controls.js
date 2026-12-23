@@ -7,7 +7,7 @@ import { isCtrlChord } from './input/chord.js'
 
 const shortcuts = {
   KeyP:'togglePause', Escape:'togglePause', Slash:'togglePause',
-  KeyR:'reset', KeyV:'reset', KeyT:'face', KeyH:'hide', KeyM:'toggleMusic', KeyU:'openRadio', KeyG:'dance',
+  KeyR:'reset', KeyV:'toggleView', KeyT:'face', KeyH:'hide', KeyM:'toggleMusic', KeyU:'openRadio', KeyG:'dance',
   [MAP_KEY]:'map'
 }
 const actions = {
@@ -16,8 +16,13 @@ const actions = {
 }
 const directions = new Set([
   'KeyW','KeyA','KeyS','KeyD','KeyC','ShiftLeft','ShiftRight',
-  'ArrowLeft','ArrowRight','ArrowUp','ArrowDown'
+  'ArrowLeft','ArrowRight','ArrowUp','ArrowDown',
+  // Free movement: X crouch (tap latches), Z dodge roll, Alt strafe
+  // facing, Y emote picker (hold + WASD), 1-4 emotes directly.
+  'KeyX','KeyZ','KeyY','AltLeft','AltRight',
+  'Digit1','Digit2','Digit3','Digit4'
 ])
+const emoteKeys = {Digit1:'wave',Digit2:'point',Digit3:'selfie',Digit4:'thumbs'}
 
 // A quick tap between simulation steps must still get one full tick, even
 // during frame drops. Overlapping hands/keys count as one continuous hold.
@@ -51,7 +56,7 @@ export function controls(canvas, config) {
   // `assist` is the view that follows by itself, `haptics` the pulse
   // under a pressed button, and `multiplayer` others in the city.
   const state = { paused:false, sound:false, music:false, night:false, hide:false, boundary:false, summit:false,
-    board:false, quality:'auto', assist:false, haptics:false, multiplayer:false, health:true,
+    board:false, quality:'auto', assist:false, view:'third', haptics:false, multiplayer:false, health:true,
     weather:'auto', sky:'cycle', traffic:'full', people:'full', style:'real' }
   // The saved settings, so the first frame does not announce them.
   state.sound = !!config.sound?.on
@@ -61,10 +66,11 @@ export function controls(canvas, config) {
   state.multiplayer = !!config.multiplayer?.on
   const keys = new Set()
   const jump = button(), grip = button(), dive = button()
-  const flipFront = button(), flipBack = button()
+  const flipFront = button(), flipBack = button(), dodge = button()
   let prevRun = false, flipFrontWas = false, flipBackWas = false
   let gripWins = false
-  const held = {jump, grip, dive, flipFront, flipBack}
+  const held = {jump, grip, dive, flipFront, flipBack, dodge}
+  let emoteQueued = null
   const ui = overlay(on, state, invoke, !!config.haptics?.able)
   const pointer = pointers(on, canvas, state, held, ui, invoke, role=>config.haptics?.tap(role))
   const pad = gamepad(on, state, held, ui, invoke)
@@ -87,6 +93,7 @@ export function controls(canvas, config) {
     const {code} = e
     if (e.type === 'keyup') {
       keys.delete(code)
+      if (code === 'KeyZ') dodge.set(code, false)
       held[actions[code]]?.set(code, false)
       return
     }
@@ -100,7 +107,9 @@ export function controls(canvas, config) {
       return
     }
     // OS shortcuts can swallow keyup, particularly on macOS.
-    if (code === 'Tab' || e.metaKey || e.altKey) return reset()
+    if (code === 'Tab' || e.metaKey) return reset()
+    // Alt alone is strafe-facing; Alt with another key is the browser's.
+    if (e.altKey && code !== 'AltLeft' && code !== 'AltRight') return reset()
     if (e.defaultPrevented || typing) return
     const command = shortcuts[code]
     // A Ctrl chord is the browser's, not the game's (input/chord.js):
@@ -127,7 +136,9 @@ export function controls(canvas, config) {
       return invoke(code === 'KeyF' ? 'face' : 'toggleHood')
     // While a dance plays, Left and Right switch it and leave the view alone.
     if (config.dancing && switches[code]) return invoke(switches[code])
-    if (actions[code]) held[actions[code]].set(code, true)
+    if (code === 'KeyZ') dodge.set(code, true)
+    else if (emoteKeys[code]) emoteQueued = emoteKeys[code]
+    else if (actions[code]) held[actions[code]].set(code, true)
     else keys.add(code)
   }
   on(window,'keydown',keyboard)
@@ -144,6 +155,8 @@ export function controls(canvas, config) {
     dive.reset()
     flipFront.reset()
     flipBack.reset()
+    dodge.reset()
+    emoteQueued = null
     prevRun = false
     gripWins = false
     pointer.reset()
@@ -155,7 +168,7 @@ export function controls(canvas, config) {
     for (const key in state) {
       if (next[key] === undefined) continue
       // Every option is a switch except the graphics mode, which has a name.
-      const value = ['quality','weather','sky','traffic','people','style'].includes(key) ? next[key] : !!next[key]
+      const value = ['quality','weather','sky','traffic','people','style','view'].includes(key) ? next[key] : !!next[key]
       if (value === state[key]) continue
       state[key] = value
       dirty = true
@@ -187,9 +200,15 @@ export function controls(canvas, config) {
     const front = flipFront.tick(), backFlip = flipBack.tick()
     const flipNow = front && !flipFrontWas ? 'front' : backFlip && !flipBackWas ? 'back' : null
     flipFrontWas = front; flipBackWas = backFlip
+    const emoteNow = emoteQueued || pad.emote; emoteQueued = null; pad.emote = null
     return {
       x:x/length, y:y/length,
       walk:keys.has('KeyC'),
+      crouch:keys.has('KeyX') || pad.crouch,
+      dodge:dodge.tick(),
+      strafe:keys.has('AltLeft') || keys.has('AltRight'),
+      emoteHold:keys.has('KeyY'),
+      emote:emoteNow,
       run:runNow, runDown,
       flip:flipNow,
       jump:jump.tick(), jumpDown:jump.value && !jumped,

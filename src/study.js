@@ -60,7 +60,7 @@ export function study(ctx,game){
     return {t:game.t,position:motor.position.toArray(),v:motor.velocity.toArray(),
       heading:motor.yaw,mode,move,anchor:anchor?.toArray(),age,hand,impact,tension,wall:wall?.toArray(),
       eye:game.actor.eyes.toArray(),camera:camera.position.toArray(),yaw:lens.yaw,pitch:lens.pitch,
-      rise:lens.rise,arm:lens.arm,fov:camera.fov,frame:renderer.info.render.frame,
+      rise:lens.rise,arm:lens.arm,fov:camera.fov,view:lens.view,viewBlend:lens.viewBlend,near:camera.near,fp:{...lens.fp},frame:renderer.info.render.frame,
       calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,
       textures:renderer.info.memory.textures,reversed:camera.reversedDepth,mark:game.listen().mark,
       race:game.race.state,sound}

@@ -2,10 +2,17 @@ import * as T from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {MeshoptDecoder} from 'meshoptimizer/decoder'
 
-// A news helicopter that flies varied circuits of the city, leaves, and
-// comes back. Its belly hook/skids are a moving swing anchor, its
-// fuselage, tail, stabilizer, steps and skid rails are exact dynamic
-// colliders (land/ride), and its main and tail rotor discs are lethal.
+// A small fleet (capped at three) of helicopters: a news ship on a
+// varied orbit, a police ship working hover/search stations, and an
+// air-EMS ship flying cross-city transits with rooftop-pad landing
+// approaches. Each has designated, ring-marked swing anchors under
+// the belly, both skids and the tail boom; its fuselage, tail,
+// stabilizer, steps and skid rails are exact dynamic colliders
+// (land/ride), and its main and tail rotor discs are lethal. The
+// fleet shares ONE real spotlight (search/landing, assigned to the
+// nearest ship that needs it) and one pooled spatial-audio rig;
+// every other light is an emissive lens + glow sprite, so the light
+// budget does not grow with the fleet.
 //
 // The airframe is a real sourced model, not primitives: "Helicopter" by
 // Polyfork (https://polyfork.dev/asset/helicopter-9d1986), CC BY 4.0,
@@ -33,6 +40,39 @@ export const SKID_Y = SKID_Y_LOCAL*HELI_SCALE_Y
 export const ANCHOR_RANGE = 205
 export const TAIL_ROTOR_LOCAL = {x:.41,y:.23,z:-9.35,ry:1.18,rz:1.20}
 const CYCLE = 100, PRESENT = 62
+// Fleet roster. One sourced airframe (below) in three liveries with
+// role equipment, slightly different scales and rotor speeds; the
+// scale is folded into colliders, rotor discs and anchors, so what
+// you see is what you hit. Present windows are staggered so the sky
+// usually holds two ships, sometimes one or three, never more.
+export const HELI_FLEET = [
+  {index:0,id:'news',role:'orbit',label:'NEWS 7',sub:'SKY NEWS',
+   reg:'N7NEWS',scale:1,cycle:CYCLE,present:PRESENT,offset:20,
+   rotor:23,body:0xf2f3f5,accent:0xc8102e,secondary:0x1d4e89,
+   tip:[.72,.08,.1]},
+  {index:1,id:'police',role:'hover-search',label:'POLICE',
+   sub:'AIR SUPPORT',reg:'NPD-2',scale:1.07,cycle:132,present:92,
+   offset:96,rotor:21.5,body:0x14264d,accent:0xf4f6f8,
+   secondary:0x0b1220,tip:[.92,.92,.9]},
+  {index:2,id:'ems',role:'transit-landing',label:'AIR EMS',
+   sub:'RESCUE',reg:'N911EM',scale:.94,cycle:168,present:126,
+   offset:66,rotor:24.5,body:0xf6f4ef,accent:0xe85d10,
+   secondary:0xb81f24,tip:[.9,.36,.05]},
+]
+export const heliDef = def => typeof def === 'number'
+  ? HELI_FLEET[def] : typeof def === 'string'
+  ? HELI_FLEET.find(d => d.id === def) ?? HELI_FLEET[0]
+  : def ?? HELI_FLEET[0]
+// Designated swing attachment points (local metres), each with a
+// pulsing amber ring marker in the world. Belly hook is the classic
+// catch; skid rings reward a precise throw; the boom ring hangs
+// clear of the tail rotor (z -7.2 vs the disc at -9.35).
+export const HELI_ANCHORS = [
+  {kind:'belly',at:[0,-2.43,0]},
+  {kind:'skid-left',at:[1.6,-2.42,-.75]},
+  {kind:'skid-right',at:[-1.6,-2.42,-.75]},
+  {kind:'tail-boom',at:[0,-.62,-7.2]},
+]
 // Cruise altitude for a city whose summit roof is summitY: well above
 // ordinary rooftops, still within ANCHOR_RANGE of a tall one.
 export const cruiseAltitude = summitY => Math.min(315,Math.max(245,summitY*.62))
@@ -66,9 +106,13 @@ export const HELI_BOXES = [
 // altitude porpoises gently, so no two passes trace the same line.
 // The first/last 9 s of each appearance are an entry/departure leg
 // from 170 m further out and 65 m higher, eased with a smoothstep.
-function positionAt(t,centre,altitude) {
-  const phase = ((t+20)%CYCLE+CYCLE)%CYCLE
-  const entry = smooth(Math.min(phase,PRESENT-phase)/9)
+const phaseOf = (t,def) => ((t+def.offset)%def.cycle+def.cycle)%def.cycle
+const entryOf = (phase,def) =>
+  smooth(Math.min(phase,def.present-phase)/9)
+
+function orbitPosition(t,centre,altitude,def) {
+  const phase = phaseOf(t,def)
+  const entry = entryOf(phase,def)
   const angle = t*.045+.35*Math.sin(t*.011)
   const radius = 238+48*Math.sin(t*.021+1.3)+24*Math.sin(t*.0073)+(1-entry)*170
   const cx = centre[0]+38*Math.sin(t*.0051)
@@ -79,48 +123,176 @@ function positionAt(t,centre,altitude) {
     cz+Math.sin(angle)*radius)
 }
 
-export function helicopterAt(t, centre = [0,0], altitude = 272) {
-  const phase = ((t+20)%CYCLE+CYCLE)%CYCLE
-  const present = phase < PRESENT
-  const pos = positionAt(t,centre,altitude)
+// Police hover/search: hold a station over a district for ~13 s
+// (slow scan yaw, gentle hover sway), then reposition to the next
+// station over ~12 s. Stations ring a base offset from the centre.
+const POLICE_STATIONS = [[0,0],[112,-52],[45,112],[-98,45],[-30,-112]]
+function policePosition(t,centre,altitude,def) {
+  const phase = phaseOf(t,def), entry = entryOf(phase,def)
+  const base = [centre[0]+295,centre[1]-215]
+  const leg = 26, idx = Math.floor(t/leg)
+  const legT = ((t%leg)+leg)%leg
+  const u = smooth(clamp((legT-13)/12,0,1))
+  const a = POLICE_STATIONS[((idx%5)+5)%5]
+  const b = POLICE_STATIONS[(((idx+1)%5)+5)%5]
+  const x = base[0]+a[0]+(b[0]-a[0])*u+2.2*Math.sin(t*.53)
+  const z = base[1]+a[1]+(b[1]-a[1])*u+2.2*Math.cos(t*.47)
+  // Entry/departure: slide in from further out along the base bearing.
+  const out = Math.hypot(base[0]-centre[0],base[1]-centre[1]) || 1
+  const push = (1-entry)*90
+  return new T.Vector3(
+    x+(base[0]-centre[0])/out*push,
+    altitude-37+9*Math.sin(t*.09+1)+4*Math.sin(t*.31)+(1-entry)*58,
+    z+(base[1]-centre[1])/out*push)
+}
+
+// Air-EMS transit + rooftop landing: keyframed legs between two
+// pads on opposite sides of the centre. Smoothstep interpolation
+// gives zero speed at each key, so descents flare into a hover and
+// the pad dwells are genuinely landed (skids down, rotor at idle).
+// Pad height defaults to a tall-rooftop band below cruise; callers
+// with a surface query can pass opts.padY.
+export const HELI_PADS = [
+  {id:'A',offset:[-365,-265]},{id:'B',offset:[385,305]},
+]
+const emsKeyCache = new Map()
+function emsKeys(centre,altitude,padY) {
+  const cacheKey = `${centre[0]},${centre[1]},${altitude},${padY}`
+  if (emsKeyCache.has(cacheKey)) return emsKeyCache.get(cacheKey)
+  const A = [centre[0]+HELI_PADS[0].offset[0],
+    centre[1]+HELI_PADS[0].offset[1]]
+  const B = [centre[0]+HELI_PADS[1].offset[0],
+    centre[1]+HELI_PADS[1].offset[1]]
+  // Transit band sits below the news orbit (altitude-28 at its
+  // lowest) so the cross-city leg never meets the orbit ship.
+  const cruise = altitude-34
+  const keys = [
+    // [phase, x, z, y]
+    [0,   A[0]-210,A[1]-140,cruise+46],
+    [16,  A[0]-78, A[1]-54, padY+46],
+    [27,  A[0],    A[1],    padY],
+    [41,  A[0],    A[1],    padY],
+    [52,  A[0]+66, A[1]+46, padY+42],
+    [82,  centre[0]+10,centre[1]+24,cruise],
+    [100, B[0]-72, B[1]-58, padY+44],
+    [110, B[0],    B[1],    padY],
+    [121, B[0],    B[1],    padY],
+    [126, B[0]+92, B[1]+70, padY+48],
+    // Absent return leg (invisible) so position/velocity stay
+    // continuous across the cycle wrap instead of teleporting.
+    [140, B[0]+250,B[1]+190,cruise+42],
+    [156, centre[0]-40,centre[1]-540,cruise+30],
+    [168, A[0]-210,A[1]-140,cruise+46],
+  ]
+  emsKeyCache.set(cacheKey,keys)
+  return keys
+}
+function emsPosition(t,centre,altitude,def,opts) {
+  const phase = phaseOf(t,def)
+  const padY = opts?.padY ?? altitude-92
+  const keys = emsKeys(centre,altitude,padY)
+  let i = 0
+  while (i < keys.length-2 && phase > keys[i+1][0]) i++
+  const a = keys[i], b = keys[i+1]
+  const u = smooth(clamp((phase-a[0])/Math.max(1,b[0]-a[0]),0,1))
+  return new T.Vector3(
+    a[1]+(b[1]-a[1])*u,
+    a[3]+(b[3]-a[3])*u+(phase < def.present &&
+      !((phase >= 27 && phase <= 41) || (phase >= 110 && phase <= 121))
+      ? 1.6*Math.sin(t*.6) : 0),
+    a[2]+(b[2]-a[2])*u)
+}
+function positionFor(def,t,centre,altitude,opts) {
+  return def.role === 'hover-search'
+    ? policePosition(t,centre,altitude,def)
+    : def.role === 'transit-landing'
+    ? emsPosition(t,centre,altitude,def,opts)
+    : orbitPosition(t,centre,altitude,def)
+}
+const lerpAngle = (a,b,u) => {
+  let d = b-a
+  while (d > Math.PI) d -= 2*Math.PI
+  while (d < -Math.PI) d += 2*Math.PI
+  return a+d*u
+}
+
+export function helicopterAt(t, centre = [0,0], altitude = 272,
+    defOrId = 0, opts = {}) {
+  const def = heliDef(defOrId)
+  const phase = phaseOf(t,def)
+  const present = phase < def.present
+  const pos = positionFor(def,t,centre,altitude,opts)
   const dt = .12
-  const ahead = positionAt(t+dt,centre,altitude)
-  const behind = positionAt(t-dt,centre,altitude)
-  const velocity = ahead.sub(behind).multiplyScalar(1/(2*dt))
-  const yaw = Math.atan2(velocity.x,velocity.z)
-  const yawAhead = Math.atan2(
-    positionAt(t+dt,centre,altitude).sub(pos).x,
-    positionAt(t+dt,centre,altitude).sub(pos).z)
-  let dyaw = yawAhead-yaw
+  const ahead = positionFor(def,t+dt,centre,altitude,opts)
+  const behind = positionFor(def,t-dt,centre,altitude,opts)
+  const velocity = ahead.clone().sub(behind).multiplyScalar(1/(2*dt))
+  const speed = Math.hypot(velocity.x,velocity.z)
+  // Heading: face travel when moving; on station / on the pad, hold
+  // a scan or pad heading instead of snapping to noise velocity.
+  const travelYaw = Math.atan2(velocity.x,velocity.z)
+  const holdYaw = def.role === 'hover-search'
+    ? .9*Math.sin(t*.11)+.5*Math.sin(t*.043+2)
+    : def.role === 'transit-landing'
+    ? (phase < 70 ? .72 : -.86) : travelYaw
+  const yaw = lerpAngle(holdYaw,travelYaw,smooth(clamp((speed-1.6)/6,0,1)))
+  const yawAt = tt => {
+    const p0 = positionFor(def,tt-dt,centre,altitude,opts)
+    const p1 = positionFor(def,tt+dt,centre,altitude,opts)
+    const vx = p1.x-p0.x, vz = p1.z-p0.z
+    const sp = Math.hypot(vx,vz)/(2*dt)
+    const hold = def.role === 'hover-search'
+      ? .9*Math.sin(tt*.11)+.5*Math.sin(tt*.043+2)
+      : def.role === 'transit-landing'
+      ? (phaseOf(tt,def) < 70 ? .72 : -.86) : Math.atan2(vx,vz)
+    return lerpAngle(hold,Math.atan2(vx,vz),
+      smooth(clamp((sp-1.6)/6,0,1)))
+  }
+  let dyaw = yawAt(t+dt)-yawAt(t-dt)
   if (dyaw > Math.PI) dyaw -= 2*Math.PI
   if (dyaw < -Math.PI) dyaw += 2*Math.PI
-  const yawRate = dyaw/dt
-  const speed = Math.hypot(velocity.x,velocity.z)
+  const yawRate = dyaw/(2*dt)
+  const landed = def.role === 'transit-landing' &&
+    ((phase >= 27 && phase <= 41) || (phase >= 110 && phase <= 121))
+  const landing = def.role === 'transit-landing' && !landed &&
+    ((phase > 16 && phase < 27) || (phase > 100 && phase < 110) ||
+     (phase > 41 && phase < 52) || phase > 121)
+  const mode = !present ? 'absent' : landed ? 'landed'
+    : landing ? 'landing-approach'
+    : def.role === 'hover-search'
+    ? (speed < 3.2 ? 'hover-search' : 'reposition')
+    : def.role === 'transit-landing' ? 'transit' : 'orbit'
   // Coordinated-turn bank and a speed/climb pitch, both clamped to
   // what a light helicopter actually shows. Sign: rotation.z < 0
   // drops the starboard (-X) side, i.e. banks right in a right turn.
-  const bank = clamp(-Math.atan2(speed*yawRate,9.81)*2.4,-.38,.38) // exaggerated x2.4 to read at distance
-  const pitch = clamp(.04+speed*.004-velocity.y*.012,-.07,.18)
+  const bank = landed ? 0
+    : clamp(-Math.atan2(speed*yawRate,9.81)*1.35,-.34,.34)
+  const pitch = landed ? 0
+    : clamp(.03+speed*.004-velocity.y*.012,-.07,.18)
   return {present, phase, position:pos, velocity, yaw, yawRate, speed,
-    bank, pitch, entry:smooth(Math.min(phase,PRESENT-phase)/9)}
+    bank, pitch, entry:entryOf(phase,def),
+    id:def.id, role:def.role, scale:def.scale, mode, landed,
+    rotorFactor:landed ? .6 : landing ? .93
+      : mode === 'hover-search' ? 1.04 : 1}
 }
 
 // World point -> helicopter local frame (unscaled model metres).
 // Player positions are feet; callers add their own centre offset.
 export function helicopterLocal(point, heli) {
+  const sc = heli.scale ?? 1
   const dx = point.x-heli.position.x, dz = point.z-heli.position.z
   const c = Math.cos(heli.yaw), s = Math.sin(heli.yaw)
   return {
-    x:(dx*c-dz*s)/HELI_SCALE_XZ,
-    y:(point.y-heli.position.y)/HELI_SCALE_Y,
-    z:(dx*s+dz*c)/HELI_SCALE_XZ,
+    x:(dx*c-dz*s)/(HELI_SCALE_XZ*sc),
+    y:(point.y-heli.position.y)/(HELI_SCALE_Y*sc),
+    z:(dx*s+dz*c)/(HELI_SCALE_XZ*sc),
   }
 }
 function localToWorld(lx,ly,lz,heli,out) {
+  const sc = heli.scale ?? 1
   const c = Math.cos(heli.yaw), s = Math.sin(heli.yaw)
-  const x = lx*HELI_SCALE_XZ, z = lz*HELI_SCALE_XZ
+  const x = lx*HELI_SCALE_XZ*sc, z = lz*HELI_SCALE_XZ*sc
   out.set(heli.position.x+x*c+z*s,
-    heli.position.y+ly*HELI_SCALE_Y,
+    heli.position.y+ly*HELI_SCALE_Y*sc,
     heli.position.z-x*s+z*c)
   return out
 }
@@ -131,11 +303,12 @@ function localToWorld(lx,ly,lz,heli,out) {
 // the plane a -0.45..+0.35 m band. The hub itself is bodyHit's mast.
 export function mainRotorHit(player, heli) {
   if (!heli?.present) return false
+  const sc = heli.scale ?? 1
   const l = helicopterLocal(player,heli)
-  const dx = l.x*HELI_SCALE_XZ, dz = (l.z-MAST_Z_LOCAL)*HELI_SCALE_XZ
-  const r2 = dx*dx+dz*dz
-  if (r2 > ROTOR_RADIUS*ROTOR_RADIUS || r2 < .36) return false
-  const plane = heli.position.y+ROTOR_Y
+  const dx = l.x*HELI_SCALE_XZ*sc, dz = (l.z-MAST_Z_LOCAL)*HELI_SCALE_XZ*sc
+  const r2 = dx*dx+dz*dz, radius = ROTOR_RADIUS*sc
+  if (r2 > radius*radius || r2 < .36*sc*sc) return false
+  const plane = heli.position.y+ROTOR_Y*sc
   return player.y < plane+.35 && player.y+1.7 > plane-.45
 }
 // Tail rotor: a vertical disc on the port side of the fin. Lethal in
@@ -175,13 +348,26 @@ export function bodyHit(player, heli) {
 }
 
 // Full impact verdict for the health system: rotor discs kill, body
-// impact damage scales with relative speed and penetration. (The
-// expansion loop currently calls rotorHit/bodyHit with a flat 18;
-// switching it to this is a one-line integration, see report.)
+// impact damage scales with relative speed and penetration. Accepts
+// a single ship state or the fleet state (primary + .fleet).
 export function helicopterImpact(player, heli, playerVelocity = null) {
+  // Fleet state (primary state with .fleet attached by the wrapper):
+  // verdict is the worst impact across every ship in the sky.
+  if (heli?.fleet?.length) {
+    let worst = null
+    for (const ship of heli.fleet) {
+      const hit = helicopterImpact(player,
+        ship === heli ? {...ship,fleet:undefined} : ship,playerVelocity)
+      if (hit?.lethal) return hit
+      if (hit && (!worst || hit.damage > worst.damage)) worst = hit
+    }
+    return worst
+  }
   if (!heli?.present) return null
-  if (mainRotorHit(player,heli)) return {kind:'rotor',damage:100,lethal:true}
-  if (tailRotorHit(player,heli)) return {kind:'tail-rotor',damage:100,lethal:true}
+  if (mainRotorHit(player,heli))
+    return {kind:'rotor',damage:100,lethal:true,heliId:heli.id ?? 'news'}
+  if (tailRotorHit(player,heli))
+    return {kind:'tail-rotor',damage:100,lethal:true,heliId:heli.id ?? 'news'}
   const penetration = bodyHit(player,heli)
   if (!penetration) return null
   const rel = playerVelocity
@@ -193,9 +379,50 @@ export function helicopterImpact(player, heli, playerVelocity = null) {
     player.z-heli.position.z)
   if (away.lengthSq() < .01) away.set(Math.sin(heli.yaw),0,Math.cos(heli.yaw))
   away.normalize()
-  return {kind:'helicopter',lethal:false,penetration,
+  return {kind:'helicopter',lethal:false,penetration,heliId:heli.id ?? 'news',
     damage:clamp((6+rel*1.15)*(.55+penetration),8,60),
     push:{x:away.x*17,y:6,z:away.z*17}}
+}
+
+// Spatial rotor/engine mix for one ship: distance gain + air
+// absorption (lowpass), blade-pass rate and turbine pitch with
+// Doppler from radial velocity (positive = receding). Pure, so the
+// pooled audio rig and tests share the same numbers.
+export function helicopterAudioMix({distance=999,radialVelocity=0,
+    wash=0,present=true,rotorFactor=1} = {}) {
+  if (!present || distance > 680)
+    return {gain:0,filterHz:280,bladeRate:11.5,toneHz:610,doppler:1}
+  const doppler = clamp(343/(343+clamp(radialVelocity,-60,60)),.85,1.18)
+  const near = Math.exp(-distance/190)
+  return {
+    gain:Math.min(.11,.085/(1+(distance/95)**1.55)*(1+wash*1.5)),
+    filterHz:270+1150*near+420*wash,
+    bladeRate:11.5*rotorFactor*doppler,
+    toneHz:615*rotorFactor*doppler,
+    doppler,
+  }
+}
+
+// Pick the best designated anchor for a throw: aim alignment first,
+// distance as a tiebreak, so a belly catch is never stolen by a
+// skid ring a metre away, and nothing beyond ANCHOR_RANGE or below
+// the thrower is offered. Candidates: {point,kind,heliId}.
+export function pickSwingAnchor(candidates,origin,aim) {
+  let best = null
+  for (const cand of candidates) {
+    const to = cand.point.clone().sub(origin)
+    const dist = to.length()
+    if (dist < 10 || dist > ANCHOR_RANGE || to.y < 2.5) continue
+    const dot = to.normalize().dot(aim)
+    if (dot <= .22) continue
+    const score = dot-dist/ANCHOR_RANGE*.06-
+      (cand.kind === 'belly' ? 0 : .002)
+    if (!best || score > best.score)
+      best = {point:cand.point,dist,dot,kind:cand.kind,
+        heliId:cand.heliId,score}
+  }
+  if (best) delete best.score
+  return best
 }
 
 // Tiny generated equirect sky as envMap (same trick as props.js):
@@ -227,10 +454,14 @@ function envTexture() {
   skyEnv.needsUpdate = true
   return skyEnv
 }
+const matCache = new Map()
 function mat(color,rough=.5,metal=.08) {
-  return new T.MeshStandardMaterial({color,roughness:rough,
-    metalness:metal,envMap:envTexture(),
-    envMapIntensity:metal > .25 ? .95 : .55})
+  const key = `${color}|${rough}|${metal}`
+  if (!matCache.has(key))
+    matCache.set(key,new T.MeshStandardMaterial({color,roughness:rough,
+      metalness:metal,envMap:envTexture(),
+      envMapIntensity:metal > .25 ? .95 : .55}))
+  return matCache.get(key)
 }
 function box(w,h,d,color,x=0,y=0,z=0,rough=.55) {
   const mesh = new T.Mesh(new T.BoxGeometry(w,h,d),mat(color,rough,.06))
@@ -255,9 +486,9 @@ const V3 = (x,y,z) => new T.Vector3(x,y,z)
 
 // Procedural stand-in flown until the GLB parses: same local extents
 // as the colliders, so nothing pops when the real model swaps in.
-function buildFallback() {
+function buildFallback(def = HELI_FLEET[0]) {
   const g = new T.Group()
-  const white = 0xf2f3f5, red = 0xc8102e, blue = 0x1d4e89, dark = 0x171a20
+  const white = def.body, red = def.accent, blue = def.secondary, dark = 0x171a20
   const body = capsule(1.55,4.9,white,0,-.3,.35,Math.PI/2)
   body.scale.set(1.1,.95,1)
   g.add(body)
@@ -379,21 +610,38 @@ function rotorBlur() {
   return rotorBlurTex
 }
 
-export function createHelicopter(ctx) {
+let modelTemplate = null
+function loadModelTemplate() {
+  modelTemplate ??= (async () => {
+    const binary = atob(MODEL_B64)
+    const bytes = new Uint8Array(binary.length)
+    for (let i=0;i<binary.length;i++) bytes[i] = binary.charCodeAt(i)
+    const gltf = await new GLTFLoader()
+      .setMeshoptDecoder(MeshoptDecoder)
+      .parseAsync(bytes.buffer,'')
+    return gltf.scene
+  })()
+  return modelTemplate
+}
+
+function createHelicopterUnit(ctx,def,shared = null) {
   const summit = ctx.summit?.position ?? [0,420,0]
   const centre = [summit[0],summit[2]]
   const altitude = cruiseAltitude(summit[1])
+  const padY = ctx.heliPadY ?? undefined
+  const atTime = t => helicopterAt(t,centre,altitude,def,{padY})
   const group = new T.Group()
-  group.name = 'News helicopter'
+  group.name = `${def.label} helicopter`
   group.rotation.order = 'YXZ'
-  const dark = 0x171a20, red = 0xc8102e
+  const dark = 0x171a20
 
-  const fallback = buildFallback()
+  const fallback = buildFallback(def)
   group.add(fallback)
 
   // Rotor mounts live in local space so the disc radius is exact;
   // fallback blades spin there until the model's own rotor arrives.
   const mainRotor = new T.Group()
+  mainRotor.name = 'main-rotor'
   mainRotor.position.set(0,ROTOR_Y_LOCAL,MAST_Z_LOCAL)
   const fallbackMain = fallbackBlades()
   mainRotor.add(fallbackMain)
@@ -401,10 +649,12 @@ export function createHelicopter(ctx) {
     new T.MeshBasicMaterial({map:rotorBlur(),transparent:true,
       side:T.DoubleSide,depthWrite:false}))
   disc.rotation.x = -Math.PI/2
+  disc.name = 'rotor-blur'
   mainRotor.add(disc)
   group.add(mainRotor)
 
   const tailRotor = new T.Group()
+  tailRotor.name = 'tail-rotor'
   tailRotor.position.set(TAIL_ROTOR_LOCAL.x,TAIL_ROTOR_LOCAL.y,TAIL_ROTOR_LOCAL.z)
   const fallbackTail = fallbackTailBlades()
   tailRotor.add(fallbackTail)
@@ -422,13 +672,13 @@ export function createHelicopter(ctx) {
   // light lenses, antennas and wire cutters.
   const details = new T.Group()
   for (const side of [1,-1]) {
-    const boomDecal = decal('NEWS 7',null,'#ffffff',2.7,.58,
+    const boomDecal = decal(def.label,null,'#ffffff',2.7,.58,
       side*.44,.08,-6.85,side)
     if (boomDecal) details.add(boomDecal)
-    const doorDecal = decal('SKY NEWS',null,'#ffffff',2.1,.42,
+    const doorDecal = decal(def.sub,null,'#ffffff',2.1,.42,
       side*1.72,-1.02,.75,side)
     if (doorDecal) details.add(doorDecal)
-    const finDecal = decal('N7NEWS',null,'#ffffff',.95,.34,
+    const finDecal = decal(def.reg,null,'#ffffff',.95,.34,
       side*.17,.78,-9.56,side)
     if (finDecal) details.add(finDecal)
     // Boarding step + struts (collider in HELI_BOXES). Visual tread
@@ -503,6 +753,48 @@ export function createHelicopter(ctx) {
   // Aerial wire cabin -> fin, with a slight sag.
   details.add(tube(V3(0,1.18,2.7),V3(0,1.72,-3.6),.012,dark))
   details.add(tube(V3(0,1.72,-3.6),V3(0,1.32,-9.45),.012,dark))
+  // Role equipment that separates the silhouettes: police FLIR +
+  // boom band, EMS side hoist arm over the skid anchor + rescue
+  // band, news camera ball (above). All inside existing colliders.
+  if (def.id === 'police') {
+    cameraBall.scale.setScalar(1.3)
+    const band = new T.Mesh(new T.CylinderGeometry(.5,.5,.62,18),
+      mat(def.accent,.42,.05))
+    band.rotation.x = Math.PI/2
+    band.position.set(0,.08,-5.35)
+    details.add(band)
+    details.add(box(1.5,.16,.5,def.accent,0,-1.62,3.55))
+  } else if (def.id === 'ems') {
+    cameraBall.scale.setScalar(.72)
+    const band = new T.Mesh(new T.CylinderGeometry(.5,.5,.8,18),
+      mat(def.accent,.42,.05))
+    band.rotation.x = Math.PI/2
+    band.position.set(0,.08,-5.35)
+    details.add(band)
+    // Rescue hoist: arm out over the port skid, winch drum, cable
+    // down to the skid anchor ring.
+    details.add(tube(V3(1.15,-.35,-.75),V3(2.05,-.5,-.75),.07,dark))
+    details.add(box(.34,.4,.5,def.accent,1.95,-.72,-.75))
+    details.add(tube(V3(1.9,-.92,-.75),V3(1.62,-2.36,-.75),.022,0x333842))
+    details.add(box(.5,.5,.08,def.secondary,0,.35,-10.08))
+  }
+  // Designated anchor markers: amber rings at every swing point,
+  // pulsed in update; belly hook already modelled above.
+  const anchorMarkers = []
+  for (const a of HELI_ANCHORS) {
+    const ring = new T.Mesh(new T.TorusGeometry(.24,.038,8,20),
+      new T.MeshBasicMaterial({color:0xffb02e,transparent:true,
+        opacity:.9,depthWrite:false}))
+    ring.position.set(a.at[0],a.at[1],a.at[2])
+    ring.rotation.x = Math.PI/2 // flat, readable from below
+    ring.renderOrder = 3
+    ring.name = `anchor-${a.kind}`
+    details.add(ring)
+    anchorMarkers.push(ring)
+    if (a.kind !== 'belly')
+      details.add(tube(V3(a.at[0],a.at[1]+.42,a.at[2]),
+        V3(a.at[0],a.at[1]+.05,a.at[2]),.028,0x8a8f98))
+  }
   group.add(details)
 
   // Nav/beacon/strobe lenses (glows are scene-level sprites below).
@@ -514,6 +806,9 @@ export function createHelicopter(ctx) {
     {name:'strobe-right',color:0xffffff,at:[-1.56,.16,-7.85],kind:'strobe'},
     {name:'beacon-top',color:0xff2233,at:[0,1.94,-1.9],kind:'beacon'},
     {name:'beacon-belly',color:0xff2233,at:[0,-1.84,-.5],kind:'beacon'},
+    {name:'landing-left',color:0xfff6da,at:[1.08,-1.98,3.05],kind:'landing'},
+    {name:'landing-right',color:0xfff6da,at:[-1.08,-1.98,3.05],kind:'landing'},
+    {name:'taxi',color:0xfff6da,at:[0,-1.7,4.28],kind:'landing'},
   ]
   for (const nav of NAV) {
     const lensMesh = new T.Mesh(new T.SphereGeometry(.09,10,8),
@@ -523,16 +818,26 @@ export function createHelicopter(ctx) {
     nav.lens = lensMesh
   }
 
-  group.scale.set(HELI_SCALE_XZ,HELI_SCALE_Y,HELI_SCALE_XZ)
-  group.traverse(o => { if (o.isMesh) { o.castShadow = false; o.frustumCulled = false } })
+  group.scale.set(HELI_SCALE_XZ*def.scale,HELI_SCALE_Y*def.scale,
+    HELI_SCALE_XZ*def.scale)
+  group.traverse(o => { if (o.isMesh) {
+    o.castShadow = true; o.receiveShadow = true } })
+  disc.castShadow = tailDisc.castShadow = false
+  disc.receiveShadow = tailDisc.receiveShadow = false
+  for (const ring of anchorMarkers)
+    ring.castShadow = ring.receiveShadow = false
+  for (const nav of NAV) nav.lens.castShadow = false
   ctx.scene.add(group)
 
   // Scene-level FX (unscaled): searchlight spot + volumetric-ish beam,
   // nav glows, rotor-wash dust. Positioned from the state each frame.
   const fx = new T.Group()
   fx.name = 'Helicopter FX'
-  const spot = new T.SpotLight(0xfff1cf,0,950,.17,.55,1.5)
-  fx.add(spot,spot.target)
+  // Fleet units share the wrapper's single spotlight; a standalone
+  // unit (tests/tools) owns its own. Either way: one real light.
+  const ownLamp = !shared?.fleet
+  const spot = ownLamp ? new T.SpotLight(0xfff1cf,0,950,.17,.55,1.5) : null
+  if (spot) fx.add(spot,spot.target)
   const beamGeo = new T.CylinderGeometry(.03,1,1,24,1,true)
   beamGeo.translate(0,-.5,0) // apex at origin, base at y=-1
   const beam = new T.Mesh(beamGeo,new T.ShaderMaterial({
@@ -548,7 +853,17 @@ export function createHelicopter(ctx) {
         gl_FragColor=vec4(uColor,a); }`,
   }))
   beam.frustumCulled = false
-  fx.add(beam)
+  if (ownLamp) fx.add(beam)
+  // Ground shadow: the city's sun has no shadow camera for standard
+  // materials, so a soft blob (plus castShadow above, ready if one
+  // appears) grounds the ship, strongest low over a surface.
+  const blob = new T.Mesh(new T.CircleGeometry(1,36),
+    new T.MeshBasicMaterial({color:0x06080c,transparent:true,
+      opacity:0,depthWrite:false}))
+  blob.rotation.x = -Math.PI/2
+  blob.renderOrder = 1
+  blob.name = 'heli-shadow'
+  fx.add(blob)
   const glowTex = glowTexture()
   for (const nav of NAV) {
     const sprite = new T.Sprite(new T.SpriteMaterial({map:glowTex,
@@ -585,13 +900,9 @@ export function createHelicopter(ctx) {
   let modelLoaded = false
   const ready = (async () => {
     try {
-      const binary = atob(MODEL_B64)
-      const bytes = new Uint8Array(binary.length)
-      for (let i=0;i<binary.length;i++) bytes[i] = binary.charCodeAt(i)
-      const gltf = await new GLTFLoader()
-        .setMeshoptDecoder(MeshoptDecoder)
-        .parseAsync(bytes.buffer,'')
-      const scene = gltf.scene
+      // Parsed once for the whole fleet, cloned per ship (geometry
+      // is cloned again in gradeMesh before the livery regrade).
+      const scene = (await loadModelTemplate()).clone(true)
       const main = scene.getObjectByName('rotor-main')
       const tail = scene.getObjectByName('rotor-tail')
       if (main) {
@@ -623,8 +934,8 @@ export function createHelicopter(ctx) {
       // colour: glass glossy, paint satin, mechanicals rough. The
       // model has no UVs, so vertex colour is the only texture route.
       const gradeMesh = (o,tipAxis=null) => {
-        o.castShadow = false
-        o.frustumCulled = false
+        o.castShadow = true; o.receiveShadow = true
+        if (o.geometry) o.geometry = o.geometry.clone()
         if (o.material) {
           o.material = o.material.clone()
           o.material.roughness = .4
@@ -657,7 +968,20 @@ export function createHelicopter(ctx) {
         for (let i=0;i<color.count;i++) {
           let r = color.getX(i), g = color.getY(i), b = color.getZ(i)
           const lum = .299*r+.587*g+.114*b
-          if (b > r+.05 && lum < .42) { // glass / cheatline: deep navy
+          if (def.id === 'police' && !tipAxis) {
+            if (b > r+.05 && lum < .26) { r=.02; g=.04; b=.09 } // glass
+            else if (b > r+.05 && lum < .385) { r=.1; g=.16; b=.3 } // glass surround
+            else if (b > r+.05 && lum < .42) { r=.9; g=.92; b=.94 } // stripe
+            else if (lum > .6) { r=.08; g=.14; b=.32 } // navy body
+            else if (lum > .34) { r=.16; g=.2; b=.3 }
+            else if (lum > .1) { const v=lum*.8; r=v; g=v; b=v*1.15 }
+          } else if (def.id === 'ems' && !tipAxis) {
+            if (b > r+.05 && lum < .26) { r=.02; g=.07; b=.09 } // glass
+            else if (b > r+.05 && lum < .42) { r=.88; g=.34; b=.05 } // cheatline
+            else if (lum > .6) { r=.97; g=.95; b=.92 } // white body
+            else if (lum > .34) { r=.9; g=.38; b=.07 } // rescue orange
+            else if (lum > .1) { const v=lum*.9; r=v*1.05; g=v; b=v*.95 }
+          } else if (b > r+.05 && lum < .42) { // glass / cheatline: deep navy
             r *= .48; g *= .64; b = Math.min(1,b*1.16+.02)
           } else if (lum > .6) { // body: warm white
             r = Math.min(1,r*1.24+.05)
@@ -674,7 +998,7 @@ export function createHelicopter(ctx) {
             const rad = (tipAxis === 'y'
               ? Math.hypot(pos.getX(i),pos.getZ(i))
               : Math.hypot(pos.getY(i),pos.getZ(i)))/rMax
-            if (rad > .955) { r = .72; g = .08; b = .1 }
+            if (rad > .955) { [r,g,b] = def.tip }
             else if (rad > .87) { r = .92; g = .92; b = .9 }
           }
           if (normal) {
@@ -701,14 +1025,20 @@ export function createHelicopter(ctx) {
     }
   })()
 
-  const anchor = new T.Vector3()
-  anchor.moving = true
-  let state = helicopterAt(0,centre,altitude)
+  const anchors = HELI_ANCHORS.map(a => {
+    const point = new T.Vector3()
+    point.moving = true
+    return {kind:a.kind,at:a.at,point,heliId:def.id}
+  })
+  const anchor = anchors[0].point
+  let state = atTime(0)
+  let rotorAngle = def.index*2.1, tailAngle = def.index*1.3
   let audio = null
   let lastT = 0
 
   function ensureAudio() {
-    if (audio || typeof AudioContext === 'undefined') return
+    if (audio) { audio.ac.resume?.(); return }
+    if (shared?.fleet || typeof AudioContext === 'undefined') return
     try {
       if (localStorage.getItem('swing-sound') === 'off') return
     } catch {}
@@ -729,73 +1059,129 @@ export function createHelicopter(ctx) {
     audio = {ac,gain,filter}
   }
   if (typeof addEventListener !== 'undefined') {
-    addEventListener('pointerdown',ensureAudio,{once:true})
-    addEventListener('keydown',ensureAudio,{once:true})
+    addEventListener('pointerdown',ensureAudio)
+    addEventListener('keydown',ensureAudio)
   }
 
   const tmpA = new T.Vector3(), tmpB = new T.Vector3(), tmpC = new T.Vector3()
   function update(t, player) {
     const dt = clamp(t-lastT,0,.1)
     lastT = t
-    state = helicopterAt(t,centre,altitude)
+    state = atTime(t)
     const night = clamp(ctx.u?.night?.value ?? 0,0,1)
-    group.visible = state.present
-    fx.visible = state.present
+    const playerDist = player?.distanceTo
+      ? player.distanceTo(state.position) : null
+    // LOD/cull: whole ship beyond 1.8 km, detail kit (decals,
+    // steps, markers, equipment) beyond 780 m. Colliders/anchors
+    // are pure functions of t and unaffected.
+    const culled = playerDist !== null && playerDist > 1800
+    group.visible = state.present && !culled
+    fx.visible = state.present && !culled
+    details.visible = playerDist === null || playerDist < 780
     group.position.copy(state.position)
-    group.rotation.set(state.pitch,state.yaw,state.bank+
-      .012*Math.sin(t*1.7))
-    mainRotor.rotation.y = t*23
-    tailRotor.rotation.x = t*34
-    cameraBall.rotation.y = .7*Math.sin(t*.43)
+    const sway = state.landed ? 0 : .012*Math.sin(t*1.7+def.index*2)
+    group.rotation.set(state.pitch,state.yaw,state.bank+sway)
+    // Integrated rotor angle so spool-down on the pad and hover
+    // overspeed never snap the blades; blur disc stays exact.
+    rotorAngle += dt*def.rotor*state.rotorFactor
+    tailAngle += dt*def.rotor*1.48*state.rotorFactor
+    mainRotor.rotation.y = rotorAngle
+    tailRotor.rotation.x = tailAngle
+    disc.material.opacity = .55+.45*state.rotorFactor
+    tailDisc.material.opacity = .45+.4*state.rotorFactor
+    cameraBall.rotation.y = .7*Math.sin(t*.43+def.index)
     cameraBall.rotation.x = .25+.18*Math.sin(t*.61+1)
-    anchor.copy(state.position); anchor.y += SKID_Y-.1
+    for (const a of anchors)
+      localToWorld(a.at[0],a.at[1],a.at[2],state,a.point)
+    const markerPulse = (.82+.3*Math.sin(t*4.2+def.index*1.7))*
+      clamp((playerDist ?? 160)/160,1,2.4)
+    for (const ring of anchorMarkers) {
+      ring.scale.setScalar(markerPulse)
+      ring.material.opacity = state.present ? .95 : 0
+    }
 
     // Nav lights: steady port/starboard, double-flash strobes,
     // pulsing anti-collision beacons. Brighter at night.
     const strobePhase = t%1.4
     const strobe = (strobePhase < .05 || (strobePhase > .12 && strobePhase < .17)) ? 1 : 0
-    const beaconPulse = Math.max(0,Math.sin(t*4.4))**3
+    const beaconPulse = Math.max(0,Math.sin(t*4.4+def.index*2.1))**3
+    // Landing/taxi lights: full on approach, hover-search and pad,
+    // a dim recognition glow in night cruise, off in daylight.
+    const working = state.landed || state.mode === 'landing-approach'
+      || state.mode === 'hover-search'
+    const landingLevel = working ? Math.max(.85,night) : night*.45
+    state.landingLights = landingLevel
     for (const nav of NAV) {
       const level = nav.kind === 'strobe' ? strobe
-        : nav.kind === 'beacon' ? beaconPulse : .75
+        : nav.kind === 'beacon' ? beaconPulse
+        : nav.kind === 'landing' ? landingLevel : .75
       nav.lens.material.color.setHex(nav.color)
         .multiplyScalar(.25+.75*level)
       localToWorld(nav.at[0],nav.at[1],nav.at[2],state,nav.sprite.position)
       nav.sprite.material.opacity = level*(.25+.75*night)
-      nav.sprite.scale.setScalar(nav.kind === 'steady' ? 1.4 : 2.1)
+      nav.sprite.visible = nav.sprite.material.opacity > .01 &&
+        state.present
+      nav.sprite.scale.setScalar((nav.kind === 'landing' ? 2.6
+        : nav.kind === 'steady' ? 1.4 : 2.1)*
+        clamp((playerDist ?? 220)/220,1,3.2))
     }
 
-    // Night searchlight: a real spot plus a fading beam cone, scanning
-    // the ground ahead of the helicopter. Off in daylight.
+    // Night search/landing lamp: this unit only *requests* the
+    // fleet's one real spotlight (level + lens + target on state);
+    // the wrapper grants it to the nearest requester. Search ships
+    // scan the ground ahead; EMS on approach aims at the pad ahead.
     const lamp = smooth((night-.18)/.5)
     const groundY = ctx.groundHeight?.(state.position.x,state.position.z) ?? 0
     localToWorld(-.85,-1.95,1.95,state,tmpA) // searchlight lens
-    const ahead = 58+38*Math.sin(t*.23)
-    const lateral = 48*Math.sin(t*.31+1)
+    const searching = state.mode === 'hover-search' || def.id === 'news'
+    const ahead = state.landed ? 26
+      : searching ? 58+38*Math.sin(t*.23+def.index*2) : 64
+    const lateral = searching ? 48*Math.sin(t*.31+1+def.index) : 0
     const sin = Math.sin(state.yaw), cos = Math.cos(state.yaw)
     tmpB.set(
       state.position.x+sin*ahead+cos*lateral,
-      groundY,
+      state.landed ? state.position.y+SKID_Y*def.scale : groundY,
       state.position.z+cos*ahead-sin*lateral)
-    spot.position.copy(tmpA)
-    spot.target.position.copy(tmpB)
-    spot.visible = lamp > .02
-    spot.intensity = lamp*9500
-    searchLens.material.color.setHex(lamp > .05 ? 0xfff6da : 0x8a8f98)
-    const beamDir = tmpC.subVectors(tmpB,tmpA)
-    const beamLen = beamDir.length()
-    beam.position.copy(tmpA)
-    beam.quaternion.setFromUnitVectors(V3(0,-1,0),beamDir.normalize())
-    beam.scale.set(Math.tan(.17)*beamLen,beamLen,Math.tan(.17)*beamLen)
-    beam.material.uniforms.uOpacity.value = lamp*.12
-    beam.visible = lamp > .02
-    state.searchlight = {on:lamp > .05,target:tmpB.clone(),level:lamp}
+    const lampLevel = state.present ? lamp : 0
+    state.lamp = {level:lampLevel,
+      angle:state.landed || state.mode === 'landing-approach' ? .34 : .17,
+      position:tmpA.clone(),target:tmpB.clone()}
+    state.searchlight = {on:lampLevel > .05,target:tmpB.clone(),
+      level:lampLevel}
+    searchLens.material.color.setHex(lampLevel > .05 ? 0xfff6da : 0x8a8f98)
+    if (spot) {
+      spot.position.copy(tmpA)
+      spot.target.position.copy(tmpB)
+      spot.angle = state.lamp.angle
+      spot.intensity = lampLevel*9500
+      const beamDir = tmpC.subVectors(tmpB,tmpA)
+      const beamLen = beamDir.length()
+      beam.position.copy(tmpA)
+      beam.quaternion.setFromUnitVectors(V3(0,-1,0),beamDir.normalize())
+      const beamR = Math.tan(state.lamp.angle)*beamLen
+      beam.scale.set(beamR,beamLen,beamR)
+      beam.material.uniforms.uOpacity.value = lampLevel*.12
+      beam.visible = lampLevel > .02
+    }
+    // Blob shadow on the surface below (daylight, fades with
+    // height); on the pad the surface is the pad itself.
+    const surfaceBase = state.landed
+      ? state.position.y+SKID_Y*def.scale : groundY
+    const heightAbove = state.position.y-surfaceBase
+    blob.position.set(state.position.x,surfaceBase+.3,state.position.z)
+    blob.rotation.z = state.yaw
+    const blobScale = ROTOR_RADIUS*def.scale*(1+heightAbove/260)
+    blob.scale.set(blobScale*.62,blobScale,1)
+    blob.material.opacity = state.present
+      ? (1-night)*.34*clamp(1-heightAbove/300,0,1) : 0
+    blob.visible = blob.material.opacity > .01
+    state.shadow = {opacity:blob.material.opacity,heightAbove}
 
     // Rotor wash: strength from height over the surface, boosted when
     // the player is in the downwash (hanging, riding, on a roof the
     // helicopter is passing). Exposed on the state for the motor /
     // health integration to apply as a force; dust shows it here.
-    let surfaceY = groundY
+    let surfaceY = surfaceBase
     let wash = clamp(1-(state.position.y-surfaceY)/115,0,1)**1.5
     if (player) {
       const dx = player.x-state.position.x, dz = player.z-state.position.z
@@ -807,16 +1193,16 @@ export function createHelicopter(ctx) {
       }
     }
     if (!state.present) wash = 0
-    state.wash = {strength:wash,radius:ROTOR_RADIUS,surfaceY,
+    state.wash = {strength:wash,radius:ROTOR_RADIUS*def.scale,surfaceY,
       downSpeed:5+15*wash}
-    washPoints.visible = wash > .03
+    washPoints.visible = wash > .03 && (playerDist === null || playerDist < 560)
     if (washPoints.visible) {
       washPoints.material.opacity = .3*wash
-      const top = state.position.y+SKID_Y
+      const top = state.position.y+SKID_Y*def.scale
       for (let i=0;i<WASH_N;i++) {
         const age = (washSeed[i*3+2]+t*.55)%1
         const angle = washSeed[i*3]+age*2.4
-        const radius = ROTOR_RADIUS*(.25+.95*age)*washSeed[i*3+1]+age*9
+        const radius = ROTOR_RADIUS*def.scale*(.25+.95*age)*washSeed[i*3+1]+age*9
         const y = Math.max(surfaceY+.4,top-age*(top-surfaceY))
         washPos[i*3] = state.position.x+Math.cos(angle)*radius
         washPos[i*3+1] = y
@@ -826,12 +1212,12 @@ export function createHelicopter(ctx) {
     }
 
     if (audio) {
-      const dist = player ? player.distanceTo(state.position) : 999
-      const target = state.present
-        ? Math.max(0,.055*(1-dist/430))*(1+wash*1.6) : 0
-      audio.gain.gain.setTargetAtTime(target,audio.ac.currentTime,.18)
-      audio.filter.frequency.setTargetAtTime(
-        320+900*clamp(1-dist/430,0,1)+500*wash,audio.ac.currentTime,.2)
+      const dist = playerDist ?? 999
+      const mix = helicopterAudioMix({distance:dist,wash,
+        present:state.present,rotorFactor:state.rotorFactor})
+      audio.gain.gain.setTargetAtTime(mix.gain,audio.ac.currentTime,.18)
+      audio.filter.frequency.setTargetAtTime(mix.filterHz,
+        audio.ac.currentTime,.2)
     }
     return state
   }
@@ -841,38 +1227,216 @@ export function createHelicopter(ctx) {
   // helicopter's velocity plus the yaw-rate velocity at that offset
   // (and omega, which the motor's sweep already understands).
   function shapes(t) {
-    const s = helicopterAt(t,centre,altitude)
+    const s = atTime(t)
     if (!s.present) return []
     return HELI_BOXES.map((b,i) => {
       const c = localToWorld(b.cx,b.cy,b.cz,s,new T.Vector3())
       const dx = c.x-s.position.x, dz = c.z-s.position.z
       return {
-        id:900001+i,x:c.x,y:c.y,z:c.z,
-        w:b.w*HELI_SCALE_XZ,h:b.h*HELI_SCALE_Y,d:b.d*HELI_SCALE_XZ,
+        id:900001+def.index*100+i,x:c.x,y:c.y,z:c.z,
+        w:b.w*HELI_SCALE_XZ*def.scale,h:b.h*HELI_SCALE_Y*def.scale,
+        d:b.d*HELI_SCALE_XZ*def.scale,
         yaw:s.yaw,omega:s.yawRate,
         vx:s.velocity.x+s.yawRate*dz,
         vy:s.velocity.y,
         vz:s.velocity.z-s.yawRate*dx,
         tag:b.tag,grip:false,roof:b.roof,
+        heliId:def.id,name:b.name,damage:b.damage,
       }
     })
   }
 
   function swingAnchor(origin, aim) {
     if (!state.present) return null
-    const to = anchor.clone().sub(origin)
-    const dist = to.length()
-    if (dist < 10 || dist > ANCHOR_RANGE || to.y < 3.5) return null
-    const dot = to.normalize().dot(aim)
-    return dot > .22 ? {point:anchor,dist,dot} : null
+    return pickSwingAnchor(anchors,origin,aim)
   }
 
-  ctx.tick?.((t,dt,camera,p) => update(t,p))
+  if (!shared?.fleet) ctx.tick?.((t,dt,camera,p) => update(t,p))
   update(0)
-  return {group,fx,anchor,update,shapes,swingAnchor,ready,
+  return {group,fx,details,anchor,anchors,anchorMarkers,blob,def,
+    update,shapes,swingAnchor,ready,
     get state(){ return state },
     get present(){ return state.present },
     get modelLoaded(){ return modelLoaded }}
+}
+export {createHelicopterUnit}
+
+// Fleet wrapper: three ships, one spotlight, one pooled spatial
+// audio rig (three voices, nearest two audible), shared tick.
+// The returned state is the news ship's (existing callers read
+// .position/.present for flee/searchlight) with .fleet attached so
+// helicopterImpact verdicts cover every ship; shapes() and
+// swingAnchor() likewise span the fleet.
+export function createHelicopter(ctx) {
+  const units = HELI_FLEET.map(def =>
+    createHelicopterUnit(ctx,def,{fleet:true}))
+  const primary = units[0]
+  const fx = new T.Group()
+  fx.name = 'Helicopter fleet FX'
+  const spot = new T.SpotLight(0xfff1cf,0,950,.17,.55,1.5)
+  fx.add(spot,spot.target)
+  const beamGeo = new T.CylinderGeometry(.03,1,1,24,1,true)
+  beamGeo.translate(0,-.5,0)
+  const beam = new T.Mesh(beamGeo,new T.ShaderMaterial({
+    transparent:true,depthWrite:false,side:T.DoubleSide,
+    blending:T.AdditiveBlending,
+    uniforms:{uOpacity:{value:0},uColor:{value:new T.Color(0xfff2c4)}},
+    vertexShader:`varying float vY; void main(){ vY=position.y;
+      gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+    fragmentShader:`uniform float uOpacity; uniform vec3 uColor;
+      varying float vY;
+      void main(){ float d=-vY;
+        float a=uOpacity*smoothstep(0.,.16,d)*pow(1.-d,2.6);
+        gl_FragColor=vec4(uColor,a); }`,
+  }))
+  beam.frustumCulled = false
+  beam.visible = false
+  fx.add(beam)
+  ctx.scene.add(fx)
+
+  // Pooled spatial audio: one context, one noise buffer, a voice
+  // per ship (filtered noise chopped at blade-pass rate + turbine
+  // tone, stereo-panned by bearing). Only the nearest two voices
+  // are ever gained up; the rest sit at zero.
+  let audio = null, prevPlayer = null, prevT = 0
+  function ensureAudio() {
+    if (audio) { audio.ac.resume?.(); return }
+    if (typeof AudioContext === 'undefined') return
+    try {
+      if (localStorage.getItem('swing-sound') === 'off') return
+    } catch {}
+    try {
+      const ac = new AudioContext()
+      const buffer = ac.createBuffer(1,ac.sampleRate,ac.sampleRate)
+      const data = buffer.getChannelData(0)
+      let last = 0
+      for (let i=0;i<data.length;i++) { // pinkish, less hiss
+        const white = Math.random()*2-1
+        last = last*.72+white*.28
+        data[i] = last*2.4
+      }
+      const voices = units.map(() => {
+        const noise = ac.createBufferSource()
+        noise.buffer = buffer; noise.loop = true
+        const filter = ac.createBiquadFilter()
+        filter.type = 'lowpass'; filter.frequency.value = 420
+        const gain = ac.createGain(); gain.gain.value = 0
+        const pan = ac.createStereoPanner
+          ? ac.createStereoPanner() : ac.createGain()
+        const lfo = ac.createOscillator(); lfo.frequency.value = 11.5
+        const lfoGain = ac.createGain(); lfoGain.gain.value = 0
+        lfo.connect(lfoGain).connect(gain.gain)
+        const tone = ac.createOscillator()
+        tone.type = 'sine'; tone.frequency.value = 615
+        const toneGain = ac.createGain(); toneGain.gain.value = 0
+        tone.connect(toneGain).connect(pan)
+        noise.connect(filter).connect(gain).connect(pan)
+        pan.connect(ac.destination)
+        noise.start(); lfo.start(); tone.start()
+        return {gain,filter,pan,lfo,lfoGain,tone,toneGain}
+      })
+      audio = {ac,voices}
+    } catch { audio = null }
+  }
+  if (typeof addEventListener !== 'undefined') {
+    addEventListener('pointerdown',ensureAudio)
+    addEventListener('keydown',ensureAudio)
+  }
+
+  let state = primary.state
+  function update(t,player) {
+    const states = units.map(u => u.update(t,player))
+    state = states[0]
+    state.fleet = states
+    state.presentCount = states.filter(s => s.present).length
+    // Grant the single spotlight to the nearest ship requesting it.
+    let lampUnit = null, lampDist = Infinity
+    for (const s of states) {
+      if (!s.present || !(s.lamp?.level > .02)) continue
+      const d = player?.distanceTo ? player.distanceTo(s.position) : 0
+      if (d < lampDist) { lampDist = d; lampUnit = s }
+    }
+    if (lampUnit) {
+      spot.position.copy(lampUnit.lamp.position)
+      spot.target.position.copy(lampUnit.lamp.target)
+      spot.intensity = lampUnit.lamp.level*9500
+      spot.angle = lampUnit.lamp.angle ?? .17
+      const dir = lampUnit.lamp.target.clone()
+        .sub(lampUnit.lamp.position)
+      const len = dir.length()
+      beam.position.copy(lampUnit.lamp.position)
+      beam.quaternion.setFromUnitVectors(V3(0,-1,0),dir.normalize())
+      const beamR = Math.tan(lampUnit.lamp.angle ?? .17)*len
+      beam.scale.set(beamR,len,beamR)
+      beam.material.uniforms.uOpacity.value = lampUnit.lamp.level*.12
+      beam.visible = true
+      state.lampOwner = lampUnit.id
+    } else {
+      spot.intensity = 0
+      beam.visible = false
+      state.lampOwner = null
+    }
+    if (audio && player) {
+      const dt = clamp(t-prevT,.001,.25)
+      const playerVel = prevPlayer
+        ? {x:(player.x-prevPlayer.x)/dt,y:(player.y-prevPlayer.y)/dt,
+           z:(player.z-prevPlayer.z)/dt}
+        : {x:0,y:0,z:0}
+      const ranked = states.map((s,i) => ({
+        s,i,dist:player.distanceTo ? player.distanceTo(s.position) : 999,
+      })).sort((a,b) => a.dist-b.dist)
+      const right = ctx.camera?.matrixWorld?.elements
+      const mixes = ranked.map(({s,dist},rank) => {
+        const to = s.position.clone().sub(player)
+        const radial = dist > 1
+          ? ((s.velocity.x-playerVel.x)*to.x+
+             (s.velocity.y-playerVel.y)*to.y+
+             (s.velocity.z-playerVel.z)*to.z)/dist : 0
+        return helicopterAudioMix({distance:dist,
+          radialVelocity:radial,wash:s.wash?.strength ?? 0,
+          present:s.present && rank < 2,rotorFactor:s.rotorFactor})
+      })
+      // Fleet loudness cap: two close ships duck each other instead
+      // of summing into clipping over the rest of the mix.
+      const totalGain = mixes.reduce((sum,m) => sum+m.gain,0)
+      const duck = totalGain > .09 ? .09/totalGain : 1
+      ranked.forEach(({s,i,dist},rank) => {
+        const voice = audio.voices[i]
+        const to = s.position.clone().sub(player)
+        const mix = {...mixes[rank],gain:mixes[rank].gain*duck}
+        const now = audio.ac.currentTime
+        voice.gain.gain.setTargetAtTime(mix.gain,now,.16)
+        voice.lfoGain.gain.setTargetAtTime(mix.gain*.55,now,.16)
+        voice.lfo.frequency.setTargetAtTime(mix.bladeRate,now,.2)
+        voice.filter.frequency.setTargetAtTime(mix.filterHz,now,.2)
+        voice.tone.frequency.setTargetAtTime(mix.toneHz,now,.2)
+        voice.toneGain.gain.setTargetAtTime(mix.gain*.16,now,.2)
+        if (voice.pan.pan) {
+          const pan = right && dist > 1
+            ? clamp((to.x*right[0]+to.y*right[1]+to.z*right[2])/dist,-1,1)
+            : clamp(to.x/Math.max(60,dist),-1,1)
+          voice.pan.pan.setTargetAtTime(pan*.75,now,.2)
+        }
+        s.audio = {...mix,pan:voice.pan.pan?.value ?? 0}
+      })
+    }
+    prevPlayer = player ? {x:player.x,y:player.y,z:player.z} : null
+    prevT = t
+    return state
+  }
+  const shapes = t => units.flatMap(u => u.shapes(t))
+  const swingAnchor = (origin,aim) => pickSwingAnchor(
+    units.filter(u => u.present).flatMap(u => u.anchors),origin,aim)
+  ctx.tick?.((t,dt,camera,p) => update(t,p))
+  update(0)
+  return {group:primary.group,fx,anchor:primary.anchor,
+    anchors:units.flatMap(u => u.anchors),fleet:units,spot,beam,
+    update,shapes,swingAnchor,
+    ready:Promise.all(units.map(u => u.ready))
+      .then(results => results.every(Boolean)),
+    get state(){ return state },
+    get present(){ return units.some(u => u.present) },
+    get modelLoaded(){ return units.every(u => u.modelLoaded) }}
 }
 
 // "Helicopter" by Polyfork, CC BY 4.0 (see ASSET-LICENCES.md):

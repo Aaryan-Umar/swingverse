@@ -1,6 +1,7 @@
 import {createQuality,createGovernor,resolution,modes,levels} from './quality.js'
 import {keep,kept,store,startFrom} from './start.js'
 import {createHud} from './hud.js'
+import {perf,idle,watchLongTasks} from './perf.js'
 
 // The page's side of live quality: the saved Graphics choice, the reload
 // after a lost context, and the governor and HUD for the frame loop.
@@ -197,6 +198,7 @@ export function graphics(params,proof,{capPhoneHigh=false,city=''}={}){
       const ask=arriving&&(()=>late=!!arriving())
       const governor=createGovernor(quality,{arriving:ask,waits:low,climbs:climb==='on'&&!low,still})
       const hud=params.has('hud')?createHud(quality,renderer,governor):null
+      watchLongTasks()
       quality.on(resized)
       // With climb, a level and scale held for keep.settle seconds of play
       // with the world arrived are kept for the next visit, at full
@@ -205,14 +207,19 @@ export function graphics(params,proof,{capPhoneHigh=false,city=''}={}){
       // no step is taken up, do not count, so a step started low is kept
       // only once it had the chance to climb; a later settled step
       // replaces it.
-      let held='',since=0,kept='',born=null
+      // Compared as numbers, not a string built every frame.
+      let heldLevel=-1,heldScale=-1,since=0,keptLevel=-1,keptScale=-1,born=null
       const watch=seconds=>{
         if(!climb||still)return
-        const now=`${quality.level}/${quality.scale.toFixed(3)}`
-        if(now!==held){held=now;since=0;return}
-        if(now===kept||late)return
+        if(quality.level!==heldLevel||Math.abs(quality.scale-heldScale)>.0005){
+          heldLevel=quality.level;heldScale=quality.scale;since=0;return
+        }
+        if((quality.level===keptLevel&&Math.abs(quality.scale-keptScale)<=.0005)||late)return
         since+=Math.min(seconds,.25)
-        if(since>=keep.settle){kept=now;store(local,place,{level:quality.level,scale:quality.scale,effort:0})}
+        if(since>=keep.settle){
+          keptLevel=quality.level;keptScale=quality.scale
+          store(local,place,{level:quality.level,scale:quality.scale,effort:0})
+        }
       }
       return {
         // The drawing-buffer size for a canvas of w by h CSS pixels.
@@ -224,9 +231,16 @@ export function graphics(params,proof,{capPhoneHigh=false,city=''}={}){
           return [w*f,h*f]
         },
         reset:governor.reset,
+        // Long frames this page has taken (perf.js): a freeze is counted
+        // here even though the governor rightly ignores it for the rate.
+        get hitches(){return perf.hitchStats()},
+        // Queue work for idle time, a slice at a time (perf.js): preload
+        // a chunk, decode it, compile its programs before they are seen.
+        idle(key,task){return idle.enqueue(key,task)},
         // Once per drawn frame: seconds since the last one, main-thread
         // milliseconds spent on it, and the frame's timestamp.
         frame(seconds,cpu,now){
+          perf.frameDone(seconds,cpu)
           if(still&&frees!==null){
             born??=now
             if(now-born>=frees*1000){still=false;governor.free()}

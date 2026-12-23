@@ -18,6 +18,7 @@ import { director } from './phases.js'
 import { figureShadows } from './shade.js'
 import { bounded } from './bounded.js'
 import { dance } from './dance.js'
+import { createAnimOverlay } from './anim-overlay.js'
 
 const u = value => ({value})
 
@@ -76,7 +77,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     art:u(print()), twill:u(denim()),
     suitFabric:u(suitTextures().fabric), suitMetal:u(suitTextures().metal),
     suitLeather:u(suitTextures().leather),
-    ffhMap:u(ffhPlaceholder()), ffhNorm:u(ffhPlaceholder()), ffhReady:u(0),
+    ffhMap:u(ffhPlaceholder()), ffhNorm:u(ffhPlaceholder()), ffhReady:u(0), ffhMethod:u(0),
     look:u(new T.Vector4()), motion:u(new T.Vector4()), recognition:u(new T.Vector3()),
     flow:u(new T.Vector3()), curlLag:u(new T.Vector3()), damp:u(new T.Vector2(-1e4,0))
   }
@@ -88,6 +89,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
   const table = {bones,bind}
   const animate = movement({table,root,uniforms,feet,eyes})
   const groove = dance(table.rig)
+  const overlay = createAnimOverlay(bones,root)
   const follow = hairSpring(table,root)
   const hold = poseHold(bones)
   const direct = director()
@@ -115,20 +117,26 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
   // cannot), the tailored figure's baked paint groups stand in. Every
   // other outfit -- jackets and procedural suits -- is the tailored
   // figure exactly as before, restored by visibility alone.
-  let shell = null, shellWanted = false
+  const shells = new Map()
+  let shellWanted = null
   const applyShell = () => {
-    if (!shell) return
-    shell.visible = shellWanted
-    actor.visible = !shellWanted
+    let shown = false
+    for (const [method, mesh] of shells) {
+      if (!mesh) continue
+      mesh.visible = method === shellWanted
+      shown ||= mesh.visible
+    }
+    actor.visible = !shown
   }
-  function setShell(on) {
-    shellWanted = on
-    if (on && !shell) {
-      suitShell(look.id, actor).then(mesh => {
-        if (!mesh || shell) return
-        shell = mesh
-        actor.parent.add(shell)
-        figureShadows.add(shell)
+  function setShell(method) {
+    shellWanted = method
+    if (method && !shells.has(method)) {
+      shells.set(method, null)
+      suitShell(look.id, actor, method).then(mesh => {
+        if (!mesh) { shells.delete(method); applyShell(); return }
+        shells.set(method, mesh)
+        actor.parent.add(mesh)
+        figureShadows.add(mesh)
         applyShell()
       })
     }
@@ -145,8 +153,8 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     if (own && !set.suit) for (const i of own.at) pigment.array.set(own.own,i)
     pigment.needsUpdate = true
     if (set.trousers !== worn?.trousers) redye(uniforms.twill.value,set)
-    if (set.suit?.baked) loadFfh(uniforms)
-    setShell(!!set.suit?.baked)
+    if (set.suit?.baked) loadFfh(uniforms, set.suit.baked)
+    setShell(set.suit?.baked ?? null)
     worn = set
   }
   // What others drawn as this person share with this one (crowd/actors.js):
@@ -175,6 +183,9 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     animate(t,dt,speed,reset,action)
     // G: dance in place. Any step, jump or swing hands the figure back.
     const dancing=groove(dt,!action || action.mode==='ground',speed,reset)
+    // Free-movement/swing pose overlay (crouch, emotes, vault, catch...):
+    // additive on the solvers' pose, skipped while a dance owns the body.
+    if(!dancing && overlay.apply(t,dt,action,reset)) root.updateMatrixWorld(true)
     if(dancing) root.updateMatrixWorld(true)
     follow(dt,reset,uniforms.curlLag.value)
     // A dance holds the whole figure between drawings: the hips move on every

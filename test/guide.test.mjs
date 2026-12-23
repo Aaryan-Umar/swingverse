@@ -13,7 +13,8 @@ test('the keyboard page lists each key the game binds, and only those',()=>{
   const controls = read('src/game/controls.js')
   // The game's own bindings, as controls.js has them.
   for (const [code, said] of [['KeyP','P'],['Escape','Esc'],['KeyR','R'],['KeyV','V'],['KeyF','F'],['KeyB','B'],['KeyT','T'],['KeyH','H'],
-    ['KeyM','M'],['KeyU','U'],['KeyG','G'],['KeyE','E'],['Space','Space'],['KeyQ','Q'],['ControlLeft','Ctrl'],['KeyC','C']]) {
+    ['KeyM','M'],['KeyU','U'],['KeyG','G'],['KeyE','E'],['Space','Space'],['KeyQ','Q'],['ControlLeft','Ctrl'],['KeyC','C'],
+    ['KeyX','X'],['KeyZ','Z'],['KeyY','Y'],['AltLeft','Alt'],['Digit1','1'],['Digit2','2'],['Digit3','3'],['Digit4','4']]) {
     assert.match(controls,new RegExp(code+"[:'\\s,]"),code)
     assert(keysOf('keyboard').includes(said),said)
   }
@@ -25,7 +26,7 @@ test('the keyboard page lists each key the game binds, and only those',()=>{
   assert.deepEqual(row('keyboard','Leaderboard'),['Tab'])
   assert.deepEqual(row('keyboard','Pause'),['Esc','P'])
   // Nothing bound that the game does not have.
-  for (const key of keysOf('keyboard')) assert(!/^(K|L|O|I|Z|X|J)$/.test(key),key)
+  for (const key of keysOf('keyboard')) assert(!/^(K|L|O|I|J)$/.test(key),key)
 })
 
 test('the gamepad page follows the standard pad as gamepad.js reads it',()=>{
@@ -36,6 +37,7 @@ test('the gamepad page follows the standard pad as gamepad.js reads it',()=>{
   assert.match(pad,/pad\.run = !!\(bits & LT\)/)
   assert.match(pad,/if \(down & Y\) return invoke\('map'\)/)
   assert.match(pad,/if \(down & VIEW\) return invoke\('reset'\)/)
+  assert.match(pad,/held\.dodge\?\.set\('pad',bits & LS\)/)
   assert.match(pad,/if \(down & MENU\) return invoke\('togglePause'\)/)
   assert.deepEqual(row('gamepad','Swing (hold)'),['RT'])
   assert.deepEqual(row('gamepad','Jump'),['A'])
@@ -71,7 +73,10 @@ test('the page: a tab for each device, the one in use chosen, its list a table o
   assert.match(list('keyboard'),/<dt>Pause<\/dt><dd><kbd>Esc<\/kbd><i>or<\/i><kbd>P<\/kbd><\/dd>/)
   assert.match(list('touch'),/<dt>Big map<\/dt><dd><span>Tap the map<\/span><\/dd>/)
   // Offered to the menu, opened on the device in use.
-  assert.match(read('src/main.js'),/ui\.menu\.offer\(controlsPanel\(\{device:\(\)=>ui\.device,sense\}\),'controls'\)/)
+  assert.match(read('src/main.js'),/ui\.menu\.offer\(controlsPanel\(\{device:\(\)=>ui\.device,sense:cameraSettings\}\),'controls'\)/)
+  assert.deepEqual(row('keyboard','First / third person'),['V'])
+  assert.deepEqual(row('keyboard','Restart'),['R'])
+  assert.deepEqual(row('gamepad','First / third person'),['~Pause, then View'])
 })
 
 test('the Map page: View map and the Course Builder, then every course; the course button opens it',()=>{

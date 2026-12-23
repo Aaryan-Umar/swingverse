@@ -8,8 +8,15 @@ export const STYLES = ['real','comic']
 // Spidermiles' hood, up over the mask or down behind the neck. Read when
 // his figure is cut (people/spidermiles.js), so a change needs a re-cut.
 export const HOODS = ['down','up']
+// The view: the third-person boom, or first person from the eyes (V, the
+// pause menu's View switch, game/first-person.js). Its field of view,
+// look sensitivity and head bob are first person's own, kept here too.
+export const VIEWS = ['third','first']
+export const FP_FOV = {min:60,max:100}
+export const FP_SENSITIVITY = {min:.4,max:2}
 
-const defaults = {health:true, weather:'auto', sky:'cycle', traffic:'full', people:'full', style:'real', hood:'down'}
+const defaults = {health:true, weather:'auto', sky:'cycle', traffic:'full', people:'full', style:'real', hood:'down',
+  view:'third', fpFov:75, fpSensitivity:1, fpBob:true}
 const key = 'swing-expansion'
 
 function valid(value) {
@@ -22,6 +29,11 @@ function valid(value) {
   if (DENSITIES.includes(value.people)) out.people = value.people
   if (STYLES.includes(value.style)) out.style = value.style
   if (HOODS.includes(value.hood)) out.hood = value.hood
+  if (VIEWS.includes(value.view)) out.view = value.view
+  if (Number.isFinite(value.fpFov)) out.fpFov = Math.round(Math.min(FP_FOV.max,Math.max(FP_FOV.min,value.fpFov)))
+  if (Number.isFinite(value.fpSensitivity))
+    out.fpSensitivity = Math.round(Math.min(FP_SENSITIVITY.max,Math.max(FP_SENSITIVITY.min,value.fpSensitivity))/.05)*.05
+  if (typeof value.fpBob === 'boolean') out.fpBob = value.fpBob
   return out
 }
 
@@ -38,7 +50,7 @@ export function createExpansionSettings(store) {
       else globalThis.localStorage?.setItem(key,raw)
     } catch { /* this page only */ }
   }
-  const lists = {weather:WEATHERS, sky:SKIES, traffic:DENSITIES, people:DENSITIES, style:STYLES, hood:HOODS}
+  const lists = {weather:WEATHERS, sky:SKIES, traffic:DENSITIES, people:DENSITIES, style:STYLES, hood:HOODS, view:VIEWS}
   return {
     get values(){ return values },
     get health(){ return values.health },
@@ -49,6 +61,11 @@ export function createExpansionSettings(store) {
     get style(){ return values.style },
     get hood(){ return values.hood },
     get hoodUp(){ return values.hood === 'up' },
+    get view(){ return values.view },
+    get firstPerson(){ return values.view === 'first' },
+    get fpFov(){ return values.fpFov },
+    get fpSensitivity(){ return values.fpSensitivity },
+    get fpBob(){ return values.fpBob },
     set(name,value) {
       values = valid({...values,[name]:value})
       save()
@@ -56,6 +73,8 @@ export function createExpansionSettings(store) {
     },
     toggleHealth() { return this.set('health',!values.health) },
     toggleHood() { return this.set('hood',values.hood === 'up' ? 'down' : 'up') },
+    toggleView() { return this.set('view',values.view === 'first' ? 'third' : 'first') },
+    toggleFpBob() { return this.set('fpBob',!values.fpBob) },
     cycle(name) {
       const list = lists[name]
       if (!list) return values[name]

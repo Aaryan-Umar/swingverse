@@ -4,8 +4,10 @@ import * as T from 'three'
 import {
   createHelicopter, helicopterAt, helicopterLocal, rotorHit,
   mainRotorHit, tailRotorHit, bodyHit, helicopterImpact,
-  HELI_BOXES, HELI_SCALE_XZ, HELI_SCALE_Y, ROTOR_RADIUS, ROTOR_Y,
-  SKID_Y, ANCHOR_RANGE, MAST_Z_LOCAL, TAIL_ROTOR_LOCAL, cruiseAltitude,
+  helicopterAudioMix, pickSwingAnchor,
+  HELI_BOXES, HELI_FLEET, HELI_ANCHORS, HELI_SCALE_XZ, HELI_SCALE_Y,
+  ROTOR_RADIUS, ROTOR_Y, SKID_Y, ANCHOR_RANGE, MAST_Z_LOCAL,
+  TAIL_ROTOR_LOCAL, cruiseAltitude,
 } from '../src/expansion/helicopter.js'
 
 const ctx = () => ({scene:{add(){}},summit:{position:[0,460,0]},
@@ -105,9 +107,12 @@ test('colliders match the model boxes and carry velocity + omega', async () => {
   const heli = createHelicopter(ctx())
   const s = heli.update(0)
   const shapes = heli.shapes(0)
-  assert.equal(shapes.length,HELI_BOXES.length)
+  // Fleet: every present ship contributes its exact box set.
+  const present = heli.state.fleet.filter(s => s.present).length
+  assert.equal(shapes.length,HELI_BOXES.length*present)
+  assert.equal(new Set(shapes.map(sh => sh.id)).size,shapes.length)
   const byTag = tag => shapes.filter(sh => sh.tag === tag)
-  const fuselage = shapes[0]
+  const fuselage = shapes.find(sh => sh.heliId === 'news')
   assert.ok(Math.abs(fuselage.w-5.1) < .01)
   assert.ok(Math.abs(fuselage.d-13.05) < .01)
   assert.ok(Math.abs(fuselage.h-2.8*HELI_SCALE_Y) < .01)
@@ -117,14 +122,15 @@ test('colliders match the model boxes and carry velocity + omega', async () => {
   // Rail top is the landable surface, just above SKID_Y.
   assert.ok(Math.abs(rail.y+rail.h/2-(s.position.y+SKID_Y+.31)) < .05)
   assert.ok(rail.roof && rail.d > 9)
-  for (const sh of shapes) {
+  for (const sh of shapes.filter(sh => sh.heliId === 'news')) {
     assert.equal(sh.yaw,s.yaw)
     assert.ok(Math.abs(sh.omega-s.yawRate) < 1e-9)
     assert.ok(Math.hypot(sh.vx-s.velocity.x,sh.vz-s.velocity.z) < 1.2)
     assert.equal(sh.grip,false)
   }
-  // Absent: no colliders.
-  assert.deepEqual(heli.shapes(60),[])
+  // News ship absent at t=60: its colliders go, the fleet's remain.
+  assert.ok(heli.shapes(60).every(sh => sh.heliId !== 'news'))
+  assert.ok(heli.shapes(60).length > 0)
   // Anchor hangs below the skids and is catchable from a rooftop.
   assert.ok(Math.abs(heli.anchor.y-(s.position.y+SKID_Y-.1)) < .01)
   const up = new T.Vector3(0,1,0)
@@ -147,7 +153,7 @@ test('impact damage scales with relative speed; rotors kill', () => {
   const disc = at(s,3,0,MAST_Z_LOCAL)
   disc.y = s.position.y+ROTOR_Y-.9
   assert.deepEqual(helicopterImpact(disc,s),
-    {kind:'rotor',damage:100,lethal:true})
+    {kind:'rotor',damage:100,lethal:true,heliId:'news'})
   assert.equal(helicopterImpact(at(s,9,-4,0),s),null)
 })
 
@@ -204,4 +210,264 @@ test('night searchlight and rotor wash state', () => {
   // Daylight: searchlight off.
   const day = createHelicopter(ctx())
   assert.equal(day.update(9).searchlight.on,false)
+})
+
+test('fleet: three liveries, distinct paths, capped presence', () => {
+  assert.equal(HELI_FLEET.length,3)
+  assert.deepEqual(HELI_FLEET.map(d => d.role),
+    ['orbit','hover-search','transit-landing'])
+  assert.equal(new Set(HELI_FLEET.map(d => d.body)).size,3)
+  assert.equal(new Set(HELI_FLEET.map(d => d.scale)).size,3)
+  // Presence is staggered: never more than three, usually 1-3.
+  let maxSeen = 0, twoOrMore = 0
+  for (let t=0;t<1200;t+=3) {
+    const n = HELI_FLEET.filter(d =>
+      helicopterAt(t,[0,0],272,d).present).length
+    maxSeen = Math.max(maxSeen,n)
+    if (n >= 2) twoOrMore++
+  }
+  assert.equal(maxSeen,3)
+  assert.ok(twoOrMore > 200,`twoOrMore ${twoOrMore}`)
+  // Speeds stay helicopter-plausible on every path, entry legs too.
+  for (const d of HELI_FLEET)
+    for (let t=0;t<600;t+=.5) {
+      const s = helicopterAt(t,[0,0],272,d)
+      if (s.present) assert.ok(s.speed < 46,`${d.id} t=${t} ${s.speed}`)
+    }
+  // Police: genuine hover stations and reposition legs.
+  const policeModes = new Set()
+  for (let t=0;t<300;t+=2) {
+    const s = helicopterAt(t,[0,0],272,'police')
+    if (s.present) policeModes.add(s.mode)
+  }
+  assert.ok(policeModes.has('hover-search'))
+  assert.ok(policeModes.has('reposition'))
+  // EMS: transits, approaches and landed pad dwells at pad height,
+  // rotor spooled down, near-zero speed while landed.
+  const emsModes = new Set()
+  let landed = null
+  for (let t=0;t<400;t+=1) {
+    const s = helicopterAt(t,[0,0],272,'ems')
+    if (!s.present) continue
+    emsModes.add(s.mode)
+    if (s.landed) landed = s
+  }
+  assert.ok(emsModes.has('transit') && emsModes.has('landed'))
+  assert.ok(emsModes.has('landing-approach'))
+  assert.ok(landed && Math.abs(landed.position.y-(272-92)) < 1)
+  const dwell = helicopterAt(50,[0,0],272,'ems') // mid pad dwell
+  assert.equal(dwell.mode,'landed')
+  assert.ok(dwell.speed < .5 && dwell.rotorFactor < .7)
+  assert.equal(landed.bank,0)
+})
+
+test('designated anchors: belly, skids, tail boom, with markers', async () => {
+  assert.deepEqual(HELI_ANCHORS.map(a => a.kind),
+    ['belly','skid-left','skid-right','tail-boom'])
+  const heli = createHelicopter(ctx())
+  await heli.ready
+  const s = heli.update(0)
+  assert.equal(heli.fleet.length,3)
+  for (const unit of heli.fleet) {
+    assert.equal(unit.anchors.length,4)
+    assert.equal(unit.anchorMarkers.length,4)
+    assert.ok(unit.anchorMarkers.every(r => r.name.startsWith('anchor-')))
+  }
+  // Primary belly anchor still hangs below the skids.
+  assert.ok(Math.abs(heli.anchor.y-(s.position.y+SKID_Y-.1)) < .05)
+  // A throw aimed at a skid ring or the boom ring catches that ring.
+  const unit = heli.fleet[0]
+  for (const kind of ['skid-left','tail-boom']) {
+    const target = unit.anchors.find(a => a.kind === kind).point
+    const origin = target.clone(); origin.y -= 28
+    const aim = target.clone().sub(origin).normalize()
+    const hit = heli.swingAnchor(origin,aim)
+    assert.equal(hit.kind,kind)
+    assert.equal(hit.heliId,'news')
+  }
+  // Picker rules: out of range / below / badly aimed are refused.
+  const origin = new T.Vector3(0,0,0), up = new T.Vector3(0,1,0)
+  const cand = (x,y,z,kind='belly') =>
+    ({point:new T.Vector3(x,y,z),kind,heliId:'news'})
+  assert.equal(pickSwingAnchor([cand(0,ANCHOR_RANGE+5,0)],origin,up),null)
+  assert.equal(pickSwingAnchor([cand(0,-40,0)],origin,up),null)
+  assert.equal(pickSwingAnchor([cand(90,20,0)],origin,up),null)
+  assert.equal(pickSwingAnchor(
+    [cand(3,100,0,'skid-left'),cand(0,100,0)],origin,up).kind,'belly')
+})
+
+test('fleet collision: scaled discs, per-ship shapes, fleet impact', async () => {
+  const heli = createHelicopter(ctx())
+  await heli.ready
+  // Police ship is 7% larger: its rotor disc and boxes scale too.
+  const police = helicopterAt(60,[0,0],272,'police')
+  assert.equal(police.present,true)
+  const rim = at(police,(ROTOR_RADIUS*police.scale-1)/HELI_SCALE_XZ/
+    police.scale,0,MAST_Z_LOCAL)
+  rim.y = police.position.y+ROTOR_Y*police.scale-.9
+  assert.equal(mainRotorHit(rim,police),true)
+  const beyond = at(police,(ROTOR_RADIUS*police.scale+1)/HELI_SCALE_XZ/
+    police.scale,0,MAST_Z_LOCAL)
+  beyond.y = rim.y
+  assert.equal(mainRotorHit(beyond,police),false)
+  const shapes = heli.shapes(60).filter(sh => sh.heliId === 'police')
+  assert.equal(shapes.length,HELI_BOXES.length)
+  assert.ok(Math.abs(shapes[0].w-5.1*police.scale) < .01)
+  assert.ok(shapes.some(sh => sh.tag === 'helicopter-skid' && sh.roof))
+  // Impact through the fleet state finds the police rotor even
+  // though the primary (news) state is the one handed over.
+  heli.update(60)
+  const fleetPolice = heli.state.fleet.find(x => x.id === 'police')
+  const fleetRim = at(fleetPolice,
+    (ROTOR_RADIUS*fleetPolice.scale-1)/HELI_SCALE_XZ/fleetPolice.scale,
+    0,MAST_Z_LOCAL)
+  fleetRim.y = fleetPolice.position.y+ROTOR_Y*fleetPolice.scale-.9
+  const hit = helicopterImpact(fleetRim,heli.state)
+  assert.equal(hit.lethal,true)
+  assert.equal(hit.heliId,'police')
+})
+
+test('one shared spotlight, landing lights, shadow, LOD cull', async () => {
+  const added = []
+  const nightCtx = {scene:{add:o => added.push(o)},
+    summit:{position:[0,460,0]},u:{night:{value:1}},
+    groundHeight:() => 0}
+  const heli = createHelicopter(nightCtx)
+  await heli.ready
+  let spots = 0
+  for (const root of added) root.traverse?.(o => {
+    if (o.isSpotLight) spots++
+  })
+  assert.equal(spots,1,'fleet must share a single spotlight')
+  const s = heli.update(50) // EMS landed on pad B, night
+  const ems = s.fleet.find(x => x.id === 'ems')
+  assert.equal(ems.mode,'landed')
+  assert.ok(ems.landingLights > .9)
+  assert.ok(heli.spot.visible)
+  assert.ok(['news','police','ems'].includes(s.lampOwner))
+  // Airframe casts (ready for a shadow camera) and the blob grounds it.
+  let casters = 0
+  heli.group.traverse(o => { if (o.isMesh && o.castShadow) casters++ })
+  assert.ok(casters > 5)
+  const dayCtx = ctx(); dayCtx.groundHeight = () => 240
+  const day = createHelicopter(dayCtx)
+  const ds = day.update(0)
+  assert.ok(ds.shadow.opacity > .05,`shadow ${ds.shadow.opacity}`)
+  assert.ok(day.fleet[0].blob.visible)
+  // Far player: detail kit culled, ship culled beyond 1.8 km.
+  const far = new T.Vector3(s.position.x+3000,s.position.y,s.position.z)
+  heli.update(50,far)
+  assert.equal(heli.fleet[0].group.visible,false)
+  const mid = new T.Vector3(s.position.x+900,s.position.y,s.position.z)
+  heli.update(50,mid)
+  assert.equal(heli.fleet[0].details.visible,false)
+})
+
+test('spatial audio mix: distance, absorption, doppler, wash', () => {
+  const near = helicopterAudioMix({distance:50})
+  const far = helicopterAudioMix({distance:400})
+  assert.ok(near.gain > far.gain*3)
+  assert.ok(near.filterHz > far.filterHz)
+  const approaching = helicopterAudioMix(
+    {distance:150,radialVelocity:-40})
+  const receding = helicopterAudioMix({distance:150,radialVelocity:40})
+  assert.ok(approaching.bladeRate > receding.bladeRate)
+  assert.ok(approaching.toneHz > receding.toneHz)
+  const washed = helicopterAudioMix({distance:120,wash:1})
+  assert.ok(washed.gain > helicopterAudioMix({distance:120}).gain)
+  assert.equal(helicopterAudioMix({distance:50,present:false}).gain,0)
+  assert.equal(helicopterAudioMix({distance:900}).gain,0)
+  const idle = helicopterAudioMix({distance:80,rotorFactor:.6})
+  assert.ok(idle.bladeRate < near.bladeRate)
+})
+
+test('ships never meet: altitude bands keep the fleet separated', () => {
+  let min = Infinity
+  for (let t=0;t<3000;t+=2) {
+    const states = HELI_FLEET.map(d => helicopterAt(t,[0,0],272,d))
+    for (let i=0;i<3;i++) for (let j=i+1;j<3;j++) {
+      if (!states[i].present || !states[j].present) continue
+      min = Math.min(min,states[i].position.distanceTo(states[j].position))
+    }
+  }
+  assert.ok(min > 26,`min separation ${min}`)
+})
+
+test('liveries regrade the sourced model; rotors animate', async () => {
+  const heli = createHelicopter(ctx())
+  await heli.ready
+  const fractions = unit => {
+    let n=0,bright=0,orange=0,navy=0
+    unit.group.traverse(o => {
+      if (!o.isMesh || o.parent?.name !== 'utility-helicopter') return
+      const color = o.geometry.getAttribute('color')
+      if (!color) return
+      for (let i=0;i<color.count;i++) {
+        const r=color.getX(i),g=color.getY(i),b=color.getZ(i); n++
+        if (r > .8 && g > .8) bright++
+        if (r > .7 && g > .25 && g < .55 && b < .2) orange++
+        if (b > .15 && b > r*2) navy++
+      }
+    })
+    return {bright:bright/n,orange:orange/n,navy:navy/n}
+  }
+  const [news,police,ems] = heli.fleet.map(fractions)
+  assert.ok(news.bright > .05 && news.orange === 0,`news ${JSON.stringify(news)}`)
+  assert.ok(police.navy > .3 && police.bright < .02,`police ${JSON.stringify(police)}`)
+  assert.ok(ems.orange > .15 && ems.navy === 0,`ems ${JSON.stringify(ems)}`)
+  // Rotor angles integrate (spool-aware), blur disc present.
+  const unit = heli.fleet[0]
+  const main = unit.group.getObjectByName('main-rotor')
+  const tail = unit.group.getObjectByName('tail-rotor')
+  assert.ok(unit.group.getObjectByName('rotor-blur'))
+  heli.update(10)
+  const a0 = main.rotation.y, t0 = tail.rotation.x
+  heli.update(10.05)
+  assert.ok(main.rotation.y > a0 && tail.rotation.x > t0)
+  const cruiseRate = (main.rotation.y-a0)/.05
+  assert.ok(cruiseRate > 18 && cruiseRate < 28,`rate ${cruiseRate}`)
+})
+
+test('pooled spatial audio: nearest two voices, panned, doppler', async () => {
+  const param = value => ({value,
+    setTargetAtTime(v) { this.value = v }})
+  const node = extra => ({connect:dest => dest,...extra})
+  class FakeAudioContext {
+    constructor() {
+      this.sampleRate = 8000; this.currentTime = 0
+      this.destination = node({})
+      FakeAudioContext.instance = this
+    }
+    createBuffer(ch,len) {
+      return {getChannelData:() => new Float32Array(len)}
+    }
+    createBufferSource() { return node({start() {}}) }
+    createBiquadFilter() { return node({frequency:param(420)}) }
+    createGain() { return node({gain:param(0)}) }
+    createStereoPanner() { return node({pan:param(0)}) }
+    createOscillator() {
+      return node({frequency:param(440),start() {}})
+    }
+    resume() {}
+  }
+  globalThis.AudioContext = FakeAudioContext
+  const handlers = {}
+  globalThis.addEventListener = (name,fn) => { handlers[name] = fn }
+  try {
+    const heli = createHelicopter(ctx())
+    await heli.ready
+    handlers.pointerdown()
+    assert.ok(FakeAudioContext.instance,'audio rig created on gesture')
+    const s = heli.update(0)
+    const player = s.position.clone(); player.x += 60
+    heli.update(0.05,player)
+    const gains = heli.state.fleet.map(x => x.audio?.gain ?? -1)
+    assert.ok(gains[0] > 0,`news gain ${gains}`)
+    assert.equal(gains.filter(g => g > 0).length <= 2,true)
+    assert.ok(heli.state.fleet[0].audio.bladeRate > 9)
+    assert.ok(Math.abs(heli.state.fleet[0].audio.pan) <= .75)
+  } finally {
+    delete globalThis.AudioContext
+    delete globalThis.addEventListener
+  }
 })

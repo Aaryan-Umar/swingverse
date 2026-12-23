@@ -112,5 +112,12 @@ test('the Controls page shows them under the list: a switch and a slider that sa
   const guide = read('src/game/input/guide.js')
   assert.match(guide,/sense\.setSpeed\(e\.target\.value\)/)
   assert.match(guide,/sense\.setInvert\(!sense\.invert\)/)
-  assert.match(read('src/main.js'),/controlsPanel\(\{device:\(\)=>ui\.device,sense\}\)/)
+  assert.match(read('src/main.js'),/controlsPanel\(\{device:\(\)=>ui\.device,sense:cameraSettings\}\)/)
+  // First person's own settings ride along when they are given.
+  const fp = camera({invert:false, speed:1, view:'first', fpFov:82, fpSensitivity:1.25, fpBob:false})
+  assert.match(fp,/data-act="view" aria-pressed="true"[^>]*>On</)
+  assert.match(fp,/id="fp-fov" data-act="fpFov" min="60" max="100" step="1" value="82" aria-valuetext="82 degrees"/)
+  assert.match(fp,/id="fp-sensitivity" data-act="fpSensitivity" min="\.4" max="2" step="\.05" value="1.25" aria-valuetext="1.25×"/)
+  assert.match(fp,/data-act="fpBob" aria-pressed="false"[^>]*>Off</)
+  assert.doesNotMatch(html,/fp-fov/)
 })

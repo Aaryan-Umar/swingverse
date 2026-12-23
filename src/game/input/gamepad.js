@@ -1,5 +1,5 @@
 // Bits follow the browser's standard gamepad button order.
-const A=1, B=2, Y=1<<3, LB=1<<4, RB=1<<5, LT=1<<6, RT=1<<7, VIEW=1<<8, MENU=1<<9, RS=1<<11
+const A=1, B=2, X=1<<2, Y=1<<3, LB=1<<4, RB=1<<5, LT=1<<6, RT=1<<7, VIEW=1<<8, MENU=1<<9, LS=1<<10, RS=1<<11
 const UP=1<<12, DOWN=1<<13, LEFT=1<<14, RIGHT=1<<15
 
 // There is no polling until the browser reports a recognised standard pad.
@@ -7,7 +7,7 @@ const UP=1<<12, DOWN=1<<13, LEFT=1<<14, RIGHT=1<<15
 export function gamepad(on, state, held, ui, invoke) {
   let index, frame, previous = 0, blocked = 0
   let lastMode = '', lastMove = null
-  const pad = {x:0,y:0,run:false,dx:0,dy:0,zoom:0,reset,dispose:disconnect,rumble,feel,haptic}
+  const pad = {x:0,y:0,run:false,crouch:false,emote:null,dx:0,dy:0,zoom:0,reset,dispose:disconnect,rumble,feel,haptic}
 
   // The pad in use, if it can rumble.
   function actuator() {
@@ -58,6 +58,7 @@ export function gamepad(on, state, held, ui, invoke) {
     previous = 0
     pad.x = pad.y = pad.dx = pad.dy = pad.zoom = 0
     pad.run = false
+    pad.crouch = false; pad.emote = null
     lastMode = ''
     lastMove = null
   }
@@ -108,8 +109,10 @@ export function gamepad(on, state, held, ui, invoke) {
       else if (down & RIGHT) ui.navigate(1)
       return
     }
-    // A click of the right stick faces the race's sphere.
+    // A click of the right stick faces the race's sphere; of the left,
+    // it steps between third and first person, as V does.
     if (down & RS) invoke('face')
+    // Left-stick click is dodge roll; view toggle is V / pause View switch.
     pad.x = x*move
     pad.y = -y*move
     pad.dx = -u*aim*2.8
@@ -119,6 +122,11 @@ export function gamepad(on, state, held, ui, invoke) {
     held.grip.set('pad',bits & RT)
     held.jump.set('pad',bits & A)
     held.dive.set('pad',bits & B)
+    // Free movement: X crouch, left-stick click dodge roll, D-pad emotes.
+    pad.crouch = !!(bits & X)
+    held.dodge?.set('pad',bits & LS)
+    pad.emote = down & UP ? 'wave' : down & RIGHT ? 'point'
+      : down & LEFT ? 'selfie' : down & DOWN ? 'thumbs' : pad.emote
   }
 
   on(window,'gamepadconnected',e=>{
