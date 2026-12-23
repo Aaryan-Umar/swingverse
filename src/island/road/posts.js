@@ -37,7 +37,17 @@ export function kerbOf(plan) {
 // own a pavement behind its kerb, so no street goes dark.
 export function faces(plan,[x0,z0,x1,z1],segments = []) {
   const out = []
-  const lit = e => ({...e,lamps:lampOffsets(e.length,e).filter(a => Math.abs(a) <= e.length/2-5)})
+  // Lamps stagger across the street instead of standing in pairs:
+  // one side's row is shifted half a spacing, so an avenue reads as a
+  // rhythm of single posts, not a colonnade of twins.
+  const lit = e => {
+    const lim = e.length/2-5
+    const step = e.length/Math.max(1,Math.round(e.length/26))
+    const shift = e.length >= 64 && Math.sin(e.yaw)+Math.cos(e.yaw) > 0 ? step/2 : 0
+    return {...e,lamps:lampOffsets(e.length,e)
+      .map(a => { const b = a+shift; return b > lim ? b-e.length : b })
+      .filter(a => Math.abs(a) <= lim)}
+  }
   for (const e of plan.edges) if (e.x >= x0 && e.x < x1 && e.z >= z0 && e.z < z1) out.push(lit(e))
   if (!plan.byStreet) {
     plan.byStreet = new Map()
@@ -112,11 +122,14 @@ export function signalHeads(node) {
 
 export function signalJunctions(nodes,y,rnd,out,{clear = () => true,shapes = null} = {}) {
   const list = nodes.map(n => ({x:n.x,z:n.z,r:rnd,heads:signalHeads(n)}))
+  let headIndex = 0
   for (const q of signalPosts(list)) {
     if (!clear(q.x,q.z,.4)) continue
     out.signal.push(q.x,y,q.z,q.yaw,q.reach/SPAN.reach,q.y/SPAN.y,1,q.wear)
-    // The street-name blades on its post, one along each street.
-    out.nameplate?.push(q.x,y,q.z,q.yaw,1,1,1,0)
+    // Street-name blades on two diagonal posts of a junction, as the
+    // city signs them, not on all four: four blade pairs a crossing
+    // was half the clutter in the avenue view.
+    if (headIndex++ % 2 === 0) out.nameplate?.push(q.x,y,q.z,q.yaw,1,1,1,0)
     if (shapes) {
       const c = Math.cos(q.yaw), s = Math.sin(q.yaw)
       shapes.push(q.x,y+q.y*.59,q.z,.35,q.y*1.18,.35,0,.17)

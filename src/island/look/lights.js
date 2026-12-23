@@ -79,9 +79,9 @@ export function islandLights(ctx) {
       const s = noShops ? [] : spills(shops)
       for (let i = 0; i < s.length; i += 4) {
         const [x,z,yaw,color] = s.slice(i,i+4), dx = Math.sin(yaw), dz = Math.cos(yaw)
-        lights.shop(x+1.3*dx,z+1.3*dz,yaw,color,.165,walkY)
-        lights.shop(x+3.5*dx,z+3.5*dz,yaw,color,.12,asphalt)
-        ctx.glow?.(x+1.3*dx,walkY+2.21,z+1.3*dz,11.25,color,.5)
+        lights.shop(x+1.3*dx,z+1.3*dz,yaw,color,.13,walkY)
+        lights.shop(x+3.5*dx,z+3.5*dz,yaw,color,.09,asphalt)
+        ctx.glow?.(x+1.3*dx,walkY+2.21,z+1.3*dz,9,color,.36)
       }
       // The river walk's lanterns, lit as the city lights its own
       // (world/street.js, its ctx.lanterns).
@@ -92,7 +92,7 @@ export function islandLights(ctx) {
         lights.lamp(p[i],p[i+1],p[i+2],color)
         // Each lamp lights the air round it as the old streets' do; the
         // light volume follows the player (glow.js).
-        ctx.glow?.(p[i],p[i+1]-1.62,p[i+2],17.7,color,.87)
+        ctx.glow?.(p[i],p[i+1]-1.62,p[i+2],13,color,.58)
       }
     },
     get tiles() { return seen.size }

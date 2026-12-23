@@ -3,6 +3,7 @@ import { pointers } from './input/pointers.js'
 import { gamepad } from './input/gamepad.js'
 import { switches, arrows } from './dances.js'
 import { MAP_KEY } from './routes/plot.js'
+import { isCtrlChord } from './input/chord.js'
 
 const shortcuts = {
   KeyP:'togglePause', Escape:'togglePause', Slash:'togglePause',
@@ -102,7 +103,18 @@ export function controls(canvas, config) {
     if (code === 'Tab' || e.metaKey || e.altKey) return reset()
     if (e.defaultPrevented || typing) return
     const command = shortcuts[code]
-    if (e.ctrlKey && !code.startsWith('Control') && command) return
+    // A Ctrl chord is the browser's, not the game's (input/chord.js):
+    // no shortcut, action or dive from it, and not prevented, so the
+    // browser shortcut still works. A movement key in the chord still
+    // counts as held -- W first, then Ctrl, kept it in `keys` too -- so
+    // releasing Ctrl cannot strand it, and its keyup still clears it.
+    // A dive Ctrl started on its own is cancelled when the chord forms.
+    if (isCtrlChord(code, e.ctrlKey, keys.size > 0)) {
+      if (!state.paused && directions.has(code)) keys.add(code)
+      held.dive.set('ControlLeft', false)
+      held.dive.set('ControlRight', false)
+      return
+    }
     if (code === 'Space' && e.target.matches?.('button')) return
     if (!command && (state.paused || !actions[code] && !directions.has(code))) return
     e.preventDefault()

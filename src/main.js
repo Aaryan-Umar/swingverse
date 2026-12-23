@@ -24,6 +24,7 @@ import {figureShadows} from './player/shade.js'
 import {graphics,returns} from './graphics.js'
 import {looker} from './render/fault.js'
 import {vitals,refusal,family} from './vitals.js'
+import {installErrorReporting} from './error-report.js'
 import {leaderboard,ownBest,player,follow} from './game/routes/board.js'
 import {savedBest} from './game/routes.js'
 import {closet} from './game/closet.js'
@@ -51,6 +52,9 @@ const percent=document.getElementById('dawn-percent')
 const stageLine=document.getElementById('dawn-stage')
 const params=new URLSearchParams(location.search)
 const proof=__CAPTURE__&&params.has('proof')
+// Uncaught errors go to the Worker's /errors log (error-report.js);
+// never from a capture, and ?errors=off opts a page out.
+installErrorReporting({enabled:!proof,city:mapName})
 // The capture target can also run the real loop and menus, to test them step by step.
 const live=proof&&params.has('live')
 // The radio, the game's music (radio/index.js), loads once play begins;

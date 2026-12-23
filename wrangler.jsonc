@@ -53,6 +53,15 @@
   //                                  {"name": "CROWD_ROOM", "class_name": "CrowdRoom"}]},
   // "migrations": [{"tag": "tally", "new_sqlite_classes": ["Tally"]},
   //                {"tag": "crowd-1", "new_sqlite_classes": ["CrowdRoom"]}],
+  // Optional: in-game error reports (worker/errors.js, docs/integrations.md)
+  // are logged by the Worker as they arrive. Set the SENTRY_DSN secret
+  // (`npx wrangler secret put SENTRY_DSN`) to also forward them to Sentry;
+  // the DSN never reaches the page. Optional platform rate limit for them,
+  // a namespace number unique to your account; without it the Worker's own
+  // per-visitor and global pauses still apply.
+  // "ratelimits": [
+  //   {"name": "ERROR_LIMIT", "namespace_id": "<a-number>", "simple": {"limit": 10, "period": 60}}
+  // ],
   // The asset host sends the game's files by itself, with the headers the
   // build writes into out/edge/_headers (worker/files.js), and runs the
   // Worker only for these paths and for files it does not hold. Keep the
@@ -60,6 +69,6 @@
   "assets": {
     "directory": "./out/edge",
     "binding": "ASSETS",
-    "run_worker_first": ["/", "/index*", "/scene/*", "/play*", "/vitals", "/race/*", "/courses/*", "/crowd", "/crowd/*"]
+    "run_worker_first": ["/", "/index*", "/scene/*", "/play*", "/vitals", "/errors", "/race/*", "/courses/*", "/crowd", "/crowd/*"]
   }
 }

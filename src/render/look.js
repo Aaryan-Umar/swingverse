@@ -35,7 +35,7 @@ export function styleGains(gain,paint,real,fovPitch=0){
   return {
     tone:[gain.screen*paint*comic,gain.hatch*paint*comic,fovPitch,gain.rooms*paint],
     grade:[gain.group*paint*comic,gain.rim*paint*comic,gain.glass*paint,gain.layers*paint*comic],
-    press:[gain.ink*comic,gain.plates*comic,gain.ghost*comic,gain.glow*(1-.45*real)],
+    press:[gain.ink*comic,gain.plates*comic,gain.ghost*comic,gain.glow*(1-.68*real)],
     extra:[gain.flourish*paint*comic,comic,real,0]
   }
 }

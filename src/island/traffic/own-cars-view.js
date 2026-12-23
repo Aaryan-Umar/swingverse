@@ -1,14 +1,46 @@
 // Rendering our own cars (sim in ./own-cars.js): detailed procedural
 // models, instanced part by part so a street full of them costs a few
-// dozen draw calls, not thousands. No sourced models: CC0 car packs
-// are mostly single-mesh with split wheels and a stylised look that
-// fights the realistic style, so the bodies are lofted here — varied
-// body types and paints inside the exact native envelopes, rolling and
-// steering wheels, drivers behind glass, plates, mirrors, trim,
-// brake/reverse/indicator/headlight lenses and beams. Cars beyond the
-// detailed pool, and parked cars beyond theirs, are instanced
-// silhouettes with light dots; the native models are hidden by the
-// fleet, which hands its route data and parked list to this module.
+// dozen draw calls, not thousands. No sourced models: the free car
+// packs reachable without an account (Polyfork CC BY, Kenney/Quaternius
+// CC0) are low-poly and boxy — the exact look being fixed — so the
+// bodies are lofted here: varied body types and paints inside the
+// exact native envelopes, rolling and steering wheels, drivers behind
+// glass, plates, mirrors, trim, brake/reverse/indicator/headlight
+// lenses and beams. Cars beyond the detailed pool, and parked cars
+// beyond theirs, are instanced far models (paint body + glass/wheel
+// trim + light dots); the native models are hidden by the fleet,
+// which hands its route data and parked list to this module.
+//
+// Decision (Nathan, 2026-12-22): embrace the native models. They are
+// not baked into the scene — fleet.js builds them per type/LOD
+// (motors/car.js curved panels, ~3.4k tris at LOD0, 28 at LOD3, a
+// decal sheet with driver/rider/plates/wheel prints, surface kinds
+// lit by the city's wash shader, brake/indicator/wheel-roll in the
+// bend shader) and poses them by instance matrix, so the sim can
+// drive them exactly. Sourced realistic cars (Mint CC0 ~19k tris a
+// fused shell, CGTrader/Fab packs needing account/licence checks)
+// would fight the painterly city, its lighting and the perf budget;
+// free low-poly packs are the boxy look being fixed. The procedural
+// renderer below is kept, fixed, behind ctx.ownCarsProcedural.
+//
+// Why the first version read as black blocks with glowing outlines:
+// unused parts were hidden by zeroing ONE scale axis, which leaves a
+// full-area plane with degenerate normals — a black slab through
+// every cabin (truckBox on non-trucks, sign, spoiler, roof pod...).
+// On top of that the city is custom-shaded and gives standard materials only a weak
+// hemisphere+sun, with no environment map, so clearcoat paint and
+// glass had nothing to reflect and their shade sides went black; the
+// glasshouse was a solid near-black interior tub behind unreflective
+// transparent glass; bumpers/grille/arches were unlit-black slabs;
+// far silhouettes multiplied an already-dark glass vertex colour by
+// the paint; and additive beams/glow wrote alpha > 1 into the HDR
+// finish pass, whose aura pyramid bloomed a halo round them. The fix
+// below: a sky-ambient floor injected into every car material (tinted
+// by the surface colour, driven by the atmosphere's day uniform), a
+// small PMREM environment for paint/glass/chrome reflections, a lit
+// interior with pillars instead of a black tub, body-coloured
+// bumpers, split far body/trim, and beams through ctx.beam so their
+// alpha means what the finish pass expects.
 import * as T from 'three'
 import {createOwnSim,carSpec,dimsOf,buildParkedIndex,parkedNear,STREET_Y}
   from './own-cars.js'
@@ -59,16 +91,20 @@ const cyl = (r,len,x=0,y=0,z=0,rx=0,ry=0,rz=0,seg=14,color) =>
   ({geo:new T.CylinderGeometry(r,r,len,seg),matrix:mat4(x,y,z,rx,ry,rz),color})
 
 // A car body lofted through cross-sections: each section is a rounded
-// rectangle ring (half-width hw, y0..y1, slight roof crown) at z.
+// ring (half-width hw, y0..y1, slight roof crown, optional top taper
+// for tumblehome) at z. Fourteen points a ring — rocker tuck, flat
+// flank, shoulder roll, crown — so panels shade as curves, not slabs.
 // Sections are in normalised units (length/width/height fractions) and
 // scaled per car, so one geometry serves every car of a style.
 // Vertex colour shades the lower body and caps; paint multiplies it.
-function loft(sections,{shadeLo=.66,shadeHi=1}={}) {
+function loft(sections,{shadeLo=.8,shadeHi=1}={}) {
   const ring = s => {
-    const h = s.y1-s.y0, c = s.crown ?? .015
-    return [[-.8*s.hw,s.y0],[-s.hw,s.y0+h*.16],[-s.hw,s.y1-h*.2],
-      [-.86*s.hw,s.y1],[-.44*s.hw,s.y1+c],[.44*s.hw,s.y1+c],
-      [.86*s.hw,s.y1],[s.hw,s.y1-h*.2],[s.hw,s.y0+h*.16],[.8*s.hw,s.y0]]
+    const h = s.y1-s.y0, c = s.crown ?? .012, t = (s.top ?? 1)*s.hw
+    return [[-.7*s.hw,s.y0],[-.93*s.hw,s.y0+h*.06],[-s.hw,s.y0+h*.3],
+      [-s.hw,s.y1-h*.34],[-.97*s.hw,s.y1-h*.14],[-.85*t,s.y1-h*.015],
+      [-.48*t,s.y1+c],[.48*t,s.y1+c],[.85*t,s.y1-h*.015],
+      [.97*s.hw,s.y1-h*.14],[s.hw,s.y1-h*.34],[s.hw,s.y0+h*.3],
+      [.93*s.hw,s.y0+h*.06],[.7*s.hw,s.y0]]
   }
   const pos = [], col = [], uv = [], idx = []
   const rings = sections.map(ring), R = rings[0].length
@@ -89,7 +125,7 @@ function loft(sections,{shadeLo=.66,shadeHi=1}={}) {
   // End caps as fans round the ring centroid.
   for (const i of [0,sections.length-1]) {
     const s = sections[i], centre = pos.length/3
-    pos.push(0,(s.y0+s.y1)/2,s.z); col.push(.8,.8,.8); uv.push(.5,s.z+.5)
+    pos.push(0,(s.y0+s.y1)/2,s.z); col.push(.94,.94,.94); uv.push(.5,s.z+.5)
     for (let j = 0;j < R;j++) {
       const a = i*R+j, b = i*R+(j+1)%R
       if (i === 0) idx.push(centre,b,a); else idx.push(centre,a,b)
@@ -131,27 +167,28 @@ const BODY = {
 }
 BODY.taxi = BODY.sedan
 // Glasshouse profiles (fractions of total height/length/width).
+const G = (z,hw,y1,y0=.62) => ({z,hw,y0,y1,top:.8})
 const GLASS = {
-  car:() => loft([{z:-.32,hw:.34,y0:.62,y1:.7},{z:-.26,hw:.39,y0:.62,y1:.94},
-    {z:-.06,hw:.4,y0:.62,y1:.99},{z:.12,hw:.4,y0:.62,y1:.98},
-    {z:.27,hw:.38,y0:.62,y1:.72}],{shadeLo:.85,shadeHi:1}),
-  hatch:() => loft([{z:-.42,hw:.36,y0:.62,y1:.74},{z:-.34,hw:.4,y0:.62,y1:.96},
-    {z:-.04,hw:.4,y0:.62,y1:.99},{z:.14,hw:.4,y0:.62,y1:.97},
-    {z:.28,hw:.38,y0:.62,y1:.72}],{shadeLo:.85,shadeHi:1}),
-  wagon:() => loft([{z:-.42,hw:.38,y0:.6,y1:.82},{z:-.37,hw:.41,y0:.6,y1:.97},
-    {z:0,hw:.41,y0:.6,y1:.99},{z:.16,hw:.41,y0:.6,y1:.97},
-    {z:.29,hw:.39,y0:.6,y1:.72}],{shadeLo:.85,shadeHi:1}),
-  van:() => loft([{z:-.47,hw:.44,y0:.52,y1:.94},{z:0,hw:.45,y0:.52,y1:.96},
-    {z:.24,hw:.45,y0:.52,y1:.95},{z:.4,hw:.43,y0:.52,y1:.68}],
-    {shadeLo:.85,shadeHi:1}),
-  truck:() => loft([{z:.04,hw:.46,y0:.62,y1:.96},{z:.24,hw:.47,y0:.62,y1:.97},
-    {z:.4,hw:.45,y0:.62,y1:.72}],{shadeLo:.85,shadeHi:1}),
-  bus:() => loft([{z:-.49,hw:.505,y0:.44,y1:.8},{z:.42,hw:.505,y0:.44,y1:.8},
-    {z:.5,hw:.47,y0:.44,y1:.76}],{shadeLo:.85,shadeHi:1})
+  car:() => loft([G(-.32,.34,.7),G(-.27,.39,.93),G(-.18,.4,.98),
+    G(.02,.4,.99),G(.14,.4,.97),G(.27,.38,.72)],{shadeLo:.9,shadeHi:1}),
+  hatch:() => loft([G(-.42,.36,.74),G(-.35,.4,.95),G(-.2,.4,.99),
+    G(.04,.4,.99),G(.16,.4,.96),G(.28,.38,.72)],{shadeLo:.9,shadeHi:1}),
+  wagon:() => loft([G(-.42,.38,.82,.6),G(-.38,.41,.96,.6),G(-.2,.41,.99,.6),
+    G(.06,.41,.99,.6),G(.18,.41,.96,.6),G(.29,.39,.72,.6)],
+    {shadeLo:.9,shadeHi:1}),
+  van:() => loft([G(.02,.45,.95,.52),G(.16,.45,.96,.52),G(.28,.45,.93,.52),
+    G(.42,.43,.66,.52)],{shadeLo:.9,shadeHi:1}),
+  minivan:() => loft([G(-.47,.44,.94,.52),G(-.2,.45,.96,.52),G(.1,.45,.96,.52),
+    G(.26,.45,.94,.52),G(.4,.43,.68,.52)],{shadeLo:.9,shadeHi:1}),
+  truck:() => loft([G(.04,.46,.96),G(.16,.47,.97),G(.3,.46,.9),G(.4,.45,.72)],
+    {shadeLo:.9,shadeHi:1}),
+  bus:() => loft([{z:-.49,hw:.505,y0:.44,y1:.8,top:.97},
+    {z:.42,hw:.505,y0:.44,y1:.8,top:.97},
+    {z:.5,hw:.47,y0:.44,y1:.76,top:.97}],{shadeLo:.9,shadeHi:1})
 }
 const glassFor = style => style === 'bus' || style === 'coach' ? 'bus'
   : style === 'boxTruck' ? 'truck'
-  : style === 'van' || style === 'minivan' ? 'van'
+  : style === 'van' ? 'van' : style === 'minivan' ? 'minivan'
   : style === 'hatch' ? 'hatch'
   : style === 'wagon' || style === 'suv' ? 'wagon' : 'car'
 
@@ -181,22 +218,48 @@ const plateTex = () => canvasTex(512,512,(g) => {
     g.strokeStyle = '#94a3b8'; g.strokeRect(x+2,y+2,124,124)
   }
 })
-const tyreTex = () => canvasTex(128,64,(g,w,h) => {
-  g.fillStyle = '#17181a'; g.fillRect(0,0,w,h)
-  g.fillStyle = '#232529'
-  for (let x = 0;x < w;x += 8) g.fillRect(x,4,4,h-8)
-  g.fillStyle = '#101112'; g.fillRect(0,0,w,5); g.fillRect(0,h-5,w,5)
-})
-const rimTex = () => canvasTex(128,128,(g) => {
-  g.clearRect(0,0,128,128)
-  g.fillStyle = '#2a2c30'; g.beginPath(); g.arc(64,64,62,0,7); g.fill()
-  g.fillStyle = '#c8ccd2'
-  for (let i = 0;i < 5;i++) {
-    g.save(); g.translate(64,64); g.rotate(i*Math.PI*2/5)
-    g.fillRect(-7,-58,14,52); g.restore()
+const tyreTex = () => canvasTex(256,64,(g,w,h) => {
+  g.fillStyle = '#222428'; g.fillRect(0,0,w,h)
+  g.strokeStyle = '#101114'; g.lineWidth = 5
+  for (let x = -16;x < w+16;x += 16) {
+    g.beginPath(); g.moveTo(x,6); g.lineTo(x+10,h/2); g.lineTo(x,h-6); g.stroke()
   }
-  g.beginPath(); g.arc(64,64,17,0,7); g.fill()
-  g.fillStyle = '#6b7280'; g.beginPath(); g.arc(64,64,7,0,7); g.fill()
+  g.fillStyle = '#2e3036'; g.fillRect(0,0,w,4); g.fillRect(0,h-4,w,4)
+  g.fillStyle = '#17181b'; g.fillRect(0,h/2-2,w,4)
+})
+const rimTex = () => canvasTex(256,256,(g) => {
+  g.clearRect(0,0,256,256)
+  // Dark brake barrel behind bright split spokes and a polished lip.
+  g.fillStyle = '#26282d'; g.beginPath(); g.arc(128,128,124,0,7); g.fill()
+  g.fillStyle = '#3a3e45'; g.beginPath(); g.arc(128,128,88,0,7); g.fill()
+  g.strokeStyle = '#d7dbe1'; g.lineWidth = 13
+  g.beginPath(); g.arc(128,128,117,0,7); g.stroke()
+  g.fillStyle = '#c9ced6'
+  for (let i = 0;i < 5;i++) for (const off of [-.11,.11]) {
+    g.save(); g.translate(128,128); g.rotate(i*Math.PI*2/5+off)
+    g.beginPath(); g.moveTo(-9,-30); g.lineTo(9,-30); g.lineTo(13,-112)
+    g.lineTo(-13,-112); g.closePath(); g.fill(); g.restore()
+  }
+  g.beginPath(); g.arc(128,128,34,0,7); g.fill()
+  g.fillStyle = '#565d68'; g.beginPath(); g.arc(128,128,15,0,7); g.fill()
+  g.fillStyle = '#2b2f36'
+  for (let i = 0;i < 5;i++) {
+    const a = i*Math.PI*2/5
+    g.beginPath(); g.arc(128+Math.cos(a)*24,128+Math.sin(a)*24,5,0,7); g.fill()
+  }
+})
+// Paint micro-flake as a roughness variation (procedural, no sourced
+// tile needed at this scale): breaks the clearcoat highlight up so
+// panels read as painted metal, not coloured plastic.
+const flakeTex = () => canvasTex(256,256,(g,w,h) => {
+  g.fillStyle = '#8a8a8a'; g.fillRect(0,0,w,h)
+  let seed = 1234567
+  const rnd = () => (seed = (seed*1103515245+12345)&0x7fffffff)/0x7fffffff
+  for (let i = 0;i < 9000;i++) {
+    const v = 96+Math.floor(rnd()*84)
+    g.fillStyle = `rgb(${v},${v},${v})`
+    g.fillRect(rnd()*w,rnd()*h,1.6,1.6)
+  }
 })
 const checkerTex = () => canvasTex(128,16,(g,w,h) => {
   for (let x = 0;x < w;x += 8) for (let y = 0;y < h;y += 8) {
@@ -204,10 +267,46 @@ const checkerTex = () => canvasTex(128,16,(g,w,h) => {
   }
 })
 
+// Sky-ambient floor for car materials, from the atmosphere's day
+// uniform (x sun elevation, y lamp factor). The custom-shaded city
+// bounces sky and street light onto everything; standard materials
+// get only the expansion's hemisphere+sun, which left shade sides
+// black at dusk. This is that missing bounce, as an irradiance tint:
+// bright blue-grey by day, warm at sunset, low blue street bounce at
+// night — but never zero, so no panel is a silhouette.
+export function carSky(elevation=0,lamp=.55) {
+  const day = clamp(elevation*2.4+.28,0,1)
+  const dusk = clamp(1-Math.abs(elevation-.02)*4.5,0,1)*(1-day*.55)
+  const night = clamp(lamp,0,1)*(1-day)
+  const base = [.055+.30*day,.07+.34*day,.11+.38*day]
+  base[0] += .17*dusk; base[1] += .05*dusk; base[2] -= .02*dusk
+  base[0] += .035*night; base[1] += .03*night; base[2] += .015*night
+  return base
+}
+
 export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
   const low = !!ctx.low
-  const D = low ? 38 : 64          // detailed moving pool
-  const P = low ? 20 : 40          // detailed parked pool
+  // Native models by default (see header): this module is then the
+  // sim only, and the fleet poses its own instanced models — curved
+  // panels, decal sheet, wash lighting, LODs — at the sim's lagged,
+  // swerved, reversed poses with brake/indicator state. The
+  // procedural renderer below remains as a fallback/comparison
+  // behind ctx.ownCarsProcedural.
+  if (!ctx.ownCarsProcedural) {
+    const sim = createOwnSim({cars,positions,shared,
+      detailedCap:low ? 42 : 72,farCap:low ? 380 : 640})
+    const group = new T.Group(); group.name = 'Own cars (native models)'
+    ctx.scene.add(group)
+    const tick = (time,dt,camera,playerPos) => {
+      sim.update(time,shared.player ?? playerPos ?? camera?.position ??
+        {x:0,z:0})
+    }
+    ctx.tick(tick)
+    return {movers:sim.movers,sim,states:sim.states,tick,group,
+      native:true,get detailedCount(){ return sim.detailed.size }}
+  }
+  const D = low ? 42 : 72          // detailed moving pool
+  const P = low ? 24 : 44          // detailed parked pool
   const SLOTS = D+P
   const sim = createOwnSim({cars,positions,shared,detailedCap:D,
     farCap:low ? 380 : 640})
@@ -215,45 +314,125 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
   const group = new T.Group(); group.name = 'Own cars'
   ctx.scene.add(group)
 
-  const paintMat = new T.MeshPhysicalMaterial({vertexColors:true,
-    metalness:.14,roughness:.42,clearcoat:.5,clearcoatRoughness:.3,
-    emissive:0x07090c})
-  const glassMat = new T.MeshPhysicalMaterial({vertexColors:true,
-    color:0x7d94a8,metalness:.1,roughness:.06,transparent:true,
-    opacity:.52,depthWrite:false,emissive:0x14202c})
-  const trimMat = new T.MeshStandardMaterial({vertexColors:true,
-    color:0x22242a,roughness:.82,metalness:.1})
-  const chromeMat = new T.MeshStandardMaterial({vertexColors:true,
-    color:0xb9bfc7,roughness:.32,metalness:.65})
-  const interiorMat = new T.MeshStandardMaterial({vertexColors:true,
-    color:0x3d434d,roughness:.95})
-  const clothMat = new T.MeshStandardMaterial({vertexColors:true,roughness:.85})
-  const skinMat = new T.MeshStandardMaterial({vertexColors:true,roughness:.65})
-  const lensMat = new T.MeshBasicMaterial({vertexColors:true,toneMapped:false})
+  // Sky-ambient injection: diffuseColor already carries paint x
+  // vertex shade x instance colour, so the bounce is tinted by the
+  // panel itself and weighted by world up-facing. One shared uniform,
+  // updated per tick from the day uniform.
+  const skyUniform = {value:new T.Color(...carSky(.08,.75))}
+  function skyLit(mat,strength) {
+    mat.onBeforeCompile = shader => {
+      shader.uniforms.uCarSky = skyUniform
+      shader.vertexShader = 'varying vec3 vCarNormal;\n'+shader.vertexShader
+        .replace('#include <begin_vertex>',
+          `#include <begin_vertex>
+           #ifdef USE_INSTANCING
+             vCarNormal = normalize(mat3(modelMatrix)*
+               mat3(instanceMatrix)*normal);
+           #else
+             vCarNormal = normalize(mat3(modelMatrix)*normal);
+           #endif`)
+      shader.fragmentShader =
+        'uniform vec3 uCarSky;\nvarying vec3 vCarNormal;\n'+
+        shader.fragmentShader.replace('#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+           reflectedLight.indirectDiffuse += diffuseColor.rgb*uCarSky*
+             ${strength.toFixed(2)}*(.58+.42*vCarNormal.y);`)
+    }
+    mat.customProgramCacheKey = () => 'car-sky-'+strength
+    return mat
+  }
+  const flake = flakeTex()
+  if (flake) { flake.wrapS = flake.wrapT = T.RepeatWrapping
+    flake.repeat.set(6,3); flake.colorSpace = T.NoColorSpace }
+  const paintMat = skyLit(new T.MeshPhysicalMaterial({vertexColors:true,
+    metalness:0,roughness:flake ? .66 : .34,
+    ...(flake ? {roughnessMap:flake} : {}),
+    clearcoat:.75,clearcoatRoughness:.22,envMapIntensity:.55}),1)
+  const glassMat = skyLit(new T.MeshPhysicalMaterial({vertexColors:true,
+    color:0xa9c2d2,metalness:0,roughness:.13,transparent:true,
+    opacity:.55,depthWrite:false,emissive:0x16222e,
+    envMapIntensity:.85}),.85)
+  const trimMat = skyLit(new T.MeshStandardMaterial({vertexColors:true,
+    color:0x33373f,roughness:.78,metalness:.08}),.95)
+  const chromeMat = skyLit(new T.MeshStandardMaterial({vertexColors:true,
+    color:0xa9b1bc,roughness:.38,metalness:.45,envMapIntensity:.75}),.55)
+  const interiorMat = skyLit(new T.MeshStandardMaterial({vertexColors:true,
+    color:0x5d646f,roughness:.95}),1.15)
+  const clothMat = skyLit(new T.MeshStandardMaterial({vertexColors:true,
+    roughness:.85}),1)
+  const skinMat = skyLit(new T.MeshStandardMaterial({vertexColors:true,
+    roughness:.62}),1)
+  const lensMat = new T.MeshBasicMaterial({vertexColors:true})
   const tyre = tyreTex(), rim = rimTex(), plates = plateTex()
-  const tyreMat = new T.MeshStandardMaterial({...(tyre?{map:tyre}:{}),
-    color:tyre ? 0xffffff : 0x17181a,roughness:.96})
-  const rimMat = new T.MeshStandardMaterial({...(rim?{map:rim}:{}),
-    transparent:!!rim,color:rim ? 0xffffff : 0x9aa0a8,
-    roughness:.35,metalness:.6,side:T.DoubleSide})
+  if (tyre) { tyre.wrapS = T.RepeatWrapping; tyre.repeat.set(3,1) }
+  const tyreMat = skyLit(new T.MeshStandardMaterial({...(tyre?{map:tyre}:{}),
+    color:tyre ? 0xffffff : 0x232529,roughness:.96}),.85)
+  const rimMat = skyLit(new T.MeshStandardMaterial({...(rim?{map:rim}:{}),
+    transparent:!!rim,alphaTest:rim ? .08 : 0,
+    color:rim ? 0xffffff : 0xaab0ba,
+    roughness:.32,metalness:.45,side:T.DoubleSide,
+    envMapIntensity:.7}),.7)
+  // A small environment for paint/glass/chrome to reflect: gradient
+  // sky, a bright sun patch, dark building slabs and a warm street.
+  // Without it clearcoat and glass reflect nothing and read black.
+  const envMats = [[paintMat,.55],[glassMat,.85],[chromeMat,.75],[rimMat,.7]]
+  let carEnvTex = null
+  if (ctx.renderer) try {
+    const env = new T.Scene()
+    const dome = new T.Mesh(new T.SphereGeometry(50,24,14),
+      new T.ShaderMaterial({side:T.BackSide,depthWrite:false,
+        vertexShader:'varying vec3 vP; void main(){ vP=position;'+
+          ' gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+        fragmentShader:'varying vec3 vP; void main(){'+
+          ' float h=normalize(vP).y;'+
+          ' vec3 c=mix(vec3(.24,.2,.18),vec3(.5,.58,.7),smoothstep(-.25,.65,h));'+
+          ' c+=vec3(.5,.34,.2)*pow(max(0.,1.-abs(h-.06)*3.2),2.)*.55;'+
+          ' gl_FragColor=vec4(c,1.); }'}))
+    env.add(dome)
+    const slabMat = new T.MeshBasicMaterial({color:0x4a576c})
+    const litMat = new T.MeshBasicMaterial({color:0xaeb9c6})
+    for (let i = 0;i < 14;i++) {
+      const a = i/14*Math.PI*2, hgt = 14+(i*37%23)
+      const slab = new T.Mesh(new T.BoxGeometry(9,hgt,4),
+        i%3 ? slabMat : litMat)
+      slab.position.set(Math.cos(a)*34,hgt/2-4,Math.sin(a)*34)
+      slab.lookAt(0,hgt/2-4,0)
+      env.add(slab)
+    }
+    const sunPatch = new T.Mesh(new T.CircleGeometry(7,20),
+      new T.MeshBasicMaterial({color:new T.Color(4.2,3.1,2)}))
+    sunPatch.position.set(-28,17,-30); sunPatch.lookAt(0,0,0)
+    env.add(sunPatch)
+    const pmrem = new T.PMREMGenerator(ctx.renderer)
+    carEnvTex = pmrem.fromScene(env,.05).texture
+    for (const [mat] of envMats) mat.envMap = carEnvTex
+    pmrem.dispose()
+  } catch { /* headless or no GL: sky-ambient floor still applies */ }
   const plateMat = new T.MeshBasicMaterial({...(plates?{map:plates}:{}),
-    color:plates ? 0xffffff : 0xe8ecf0,toneMapped:false})
+    color:plates ? 0xf2f4f6 : 0xe8ecf0})
   if (plates) plateMat.onBeforeCompile = shader => {
     shader.vertexShader = 'attribute vec2 plateOff;\n'+shader.vertexShader
       .replace('#include <uv_vertex>',
         '#include <uv_vertex>\n#ifdef USE_MAP\n vMapUv = vMapUv*.25+plateOff;\n#endif')
   }
+  plateMat.customProgramCacheKey = () => 'car-plate'
+  // Beams/glow through ctx.beam when the stage provides it, so their
+  // alpha encodes shaft strength for the finish pass instead of
+  // additive alpha > 1 blooming a halo round the whole car.
   const beamMat = new T.MeshBasicMaterial({color:0xffe2a8,transparent:true,
-    opacity:.16,blending:T.AdditiveBlending,depthWrite:false,
+    opacity:.07,blending:T.AdditiveBlending,depthWrite:false,
     side:T.DoubleSide,fog:false})
   const glowMat = new T.MeshBasicMaterial({color:0xffd9a0,transparent:true,
-    opacity:.2,blending:T.AdditiveBlending,depthWrite:false,fog:false})
-  const shadowMat = new T.MeshBasicMaterial({color:0x05060a,transparent:true,
-    opacity:.36,depthWrite:false})
+    opacity:.06,blending:T.AdditiveBlending,depthWrite:false,fog:false})
+  const beamCustom = !!ctx.beam
+  if (beamCustom) { ctx.beam(beamMat); ctx.beam(glowMat) }
+  const beamBase = new T.Color(0xffe2a8), glowBase = new T.Color(0xffd9a0)
+  const shadowMat = new T.MeshBasicMaterial({color:0x0a0c14,transparent:true,
+    opacity:.3,depthWrite:false})
   const checker = checkerTex()
   if (checker) { checker.wrapS = T.RepeatWrapping; checker.repeat.set(10,1) }
   const checkerMat = new T.MeshBasicMaterial({...(checker?{map:checker}:{}),
-    color:checker ? 0xffffff : 0x333333,toneMapped:false})
+    color:checker ? 0xffffff : 0x333333})
 
   // Instanced part registry. Every part has one instance per slot
   // (wheels four); a slot writes ZERO into parts it does not use.
@@ -273,22 +452,39 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
   }
   for (const style of Object.keys(BODY)) part('body:'+style,BODY[style](),paintMat)
   for (const kind of Object.keys(GLASS)) part('glass:'+kind,GLASS[kind](),glassMat,SLOTS,2)
-  // Roof panel, interior tub, dashboard, seats: unit boxes scaled.
-  part('roof',mergeGeos([box(1,1,1)]),paintMat)
+  // Roof panel (lofted cap, not a slab), interior, seats.
+  part('roof',loft([S(-.5,.4,.5,0),S(-.36,.5,1,0),S(.36,.5,1,0),
+    S(.5,.4,.5,0)]),paintMat)
+  // Pillars + roof rails in glasshouse fractions (width, height,
+  // length): they break the glass into windows so the cabin reads as
+  // a car interior, not one black slab. Zero-scaled for tall styles.
+  part('pillars',mergeGeos([
+    box(.028,.44,.045,-.39,.79,.21,0,-.62,0),box(.028,.44,.045,.39,.79,.21,0,-.62,0),
+    box(.03,.37,.035,-.405,.8,-.03),box(.03,.37,.035,.405,.8,-.03),
+    box(.04,.42,.06,-.39,.79,-.25,0,.58,0),box(.04,.42,.06,.39,.79,-.25,0,.58,0),
+    box(.045,.04,.54,-.355,.985,-.02),box(.045,.04,.54,.355,.985,-.02)
+  ]),paintMat)
   part('tub',mergeGeos([box(1,1,1)]),interiorMat)
-  part('dash',mergeGeos([box(1,1,1)]),interiorMat)
+  part('dash',mergeGeos([box(1,1,1),
+    box(.3,.07,.2,-.3,.14,0,0,0,0,0x2e333b)]),interiorMat)
   part('seats',mergeGeos([
-    box(.42,.12,.44,-.38,0,0),box(.42,.62,.12,-.38,.3,-.2),
-    box(.42,.12,.44,.38,0,0),box(.42,.62,.12,.38,.3,-.2),
-    box(.24,.16,.08,-.38,.68,-.22),box(.24,.16,.08,.38,.68,-.22)]),interiorMat)
+    box(.42,.12,.44,-.38,0,0,0,0,0,0x9aa1ab),box(.42,.62,.12,-.38,.3,-.2,0,0,0,0x848c97),
+    box(.42,.12,.44,.38,0,0,0,0,0,0x9aa1ab),box(.42,.62,.12,.38,.3,-.2,0,0,0,0x848c97),
+    box(.24,.16,.08,-.38,.68,-.22,0,0,0,0xaab1bb),box(.24,.16,.08,.38,.68,-.22,0,0,0,0xaab1bb),
+    box(1.05,.5,.14,0,.26,-.78,0,0,0,0x848c97)]),interiorMat)
   part('busSeats',mergeGeos(Array.from({length:6},(_,r) =>
-    [-0.5,0.5].map(x => box(.8,.75,.14,x,.35,-r*.13))).flat()),interiorMat)
-  // Driver/passenger: torso, head (with hair cap), arms to the wheel.
-  part('torso',mergeGeos([box(.44,.58,.26,0,0,0),box(.5,.16,.28,0,.24,0)]),clothMat)
+    [-0.5,0.5].map(x => box(.8,.75,.14,x,.35,-r*.13,0,0,0,0x7d8aa0))).flat()),
+    interiorMat)
+  // Driver/passenger: rounded torso, head (with hair cap), arms.
+  part('torso',mergeGeos([
+    {geo:new T.CylinderGeometry(.2,.23,.56,14),
+     matrix:mat4(0,-.02,0,0,0,0,1.18,1,.66)},
+    {geo:new T.SphereGeometry(.21,14,10),
+     matrix:mat4(0,.24,0,0,0,0,1.22,.62,.7)}]),clothMat)
   part('head',mergeGeos([
     {geo:new T.SphereGeometry(.115,14,10),matrix:mat4(0,0,0,0,0,0,1,1.18,1)},
-    {geo:new T.SphereGeometry(.12,14,8,0,Math.PI*2,0,Math.PI*.55),
-     matrix:mat4(0,.015,-.012),color:0x333333}]),skinMat)
+    {geo:new T.SphereGeometry(.122,14,8,0,Math.PI*2,0,Math.PI*.55),
+     matrix:mat4(0,.018,-.014),color:0x2a2a2a}]),skinMat)
   part('arms',mergeGeos([
     cyl(.055,.52,-.24,-.08,.24,1.15,0,.5),cyl(.055,.52,.24,-.08,.24,1.15,0,-.5),
     {geo:new T.SphereGeometry(.06,10,8),matrix:mat4(-.17,-.2,.46)},
@@ -301,47 +497,61 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
   part('busHeads',mergeGeos(Array.from({length:8},(_,i) => ({
     geo:new T.SphereGeometry(.11,10,8),
     matrix:mat4(i%2 ? .5 : -.5,0,-Math.floor(i/2)*.24)}))),skinMat)
+  // Body-coloured bumpers with wrapped corners (normalised width,
+  // hood, length), so the ends are paint, not black slabs.
+  part('bumpers',mergeGeos([
+    box(.97,.17,.05,0,.3,.492),box(.97,.17,.05,0,.3,-.492),
+    box(.05,.17,.13,-.482,.3,.452),box(.05,.17,.13,.482,.3,.452),
+    box(.05,.17,.13,-.482,.3,-.452),box(.05,.17,.13,.482,.3,-.452)
+  ]),paintMat)
   // Trim/chrome in normalised (width, hood, length) coordinates.
   part('trim',mergeGeos([
-    box(1.0,.2,.032,0,.27,.5),box(1.0,.2,.032,0,.27,-.5),      // bumpers
-    box(.52,.24,.02,0,.58,.505),                               // grille
-    box(.04,.12,.86,-.5,.15,0),box(.04,.12,.86,.5,.15,0),      // skirts
-    box(.02,.035,.72,-.505,.94,-.02),box(.02,.035,.72,.505,.94,-.02), // beltline
-    box(.015,.62,.006,-.502,.62,.14),box(.015,.62,.006,.502,.62,.14),
-    box(.015,.62,.006,-.502,.62,-.2),box(.015,.62,.006,.502,.62,-.2),
-    box(.3,.1,.02,0,.18,.51),box(.3,.1,.02,0,.18,-.51)         // valances
+    box(.46,.2,.02,0,.6,.5),                                   // grille
+    box(.28,.14,.02,-.34,.67,.496),box(.28,.14,.02,.34,.67,.496), // lamp housings
+    box(.29,.13,.02,-.34,.7,-.496),box(.29,.13,.02,.34,.7,-.496),
+    box(.035,.1,.84,-.5,.14,0),box(.035,.1,.84,.5,.14,0),      // skirts
+    box(.015,.6,.006,-.502,.6,.14),box(.015,.6,.006,.502,.6,.14),
+    box(.015,.6,.006,-.502,.6,-.2),box(.015,.6,.006,.502,.6,-.2),
+    box(.34,.09,.02,0,.16,.505),box(.34,.09,.02,0,.16,-.505)   // valances
   ]),trimMat)
   part('chrome',mergeGeos([
-    box(.5,.045,.02,0,.66,.515),box(.5,.045,.02,0,.52,.515),    // grille slats
+    box(.44,.04,.02,0,.68,.512),box(.44,.04,.02,0,.6,.512),
+    box(.44,.04,.02,0,.52,.512),                               // grille slats
+    box(.02,.03,.74,-.505,.95,-.02),box(.02,.03,.74,.505,.95,-.02), // beltline
+    box(.014,.022,.8,-.506,.56,0),box(.014,.022,.8,.506,.56,0),     // side crease
     box(.02,.035,.09,-.508,.84,.02),box(.02,.035,.09,.508,.84,.02),
     box(.02,.035,.09,-.508,.84,-.3),box(.02,.035,.09,.508,.84,-.3),
     cyl(.035,.09,.32,.14,-.52,Math.PI/2,0,0)                   // exhaust
   ]),chromeMat)
   part('mirrors',mergeGeos([
-    box(.12,.04,.04,-.55,0,0),box(.12,.04,.04,.55,0,0),
-    box(.06,.14,.1,-.62,.02,0),box(.06,.14,.1,.62,.02,0)]),paintMat)
+    box(.12,.035,.035,-.545,0,0),box(.12,.035,.035,.545,0,0),
+    box(.055,.13,.1,-.615,.02,0),box(.055,.13,.1,.615,.02,0)]),paintMat)
   const lensPair = (y,z,w=.24,h=.1) => mergeGeos([
-    box(w,h,.018,-.33,y,z),box(w,h,.018,.33,y,z)])
-  part('headlights',lensPair(.62,.5,.26,.11),lensMat)
-  part('taillights',lensPair(.68,-.5,.27,.1),lensMat)
-  part('indicatorR',mergeGeos([box(.07,.09,.018,.46,.62,.5),
-    box(.07,.09,.018,.46,.68,-.5)]),lensMat)
-  part('indicatorL',mergeGeos([box(.07,.09,.018,-.46,.62,.5),
-    box(.07,.09,.018,-.46,.68,-.5)]),lensMat)
-  part('reverse',mergeGeos([box(.11,.07,.018,-.2,.56,-.505),
-    box(.11,.07,.018,.2,.56,-.505)]),lensMat)
-  part('sign',mergeGeos([box(.54,.17,.24,0,.09,0),box(.4,.05,.18,0,0,0)]),lensMat)
-  part('destSign',mergeGeos([box(.62,.2,.04,0,0,0)]),lensMat)
-  part('stripe',mergeGeos([box(.02,.14,.96,-.505,.42,0),
-    box(.02,.14,.96,.505,.42,0)]),checkerMat)
+    box(w,h,.018,-.34,y,z),box(w,h,.018,.34,y,z)])
+  part('headlights',mergeGeos([
+    box(.18,.07,.018,-.34,.66,.51),box(.18,.07,.018,.34,.66,.51),
+    box(.21,.024,.018,-.34,.725,.51),box(.21,.024,.018,.34,.725,.51)]),lensMat)
+  part('taillights',mergeGeos([
+    box(.24,.07,.018,-.34,.7,-.51),box(.24,.07,.018,.34,.7,-.51),
+    box(.3,.028,.018,0,.7,-.51)]),lensMat)
+  part('indicatorR',mergeGeos([box(.055,.08,.018,.47,.66,.505),
+    box(.055,.08,.018,.47,.7,-.505)]),lensMat)
+  part('indicatorL',mergeGeos([box(.055,.08,.018,-.47,.66,.505),
+    box(.055,.08,.018,-.47,.7,-.505)]),lensMat)
+  part('reverse',mergeGeos([box(.1,.06,.018,-.18,.58,-.505),
+    box(.1,.06,.018,.18,.58,-.505)]),lensMat)
+  part('sign',mergeGeos([box(.48,.15,.22,0,.085,0),box(.36,.05,.16,0,0,0)]),lensMat)
+  part('destSign',mergeGeos([box(.56,.17,.04,0,0,0)]),lensMat)
+  part('stripe',mergeGeos([box(.02,.13,.96,-.505,.42,0),
+    box(.02,.13,.96,.505,.42,0)]),checkerMat)
   part('spoiler',mergeGeos([box(.8,.035,.16,0,.1,0),
     box(.05,.13,.07,-.3,.05,0),box(.05,.13,.07,.3,.05,0)]),paintMat)
-  part('rails',mergeGeos([box(.05,.05,1,-.36,.05,0),
-    box(.05,.05,1,.36,.05,0)]),chromeMat)
+  part('rails',mergeGeos([box(.035,.035,1,-.34,.03,0),
+    box(.035,.035,1,.34,.03,0)]),chromeMat)
   part('fin',mergeGeos([box(.03,.09,.22,0,.035,0,0,-.25,0)]),paintMat)
   part('truckBox',mergeGeos([box(1,1,1),
     box(.02,.92,.02,0,0,-.51),box(.9,.03,.02,0,.3,-.51)]),paintMat)
-  part('roofPod',mergeGeos([box(.55,.14,1.6)]),chromeMat)
+  part('roofPod',mergeGeos([box(.55,.13,1.6)]),chromeMat)
   // Plates, front and rear, with a per-instance atlas offset.
   const plateGeoF = new T.PlaneGeometry(.46,.12)
   const plateGeoR = new T.PlaneGeometry(.46,.12)
@@ -356,35 +566,58 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
         .setUsage(T.DynamicDrawUsage))
   }
   // Wheels: tyre, rim faces, dark arch disc behind.
-  part('tyre',mergeGeos([{geo:new T.CylinderGeometry(1,1,1,22),
+  part('tyre',mergeGeos([{geo:new T.CylinderGeometry(1,1,1,28),
     matrix:mat4(0,0,0,0,0,Math.PI/2)}]),tyreMat,SLOTS*4)
   part('rim',mergeGeos([
     {geo:new T.CircleGeometry(.62,22),matrix:mat4(.51,0,0,0,Math.PI/2,0)},
     {geo:new T.CircleGeometry(.62,22),matrix:mat4(-.51,0,0,0,-Math.PI/2,0)}
   ]),rimMat,SLOTS*4)
   part('arch',mergeGeos([
-    {geo:new T.CircleGeometry(1.16,20),matrix:mat4(0,0,0,0,Math.PI/2,0)}
+    {geo:new T.CircleGeometry(1.13,22),matrix:mat4(0,0,0,0,Math.PI/2,0)},
+    {geo:new T.TorusGeometry(1.13,.07,6,18,Math.PI),
+     matrix:mat4(0,0,0,0,Math.PI/2,0)}
   ]),trimMat,SLOTS*4)
   // Shadow blob, headlight beams and road glow.
   const shadowGeo = new T.CircleGeometry(1,24); shadowGeo.rotateX(-Math.PI/2)
   part('shadow',shadowGeo,shadowMat,SLOTS,1)
-  const cone = x => ({geo:new T.ConeGeometry(.5,8,18,1,true),
-    matrix:mat4(x,0,4,-Math.PI/2,0,0)})
+  const cone = x => ({geo:new T.ConeGeometry(.42,6.5,18,1,true),
+    matrix:mat4(x,0,3.25,-Math.PI/2,0,0)})
   part('beam',mergeGeos([cone(-.62),cone(.62)]),beamMat,SLOTS,3)
   const glowGeo = new T.CircleGeometry(1,24); glowGeo.rotateX(-Math.PI/2)
   part('glow',glowGeo,glowMat,SLOTS,3)
-  // Far silhouettes: car and tall variants, plus light dots.
-  const farCar = mergeGeos([
-    {geo:loft([S(-.5,.46,.6,.08),S(-.44,.5,.64,.08),S(.3,.5,.64,.08),
-      S(.5,.43,.48,.08)]),color:0xffffff},
-    {geo:loft([{z:-.36,hw:.4,y0:.6,y1:.72},{z:-.28,hw:.42,y0:.6,y1:.98},
-      {z:.14,hw:.42,y0:.6,y1:.97},{z:.3,hw:.4,y0:.6,y1:.68}]),
-     color:0x2c3844}])
-  const farTall = mergeGeos([
-    {geo:loft([S(-.5,.48,.99,.05),S(.42,.5,1,.05),S(.5,.44,.86,.05)]),
-     color:0xffffff},
-    {geo:loft([{z:-.48,hw:.505,y0:.5,y1:.8},{z:.44,hw:.505,y0:.5,y1:.8}]),
-     color:0x2c3844}])
+  // Far models: paint body and fixed-colour trim as separate
+  // instanced meshes. (One mesh meant the instance paint multiplied
+  // the glass/wheels too, so a dark car was a black block.) Trim
+  // carries the glass band, wheels and bumpers in their own colours.
+  const farTrimMat = skyLit(new T.MeshStandardMaterial({vertexColors:true,
+    roughness:.5,metalness:.12,envMapIntensity:.6}),.9)
+  envMats.push([farTrimMat,.6])
+  if (carEnvTex) farTrimMat.envMap = carEnvTex
+  const farWheel = (x,y,z,ry,rz) => ({
+    geo:new T.CylinderGeometry(1,1,1,14),
+    matrix:mat4(x,y,z,0,0,Math.PI/2,ry,.11,rz),color:0x23262b})
+  const farWheels = (y,ry,rz,axle) => [-axle,axle].flatMap(z =>
+    [-.44,.44].map(x => farWheel(x,y,z,ry,rz)))
+  const farCarBody = mergeGeos([
+    {geo:loft([S(-.5,.44,.52,.07),S(-.45,.5,.62,.07),S(-.2,.5,.65,.07),
+      S(.28,.5,.63,.07),S(.44,.48,.54,.07),S(.5,.42,.42,.07)])},
+    {geo:loft([G(-.34,.36,.7,.58),G(-.27,.41,.94,.58),G(-.1,.42,.99,.58),
+      G(.13,.42,.97,.58),G(.29,.39,.68,.58)])}])
+  const farCarTrim = mergeGeos([
+    {geo:loft([G(-.33,.375,.68,.6),G(-.26,.425,.9,.6),G(-.1,.435,.94,.6),
+      G(.12,.435,.92,.6),G(.28,.405,.66,.6)]),color:0x5d7184},
+    box(.97,.1,.04,0,.2,.49,0,0,0,0x3a3f47),box(.97,.1,.04,0,.2,-.49,0,0,0,0x3a3f47),
+    box(.44,.13,.02,0,.4,.5,0,0,0,0x2e333b),
+    ...farWheels(.22,.22,.072,.31)])
+  const farTallBody = mergeGeos([
+    {geo:loft([S(-.5,.47,.98,.04),S(-.44,.5,1,.04),S(.38,.5,1,.04),
+      S(.48,.47,.93,.04),S(.5,.43,.84,.04)])}])
+  const farTallTrim = mergeGeos([
+    {geo:loft([{z:-.48,hw:.506,y0:.52,y1:.79,top:.97},
+      {z:.43,hw:.506,y0:.52,y1:.79,top:.97},
+      {z:.5,hw:.466,y0:.52,y1:.74,top:.97}]),color:0x5d7184},
+    box(.97,.07,.04,0,.14,.49,0,0,0,0x3a3f47),box(.97,.07,.04,0,.14,-.49,0,0,0,0x3a3f47),
+    ...farWheels(.15,.15,.046,.29)])
   const farCap = low ? 380 : 640, parkedFarCap = low ? 320 : 560
   const farParts = {}
   function farPart(name,geo,mat,cap) {
@@ -399,12 +632,16 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
     group.add(mesh)
     return farParts[name] = mesh
   }
-  farPart('car',farCar,paintMat,farCap)
-  farPart('tall',farTall,paintMat,farCap)
-  farPart('head',lensPair(.42,.5,.26,.1),lensMat,farCap)
-  farPart('tail',lensPair(.46,-.5,.28,.1),lensMat,farCap)
-  farPart('parkedCar',farCar,paintMat,parkedFarCap)
-  farPart('parkedTall',farTall,paintMat,parkedFarCap)
+  farPart('car',farCarBody,paintMat,farCap)
+  farPart('carTrim',farCarTrim,farTrimMat,farCap)
+  farPart('tall',farTallBody,paintMat,farCap)
+  farPart('tallTrim',farTallTrim,farTrimMat,farCap)
+  farPart('head',lensPair(.42,.5,.22,.07),lensMat,farCap)
+  farPart('tail',lensPair(.45,-.5,.24,.06),lensMat,farCap)
+  farPart('parkedCar',farCarBody,paintMat,parkedFarCap)
+  farPart('parkedCarTrim',farCarTrim,farTrimMat,parkedFarCap)
+  farPart('parkedTall',farTallBody,paintMat,parkedFarCap)
+  farPart('parkedTallTrim',farTallTrim,farTrimMat,parkedFarCap)
 
   // Slot bookkeeping: stable slots per car, wheel roll integrated in
   // the view so admission never snaps a wheel.
@@ -456,7 +693,7 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
     const seatX = tall ? -W*.32 : -.38
     const seatZ = cabinZ+cabinLen/2-.62
     const pass = drv?.passenger && !tall
-    const plateY = tall || spec.style === 'boxTruck' ? .72 : .5
+    const plateY = tall || spec.style === 'boxTruck' ? .72 : .44
     const tyreW = tall || spec.style === 'boxTruck' ? .3 : .23
     const arch = []
     for (const fz of [d.axle,-d.axle]) for (const fx of [-1,1])
@@ -465,17 +702,24 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
     return spec.locals = {
       body:mat4(0,0,0,0,0,0,W,hood,L),
       glass:mat4(0,0,0,0,0,0,W,H,L),
-      roof:mat4(0,H-.015,cabinZ,0,0,0,tall ? 0 : d.cabinW*.8,.045,cabinLen*.66),
-      tub:mat4(0,hood*.66,cabinZ,0,0,0,tall ? W*.9 : d.cabinW*.94,hood*.62,cabinLen*.96),
-      dash:mat4(0,hood+.02,cabinZ+cabinLen/2-.16,0,0,0,
-        tall ? W*.88 : d.cabinW*.94,.2,.36),
-      seats:mat4(0,.5,cabinZ-.05,0,0,0,tall ? 0 : 1,1,1),
-      busSeats:mat4(0,.55,L*.3,0,0,0,tall ? W*.92 : 0,1.5,L*.82),
-      busHeads:mat4(0,1.32,L*.3,0,0,0,tall && drv ? W*.9 : 0,1,L*.8),
-      torso:mat4(seatX,headY-.38,seatZ,0,0,0,drv ? 1 : 0,1,1),
-      arms:mat4(seatX,headY-.3,seatZ+.1,0,0,0,drv ? 1 : 0,1,1),
-      passTorso:mat4(.38,headY-.38,seatZ,0,0,0,pass ? 1 : 0,1,1),
-      passHead:mat4(.38,headY,seatZ+.02,0,0,0,pass ? 1 : 0,1,1),
+      roof:tall || spec.style === 'boxTruck' ? ZERO :
+        mat4(0,H-.035,cabinZ,0,0,0,d.cabinW*.85,.06,cabinLen*.74),
+      pillars:tall || spec.style === 'van' || spec.style === 'minivan' ||
+        spec.style === 'boxTruck' ? ZERO : mat4(0,0,0,0,0,0,W,H,L),
+      // Interior floor tub only up to the beltline: seats and driver
+      // sit above it in the glass, lit, instead of inside a solid box.
+      tub:mat4(0,hood*.5,cabinZ,0,0,0,tall ? W*.9 : d.cabinW*.92,
+        hood*.52,cabinLen*.94),
+      dash:mat4(0,hood+.03,cabinZ+cabinLen/2-.18,0,0,0,
+        tall ? W*.88 : d.cabinW*.92,.18,.36),
+      seats:tall ? ZERO : mat4(0,.5,cabinZ-.05),
+      busSeats:tall ? mat4(0,.55,L*.3,0,0,0,W*.92,1.5,L*.82) : ZERO,
+      busHeads:tall && drv ? mat4(0,1.32,L*.3,0,0,0,W*.9,1,L*.8) : ZERO,
+      torso:drv ? mat4(seatX,headY-.38,seatZ) : ZERO,
+      arms:drv ? mat4(seatX,headY-.3,seatZ+.1) : ZERO,
+      passTorso:pass ? mat4(.38,headY-.38,seatZ) : ZERO,
+      passHead:pass ? mat4(.38,headY,seatZ+.02) : ZERO,
+      bumpers:mat4(0,0,0,0,0,0,W,hood,L),
       trim:mat4(0,0,0,0,0,0,W,hood,L),
       chrome:mat4(0,0,0,0,0,0,W,hood,L),
       mirrors:mat4(0,hood+.16,cabinZ+cabinLen/2-.3,0,0,0,W,1,1),
@@ -484,21 +728,21 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
       indicatorR:mat4(0,0,0,0,0,0,W,hood,L),
       indicatorL:mat4(0,0,0,0,0,0,W,hood,L),
       reverse:mat4(0,0,0,0,0,0,W,hood,L),
-      sign:mat4(0,H+.02,cabinZ,0,0,0,spec.taxiSign ? 1 : 0,1,1),
-      destSign:mat4(0,H-.58,L/2+.01,0,0,0,tall ? 1.5 : 0,1,1),
-      stripe:mat4(0,0,0,0,0,0,W,hood,spec.taxiSign ? L : 0),
-      spoiler:mat4(0,hood+.06,-L/2+.2,0,0,0,spec.spoiler ? W*.82 : 0,1,1),
-      rails:mat4(0,H+.01,cabinZ,0,0,0,spec.roofRails ? 1 : 0,1,cabinLen*.78),
-      fin:mat4(0,H+.01,cabinZ-cabinLen*.34,0,0,0,
-        tall || spec.style === 'van' ? 0 : 1,1,1),
-      truckBox:mat4(0,(H+hood)/2-.06,-L*.21,0,0,0,
-        spec.style === 'boxTruck' ? W*.98 : 0,H-hood+.24,L*.58),
-      roofPod:mat4(0,H+.05,-L*.08,0,0,0,tall ? 1 : 0,1,1),
-      plateF:mat4(0,plateY,L/2+.035),
-      plateR:mat4(0,plateY,-L/2-.035),
-      shadow:mat4(0,.028,0,0,0,0,W/2+.2,1,L/2+.24),
-      beam:spec.parked ? ZERO : mat4(0,hood*.62,L/2-.05,.05,0,0,W/1.88,1,1),
-      glow:spec.parked ? ZERO : mat4(0,.035,L/2+3.1,0,0,0,W*.85,1,2.7),
+      sign:spec.taxiSign ? mat4(0,H+.02,cabinZ) : ZERO,
+      destSign:tall ? mat4(0,H-.58,L/2+.01,0,0,0,1.5,1,1) : ZERO,
+      stripe:spec.taxiSign ? mat4(0,0,0,0,0,0,W,hood,L) : ZERO,
+      spoiler:spec.spoiler ? mat4(0,hood+.06,-L/2+.2,0,0,0,W*.82,1,1) : ZERO,
+      rails:spec.roofRails ? mat4(0,H+.01,cabinZ,0,0,0,1,1,cabinLen*.78) : ZERO,
+      fin:tall || spec.style === 'van' ? ZERO :
+        mat4(0,H+.01,cabinZ-cabinLen*.34),
+      truckBox:spec.style === 'boxTruck' || spec.style === 'van' ?
+        mat4(0,(H+hood)/2-.06,-L*.21,0,0,0,W*.98,H-hood+.24,L*.58) : ZERO,
+      roofPod:tall ? mat4(0,H+.05,-L*.08) : ZERO,
+      plateF:mat4(0,plateY,L/2+.065),
+      plateR:mat4(0,plateY,-L/2-.065),
+      shadow:mat4(0,.028,0,0,0,0,W/2+.12,1,L/2+.15),
+      beam:spec.parked ? ZERO : mat4(0,hood*.66,L/2-.05,.045,0,0,W/1.88,1,1),
+      glow:spec.parked ? ZERO : mat4(0,.035,L/2+2.3,0,0,0,W*.7,1,2),
       arch,headY,seatX,seatZ,tyreW
     }
   }
@@ -528,6 +772,8 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
         colour(parts['glass:'+kind],slot,0xffffff)
       }
       colour(parts.roof,slot,spec.paint)
+      colour(parts.pillars,slot,spec.paint)
+      colour(parts.bumpers,slot,spec.paint)
       colour(parts.mirrors,slot,spec.paint)
       colour(parts.spoiler,slot,spec.paint)
       colour(parts.fin,slot,spec.paint)
@@ -557,30 +803,33 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
       for (let k = 0;k < 4;k++) {
         colour(parts.tyre,slot*4+k,0xffffff)
         colour(parts.rim,slot*4+k,[0xffffff,0xd8dce2,0x8f959e][spec.wheelStyle])
-        colour(parts.arch,slot*4+k,0x0b0c0e)
+        colour(parts.arch,slot*4+k,0xffffff)
       }
     }
     const loc = localsFor(spec)
     put(parts['body:'+spec.style],slot,loc.body)
     put(parts['glass:'+glassFor(spec.style)],slot,loc.glass)
-    for (const name of ['roof','tub','dash','seats','busSeats','busHeads',
-        'torso','arms','passTorso','passHead','trim','chrome','mirrors',
+    for (const name of ['roof','pillars','tub','dash','seats','busSeats',
+        'busHeads','torso','arms','passTorso','passHead','bumpers','trim',
+        'chrome','mirrors',
         'headlights','taillights','indicatorR','indicatorL','reverse',
         'sign','destSign','stripe','spoiler','rails','fin','truckBox',
         'roofPod','plateF','plateR','shadow','beam','glow'])
       put(parts[name],slot,loc[name])
     // Driver head (looks around while hazards are on) and the wheel.
     write(parts.head,slot,carMat,loc.seatX,loc.headY,loc.seatZ+.02,0,
-      live?.hazards ? Math.sin(time*2.2)*.4 : 0,0,spec.driver ? 1 : 0,1,1)
+      live?.hazards ? Math.sin(time*2.2)*.4 : 0,0,
+      spec.driver ? 1 : 0,spec.driver ? 1 : 0,spec.driver ? 1 : 0)
     write(parts.wheel,slot,carMat,loc.seatX,loc.headY-.3,loc.seatZ+.58,0,0,
-      (live?.steer ?? 0)*2.2,spec.driver ? 1 : 0,1,1)
+      (live?.steer ?? 0)*2.2,spec.driver ? 1 : 0,spec.driver ? 1 : 0,
+      spec.driver ? 1 : 0)
     // Wheels roll with rendered speed, front pair steers.
     if (live && dt > 0)
       wheelAngle[slot] += (live.speed-(live.reversing ? .45 : 0))/d.wheelR*dt
     const steer = live?.steer ?? spec.parkedWheelTurn
     let k = 0
     for (const fz of [d.axle,-d.axle]) for (const fx of [-1,1]) {
-      const wx = fx*(d.w/2-loc.tyreW/2+.015)
+      const wx = fx*(d.w/2-loc.tyreW/2+.032)
       const wSteer = fz > 0 ? steer : 0
       write(parts.tyre,slot*4+k,carMat,wx,d.wheelR,fz,
         wheelAngle[slot],wSteer,0,loc.tyreW,d.wheelR,d.wheelR)
@@ -593,20 +842,20 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
     // indicators blink, reverse and signs steady.
     const blink = (time*1.7)%1 < .55
     const ind = live?.indicator ?? 0, hazards = live?.hazards
-    colourC(parts.headlights,slot,LENS.head,live ? .45+1.7*lamp : .1)
+    colourC(parts.headlights,slot,LENS.head,live ? .34+.9*lamp : .14)
     colourC(parts.taillights,slot,LENS.tail,
-      live ? (live.braking ? 2.6 : .55+.8*lamp) : .12)
+      live ? (live.braking ? 1.9 : .48+.55*lamp) : .14)
     colourC(parts.indicatorR,slot,LENS.amber,
-      live && blink && (hazards || ind > 0) ? 2.4 : .14)
+      live && blink && (hazards || ind > 0) ? 1.7 : .16)
     colourC(parts.indicatorL,slot,LENS.amber,
-      live && blink && (hazards || ind < 0) ? 2.4 : .14)
-    colourC(parts.reverse,slot,LENS.white,live?.reverseLight ? 2.2 : .1)
-    colourC(parts.sign,slot,LENS.sign,live ? .8+1.2*lamp : .25)
-    colourC(parts.destSign,slot,LENS.dest,live ? 1.1+lamp : .2)
+      live && blink && (hazards || ind < 0) ? 1.7 : .16)
+    colourC(parts.reverse,slot,LENS.white,live?.reverseLight ? 1.6 : .12)
+    colourC(parts.sign,slot,LENS.sign,live ? .72+.8*lamp : .3)
+    colourC(parts.destSign,slot,LENS.dest,live ? .85+.6*lamp : .25)
   }
 
   // Parked admission, refreshed as the camera moves: detailed near,
-  // silhouettes beyond, both dispersed by the kerbside spacing itself.
+  // far models beyond, both dispersed by the kerbside spacing itself.
   let parkedDetailed = [], parkedFar = [], parkedCentre = null, parkedAt = -9
   function refreshParked(centre,time) {
     if (parkedCentre && time-parkedAt < .45 &&
@@ -622,7 +871,7 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
     return true
   }
   const farKeys = new WeakMap()
-  function writeFar(meshCar,meshTall,list,poseOfCar,specOfCar,lamp,headMesh,tailMesh) {
+  function writeFar(meshCar,meshTall,trimCar,trimTall,list,poseOfCar,specOfCar,lamp,headMesh,tailMesh) {
     const lampKey = Math.round(lamp*20)
     let ci = 0, ti = 0, hi = 0
     for (const item of list) {
@@ -636,11 +885,12 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
       tmpL.compose(tmpV.set(pose.x,STREET_Y,pose.z),
         tmpQ.setFromEuler(tmpE.set(0,yaw,0)),tmpS.set(d.w,d.h,d.len))
       mesh.setMatrixAt(slot,tmpL)
+      ;(tall ? trimTall : trimCar).setMatrixAt(slot,tmpL)
       let keys = farKeys.get(mesh)
       if (!keys) farKeys.set(mesh,keys = [])
       if (keys[slot] !== item.id) {
         keys[slot] = item.id
-        colour(mesh,slot,spec.paint,headMesh ? 1 : .82)
+        colour(mesh,slot,spec.paint,headMesh ? 1 : .92)
       }
       if (headMesh && hi < headMesh.instanceMatrix.count) {
         headMesh.setMatrixAt(hi,tmpL)
@@ -650,15 +900,16 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
         const hKey = item.id*32+lampKey
         if (hKeys[hi] !== hKey) {
           hKeys[hi] = hKey
-          colourC(headMesh,hi,LENS.head,.35+1.5*lamp)
-          colourC(tailMesh,hi,LENS.tail,.4+.7*lamp)
+          colourC(headMesh,hi,LENS.head,.32+1.05*lamp)
+          colourC(tailMesh,hi,LENS.tail,.38+.5*lamp)
         }
         hi++
       }
     }
     meshCar.count = ci; meshTall.count = ti
+    trimCar.count = ci; trimTall.count = ti
     if (headMesh) { headMesh.count = hi; tailMesh.count = hi }
-    for (const mesh of [meshCar,meshTall,headMesh,tailMesh]) {
+    for (const mesh of [meshCar,meshTall,trimCar,trimTall,headMesh,tailMesh]) {
       if (!mesh) continue
       mesh.instanceMatrix.needsUpdate = true
       mesh.instanceColor.needsUpdate = true
@@ -671,8 +922,17 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
       {x:0,z:0}
     sim.update(time,centre)
     const lamp = clamp(ctx.u?.day?.value?.y ?? .55,0,1)
-    beamMat.opacity = .008+.16*lamp
-    glowMat.opacity = .02+.2*lamp
+    const elevation = ctx.u?.day?.value?.x ?? .08
+    skyUniform.value.setRGB(...carSky(elevation,lamp))
+    const envScale = .38+.62*clamp(elevation*2.4+.35,0,1)
+    for (const [mat,base] of envMats) mat.envMapIntensity = base*envScale
+    beamMat.opacity = .003+.042*lamp
+    glowMat.opacity = .005+.06*lamp
+    // ctx.beam blending adds RGB as-is: premultiply by strength.
+    if (beamCustom) {
+      beamMat.color.copy(beamBase).multiplyScalar(beamMat.opacity)
+      glowMat.color.copy(glowBase).multiplyScalar(glowMat.opacity)
+    }
     const frameDt = lastTick === null ? 0 : clamp(time-lastTick,0,.1)
     lastTick = time
     // Detailed moving slots, stable per car.
@@ -712,12 +972,14 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
       mesh.instanceColor.needsUpdate = true
     }
     // Far moving every frame; far parked when admission changes.
-    writeFar(farParts.car,farParts.tall,sim.far,
+    writeFar(farParts.car,farParts.tall,farParts.carTrim,farParts.tallTrim,
+      sim.far,
       item => sim.poseOf(item.id),
       item => specOf(cars[item.id],item.id,false),
       lamp,farParts.head,farParts.tail)
     if (parkedChanged)
-      writeFar(farParts.parkedCar,farParts.parkedTall,parkedFar,
+      writeFar(farParts.parkedCar,farParts.parkedTall,
+        farParts.parkedCarTrim,farParts.parkedTallTrim,parkedFar,
         item => item.car,
         item => specOf(item.car,item.id,true),lamp,null,null)
   }

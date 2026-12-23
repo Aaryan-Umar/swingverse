@@ -40,6 +40,15 @@ try {
     return {net:s.net,stations:s.stations,entrances:s.entrances}
   })
   console.log('network',JSON.stringify(info,null,1))
+  const assetInfo = await page.evaluate(async ()=>{
+    const s = window.study.game.expansion.subway
+    s.loadAssets()
+    await s.assetsReady
+    return {state:s.assetState,stats:s.assetStats,merge:s.mergeStats,
+      placements:Object.fromEntries(Object.entries(s.placements)
+        .map(([k,v])=>[k,v.length]))}
+  })
+  console.log('assets',JSON.stringify(assetInfo,null,1))
   const shot = async (name,frame) => {
     const out = await page.evaluate(f=>{
       const record = window.study.draw(f)
@@ -72,6 +81,26 @@ try {
   await shot('platform',{reset:true,warp:at(-34,7.6,-30.4),heading:0,
     view:view(faceU),steps:25})
   await shot('tunnel',{reset:true,warp:at(80,5.9,-30.7),heading:0,
+    view:view(faceU),steps:25})
+  // Detailed train at the platform: advance game time until a train
+  // is dwelling/approaching Summit Central, then shoot from its side.
+  const trainSide = await page.evaluate(()=>{
+    const s = window.study.game.expansion.subway
+    for (let i=0;i<400;i++) {
+      const t = s.trains.find(t=>t.state.doors&&t.state.u===0)
+      if (t) return t.dir
+      window.study.draw({steps:60,blind:true})
+    }
+    return 1
+  })
+  console.log('train side',trainSide)
+  await shot('train',{reset:true,warp:at(-16,trainSide>0?-7.6:7.6,-30.4),
+    heading:0,view:view(faceU),steps:25})
+  await shot('platform-wall',{reset:true,warp:at(6,-1,-30.4),heading:0,
+    view:{yaw:faceMinusV+Math.PI,pitch:.02,zoom:5},steps:25})
+  await shot('mezzanine-props',{reset:true,warp:at(-9,22.5,-27.3),heading:0,
+    view:view(faceU),steps:25})
+  await shot('tunnel-lining',{reset:true,warp:at(96,5.9,-30.7),heading:0,
     view:view(faceU),steps:25})
   // Walk back out up the entrance stair.
   await shot('walk-out-start',{reset:true,warp:at(0,25,-27.3),heading:0,

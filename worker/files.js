@@ -43,6 +43,8 @@ export function fileOf(path){
   const kind=/^\/assets\/[\w-]+\.(\w+)$/.exec(path)?.[1]
   if(Object.hasOwn(assetTypes,kind??''))return {source:path,type:assetTypes[kind],cache:kept}
   if(/^\/island\/[\w-]+\.bin$/.test(path))return {source:path,type:'application/octet-stream',cache:kept}
+  if(/^\/suit\/[\w-]+\.bin$/.test(path))return {source:path,type:'application/octet-stream',cache:kept}
+  if(/^\/suit\/[\w-]+\.webp$/.test(path))return {source:path,type:'image/webp',cache:kept}
   if(islandFiles.has(path))return {source:path,type:'application/json',cache:'no-cache'}
   if(Object.hasOwn(fixed,path)){
     const [source,type,cache]=fixed[path]
@@ -60,6 +62,8 @@ export function direct(){
   const rules=[]
   for(const [kind,type] of Object.entries(assetTypes))rules.push(['/assets/*.'+kind,type,kept])
   rules.push(['/island/*.bin','application/octet-stream',kept])
+  rules.push(['/suit/*.bin','application/octet-stream',kept])
+  rules.push(['/suit/*.webp','image/webp',kept])
   for(const path of islandFiles)rules.push([path,'application/json','no-cache'])
   for(const [path,[source,type,cache]] of Object.entries(fixed))if(source===path)rules.push([path,type,cache])
   return rules
@@ -80,7 +84,7 @@ export function headersFile(){
 // `assets.run_worker_first` in wrangler.jsonc: any other path is answered
 // by the asset host when it holds the file, and by the Worker when it does
 // not, so a missing file is still the Worker's plain 404.
-export const workerFirst=['/','/index*','/scene/*','/play*','/vitals','/race/*','/courses/*','/crowd','/crowd/*']
+export const workerFirst=['/','/index*','/scene/*','/play*','/vitals','/errors','/race/*','/courses/*','/crowd','/crowd/*']
 
 // Whether a file the build writes may be uploaded: served as the rules
 // above say, or kept behind the Worker. Anything else would be sent by the

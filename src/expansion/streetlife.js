@@ -2,7 +2,8 @@ import * as T from 'three'
 import {densityScale} from './settings.js'
 import {nativeReaction,desiredSpeed,stepHeldCar,newHeldCar,densityKeep,
   carSize,STOP_GAP} from '../island/traffic/react.js'
-import {createStreetProps,propCounts} from './props.js'
+import {createStreetProps,propCounts,envTexture,contactShadow,
+  suitNormal} from './props.js'
 
 export {propCounts}
 
@@ -115,25 +116,46 @@ export function heliReaction({dist,personality=0}) {
 const rand = (a,b) => a+Math.random()*(b-a)
 const pick = list => list[Math.floor(Math.random()*list.length)]
 const clamp = (v,a,b) => Math.min(b,Math.max(a,v))
-const topColours = [0x334155,0x7f1d1d,0x14532d,0x713f12,0x1e3a5f,0x581c87,
-  0x0f766e,0x9a3412,0xe5e7eb,0x111827,0xb45309,0x065f46,0x9d174d,0x1d4ed8,
-  0xf59e0b,0x0ea5e9,0xec4899,0x84cc16]
-const bottomColours = [0x1f2937,0x111827,0x374151,0x1e3a5f,0x44403c,
-  0x292524,0x713f12,0x7c2d12,0x365314]
+// Muted, lived-in clothing palette (the old one was toy-bright).
+const topColours = [0x3a4552,0x6e2a30,0x2c4a3a,0x6b4a2f,0x2a435f,0x463a5c,
+  0x2a5a5e,0x8a4a2a,0xd8d5cc,0x22262c,0x9a6a34,0x39584a,0x7d3350,0x33507d,
+  0xb08a3e,0x4a7d9c,0xa85a74,0x6d7d3a,0x8c8c84,0x54443a]
+const bottomColours = [0x2a3038,0x1c1f24,0x3d434c,0x2c3e57,0x4a453e,
+  0x2e2a26,0x6b4a2f,0x5c3a28,0x3d4a2e,0x6e6a60]
 
 // Shared geometries/materials: ~38 people must not mean hundreds of
 // unique geometries. Every part is a unit shape scaled per mesh, and
 // materials are cached by colour/finish, so variety is free.
 const unitBox = new T.BoxGeometry(1,1,1)
-const unitSphere = new T.SphereGeometry(1,14,10)
-const unitCyl = new T.CylinderGeometry(1,1,1,12)
+const unitSphere = new T.SphereGeometry(1,16,12)
+const unitCyl = new T.CylinderGeometry(1,1,1,14)
+// Tapered variants: shoulders/waist and limb taper are most of what
+// separates a person from a stack of primitives.
+const torsoGeo = new T.CylinderGeometry(1,.79,1,16)
+const thighGeo = new T.CylinderGeometry(1,.76,1,12)
+const shinGeo = new T.CylinderGeometry(1,.68,1,12)
+const armGeo = new T.CylinderGeometry(1,.78,1,12)
 const matCache = new Map()
 function mat(color,roughness=.6,metalness=0) {
   const key = `${color}/${roughness}/${metalness}`
-  if (!matCache.has(key)) matCache.set(key,
-    new T.MeshStandardMaterial({color,roughness,metalness}))
+  if (!matCache.has(key)) {
+    const m = new T.MeshStandardMaterial({color,roughness,metalness,
+      envMap:envTexture(),envMapIntensity:metalness > .25 ? .9 : .32})
+    // Cloth/hair get the CC0 ambientCG Fabric085 weave normal shared
+    // with the suits (see ASSET-LICENCES.md); skin stays smooth.
+    const fabric = roughness >= .78 ? suitNormal('fabric') : null
+    if (fabric) {
+      m.normalMap = fabric
+      m.normalScale = new T.Vector2(.2,.2)
+    }
+    matCache.set(key,m)
+  }
   return matCache.get(key)
 }
+// NOTE scale semantics: box parts take full width/height/depth, but
+// sphere/cylinder parts take RADII (diameter = 2*scale). The old
+// people passed diameters to cylinders/spheres, giving 0.88 m torsos
+// and 0.41 m heads; every dimension below is a real measurement.
 function part(geo,w,h,d,color,x=0,y=0,z=0,roughness=.6,metalness=0) {
   const m = new T.Mesh(geo,mat(color,roughness,metalness))
   m.scale.set(w,h,d); m.position.set(x,y,z); return m
@@ -163,7 +185,7 @@ export function personSpec(rolls) {
     hairStyle:pickFrom(HAIR_STYLES,4),
     top:pickFrom(topColours,5),
     bottom:pickFrom(bottomColours,6),
-    shoes:pickFrom([0x111111,0xe5e7eb,0x7f1d1d,0x1d4ed8,0x44403c,0xf59e0b],7),
+    shoes:pickFrom([0x1a1a1c,0xd8d5cc,0x6e2a30,0x33507d,0x4a453e,0x9a6a34,0x8c8c84],7),
     dress,
     bag:r(9) < .3,
     stoop:older?.14:r(10) < .05?.1:0,
@@ -195,155 +217,167 @@ export function makePerson(detailed=true) {
     let n = 0; g.traverse(o => { if (o.isMesh) n++ }); return n < 32
   }
   const hipY = .88, shoulderY = 1.4
-  // Hips + tapered torso + shoulders: a clothed human trunk, not a slab.
-  // A jacket is two side panels over a contrasting shirt front.
-  g.add(part(unitBox,.34*b,.2,.22,spec.dress?spec.top:spec.bottom,0,hipY,0,.75))
+  // Hips + tapered torso + rounded shoulders: a clothed human trunk
+  // at real measurements (0.41 m shoulders, 0.33 m waist, scaled by
+  // build), not the old 0.88 m cylinder. A jacket is two angled side
+  // panels over a contrasting shirt front.
+  g.add(part(unitBox,.32*b,.19,.21,spec.dress?spec.top:spec.bottom,0,.9,0,.82))
   if (spec.jacket && detailed) {
-    g.add(part(unitCyl,.42*b,.56,.26,spec.shirt,0,1.16,0,.85))
-    for (const side of [-1,1])
-      g.add(part(unitBox,.15*b,.54,.27,spec.top,side*.16*b,1.16,.01,.8))
+    g.add(part(torsoGeo,.195*b,.56,.13,spec.shirt,0,1.16,0,.88))
+    for (const side of [-1,1]) {
+      const panel = part(unitBox,.13*b,.54,.25,spec.top,side*.15*b,1.16,.008,.85)
+      panel.rotation.y = side*-.16
+      g.add(panel)
+    }
   } else {
-    g.add(part(unitCyl,.44*b,.56,.27,spec.top,0,1.16,0,.8))
-    if (detailed) // shirt placket / zip line down the front
-      g.add(part(unitBox,.05,.5,.02,spec.shirt,0,1.16,.135,.85))
+    g.add(part(torsoGeo,.205*b,.56,.135,spec.top,0,1.16,0,.86))
+    if (detailed && !spec.dress) // zip line down the front
+      g.add(part(unitBox,.02,.5,.015,0x2a2e34,0,1.16,.132,.88))
   }
+  g.add(part(unitSphere,.205*b,.085,.13,spec.top,0,1.415,0,.86)) // shoulders
   if (detailed) // belt line where top meets bottoms
-    g.add(part(unitCyl,.4*b,.06,.25,0x1c1917,0,.97,0,.7))
+    g.add(part(unitCyl,.172*b,.055,.122,0x2a241e,0,.965,0,.72))
   if (spec.dress) { // skirt flare to the knees
-    const skirt = new T.Mesh(new T.CylinderGeometry(.2*b,.35*b,.52,12),
-      mat(spec.top,.85))
-    skirt.position.y = .64; g.add(skirt)
+    const skirt = new T.Mesh(new T.CylinderGeometry(.165*b,.3*b,.5,14),
+      mat(spec.top,.88))
+    skirt.position.y = .63; g.add(skirt)
   }
   if (spec.hivis && detailed && room()) { // worker: fluorescent vest, silver bands
-    g.add(detail(part(unitCyl,.46*b,.5,.29,0xa3e635,0,1.16,0,.75)))
-    g.add(detail(part(unitCyl,.47*b,.07,.3,0xd4d4d8,0,1.06,0,.4,.3)))
+    g.add(detail(part(torsoGeo,.218*b,.5,.145,0xa8c93a,0,1.16,0,.78)))
+    g.add(detail(part(unitCyl,.2*b,.065,.14,0xc9ccd1,0,1.05,0,.38,.35)))
   }
   if (spec.tie && detailed && !spec.hivis && room())
-    g.add(detail(part(unitBox,.07,.42,.02,pick(topColours),0,1.18,.145,.7)))
+    g.add(detail(part(unitBox,.065,.4,.015,pick(topColours),0,1.18,.14,.72)))
   if (spec.scarf && detailed)
-    g.add(part(unitCyl,.24,.12,.24,pick(topColours),0,1.43,0,.95))
+    g.add(part(unitCyl,.115,.11,.115,pick(topColours),0,1.43,0,.95))
   if (spec.backpack && detailed) {
-    g.add(part(unitBox,.34*b,.44,.17,pick(topColours),0,1.18,-.2,.9))
-    g.add(part(unitBox,.26*b,.2,.05,pick(bottomColours),0,1.06,-.29,.9))
+    g.add(part(unitBox,.32*b,.44,.16,pick(topColours),0,1.18,-.19,.9))
+    g.add(part(unitBox,.24*b,.19,.05,pick(bottomColours),0,1.06,-.285,.9))
   } else if (spec.bag && detailed)
-    g.add(part(unitBox,.3,.36,.12,pick(topColours),.3*b,1.0,-.05,.85))
+    g.add(part(unitBox,.28,.34,.11,pick(topColours),.29*b,1.0,-.04,.88))
   // Head group so it can look at the player independently of the body.
+  // Skull 0.17 wide x 0.22 tall x 0.19 deep: a head, not an egg.
   const head = new T.Group(); head.position.y = 1.46; g.add(head)
-  if (spec.age === 'child') head.scale.setScalar(1.16)
-  head.add(part(unitCyl,.09,.12,.09,spec.skin,0,.01,0,.65)) // neck
-  head.add(part(unitSphere,.205,.26,.225,spec.skin,0,.17,0,.6)) // skull/face
-  head.add(part(unitSphere,.07,.09,.07,spec.skin,0,.1,.1,.6)) // jaw/chin
+  if (spec.age === 'child') head.scale.setScalar(1.18)
+  head.add(part(unitCyl,.042,.11,.042,spec.skin,0,0,0,.62)) // neck
+  head.add(part(unitSphere,.086,.112,.094,spec.skin,0,.155,0,.58)) // skull/face
+  head.add(part(unitSphere,.062,.07,.07,spec.skin,0,.075,.018,.58)) // jaw/chin
   if (detailed) {
     // Eyes, brows, nose, mouth: small dark marks that read as a face
     // at street distance without a texture.
     for (const side of [-1,1]) {
-      head.add(part(unitSphere,.032,.04,.02,0x14100c,side*.045,.2,.105,.35))
-      head.add(part(unitBox,.055,.014,.015,spec.hair,side*.045,.245,.105,.9))
-      head.add(part(unitSphere,.035,.06,.03,spec.skin,side*.105,.17,0,.65)) // ear
+      head.add(part(unitSphere,.013,.016,.008,0x1a130e,side*.033,.175,.088,.35))
+      head.add(part(unitBox,.032,.008,.008,spec.hair,side*.033,.205,.09,.9))
+      head.add(part(unitSphere,.014,.024,.018,spec.skin,side*.086,.15,0,.62)) // ear
     }
-    head.add(part(unitBox,.035,.07,.04,spec.skin,0,.15,.115,.6)) // nose
-    head.add(part(unitBox,.06,.016,.015,0x7c4a3a,0,.075,.1,.7)) // mouth
+    head.add(part(unitBox,.02,.045,.025,spec.skin,0,.135,.095,.58)) // nose
+    head.add(part(unitBox,.038,.009,.008,0x8a5a4a,0,.07,.082,.65)) // mouth
     if (spec.glasses)
-      head.add(part(unitBox,.17,.055,.02,0x111111,0,.2,.115,.3))
+      head.add(part(unitBox,.13,.04,.012,0x1a1c20,0,.175,.095,.3,.2))
     if (spec.beard)
-      head.add(part(unitSphere,.17,.16,.14,spec.hair,0,.06,.045,.95))
+      head.add(part(unitSphere,.075,.075,.065,spec.hair,0,.045,.03,.95))
   }
-  const hairMat = mat(spec.hair,.92)
-  const hairCap = (arc,scaleY=1.22,y=.185,z=-.012) => {
+  const hairMat = mat(spec.hair,.9)
+  const hairCap = (arc,scaleY=1.18,y=.165,z=-.008) => {
     const cap = new T.Mesh(
-      new T.SphereGeometry(.118,14,9,0,Math.PI*2,0,Math.PI*arc),hairMat)
-    cap.scale.set(1,scaleY,1.08); cap.position.set(0,y,z); head.add(cap)
+      new T.SphereGeometry(.093,16,10,0,Math.PI*2,0,Math.PI*arc),hairMat)
+    cap.scale.set(1,scaleY,1.06); cap.position.set(0,y,z); head.add(cap)
   }
   if (['crop','bun','long','ponytail','bob'].includes(spec.hairStyle))
-    hairCap(.58)
-  if (spec.hairStyle === 'buzz') hairCap(.52,1.16,.19)
+    hairCap(.56)
+  if (spec.hairStyle === 'buzz') hairCap(.5,1.12,.17)
   if (spec.hairStyle === 'curly') { // afro/curls: a bigger rough sphere
-    const afro = part(unitSphere,.27,.3,.27,spec.hair,0,.24,-.02,.98)
-    head.add(afro)
+    head.add(part(unitSphere,.115,.125,.115,spec.hair,0,.21,-.015,.98))
   }
   if (spec.hairStyle === 'bun')
-    head.add(part(unitSphere,.11,.11,.11,spec.hair,0,.31,-.1,.92))
-  if (spec.hairStyle === 'ponytail')
-    head.add(part(unitCyl,.07,.4,.07,spec.hair,0,.08,-.14,.92))
+    head.add(part(unitSphere,.045,.045,.045,spec.hair,0,.285,-.075,.92))
+  if (spec.hairStyle === 'ponytail') {
+    const tail = part(unitCyl,.032,.36,.032,spec.hair,0,.02,-.105,.92)
+    tail.rotation.x = .14; head.add(tail)
+  }
   if (spec.hairStyle === 'long')
-    head.add(part(unitBox,.21,.46,.07,spec.hair,0,-.04,-.105,.92))
+    head.add(part(unitBox,.17,.44,.05,spec.hair,0,-.02,-.09,.92))
   if (spec.hairStyle === 'bob')
-    head.add(part(unitBox,.23,.3,.2,spec.hair,0,.08,-.035,.92))
+    head.add(part(unitBox,.19,.26,.17,spec.hair,0,.07,-.025,.92))
   if (spec.hairStyle === 'hat') {
-    head.add(part(unitCyl,.31,.03,.31,spec.top,0,.27,0,.85))
-    head.add(part(unitCyl,.2,.13,.2,spec.top,0,.33,0,.85))
+    head.add(part(unitCyl,.155,.018,.155,spec.top,0,.245,0,.88))
+    head.add(part(unitCyl,.095,.11,.095,spec.top,0,.3,0,.88))
   }
   if (spec.hairStyle === 'cap') {
     const cap = new T.Mesh(
-      new T.SphereGeometry(.12,14,8,0,Math.PI*2,0,Math.PI*.5),mat(spec.top,.85))
-    cap.scale.set(1,1.1,1.05); cap.position.y = .2; head.add(cap)
-    head.add(part(unitBox,.16,.02,.15,spec.top,0,.24,.16,.85)) // brim
+      new T.SphereGeometry(.095,16,8,0,Math.PI*2,0,Math.PI*.52),
+      mat(spec.top,.88))
+    cap.scale.set(1,1.05,1.05); cap.position.y = .185; head.add(cap)
+    head.add(part(unitBox,.13,.015,.11,spec.top,0,.215,.125,.88)) // brim
   }
   if (detailed && spec.headscarf && room()) { // wraps hair, drapes to shoulders
-    const wrap = part(unitSphere,.25,.3,.26,pick(topColours),0,.19,-.03,.9)
+    const wrap = part(unitSphere,.102,.125,.108,pick(topColours),0,.17,-.018,.92)
     head.add(detail(wrap))
-    head.add(detail(part(unitBox,.24,.3,.06,wrap.material.color.getHex(),
-      0,-.08,-.1,.9)))
+    head.add(detail(part(unitBox,.19,.28,.04,wrap.material.color.getHex(),
+      0,-.06,-.085,.92)))
   } else if (detailed && spec.hood && room()) { // hoodie hood up around the head
-    const hood = part(unitSphere,.27,.32,.28,spec.top,0,.18,-.055,.9)
-    head.add(detail(hood))
+    head.add(detail(part(unitSphere,.11,.135,.115,spec.top,0,.16,-.04,.92)))
   }
   if (detailed && spec.hivis && room()) { // hard hat over whatever hair
-    head.add(detail(part(unitCyl,.3,.035,.3,0xfacc15,0,.285,0,.5)))
-    head.add(detail(part(unitSphere,.22,.16,.22,0xfacc15,0,.3,0,.5)))
+    head.add(detail(part(unitCyl,.145,.02,.145,0xe8b93a,0,.255,0,.45)))
+    head.add(detail(part(unitSphere,.105,.075,.105,0xe8b93a,0,.27,0,.45)))
   }
   if (detailed && spec.headphones && !spec.headscarf && !spec.hood && room()) {
-    head.add(detail(part(unitBox,.05,.22,.05,0x111111,0,.33,0,.5)))
-    for (const side of [-1,1])
-      head.add(detail(part(unitCyl,.09,.05,.09,0x1f2937,side*.115,.19,0,.5)))
+    head.add(detail(part(unitBox,.03,.05,.03,0x1a1c20,0,.285,0,.5)))
+    for (const side of [-1,1]) {
+      const cup = part(unitCyl,.045,.035,.045,0x2a2e36,side*.095,.165,0,.5)
+      cup.rotation.z = Math.PI/2
+      head.add(detail(cup))
+    }
   }
-  // Jointed limbs: thigh+shin+shoe, upper arm+forearm+hand. Shorts and
-  // short sleeves show skin; low quality drops the second segment (and
-  // face/bag) to save draw calls.
+  // Jointed tapered limbs: thigh+shin+shoe, upper arm+forearm+hand.
+  // Shorts and short sleeves show skin; low quality drops the second
+  // segment (and face/bag) to save draw calls.
   const legs = [], arms = []
   const legTop = spec.dress ? spec.skin : spec.bottom
   const legLow = spec.dress || spec.shorts ? spec.skin : spec.bottom
   for (const side of [-1,1]) {
-    const hip = new T.Group(); hip.position.set(side*.1*b,hipY,0); g.add(hip)
-    hip.add(part(unitBox,.15*b,.46,.17,legTop,0,-.22,0,.8))
+    const hip = new T.Group(); hip.position.set(side*.095*b,hipY,0); g.add(hip)
+    hip.add(part(thighGeo,.072*b,.46,.08,legTop,0,-.22,0,.84))
     let knee = null
     if (detailed) {
       knee = new T.Group(); knee.position.y = -.44; hip.add(knee)
-      knee.add(part(unitBox,.12*b,.42,.14,legLow,0,-.2,0,.8))
-      knee.add(part(unitBox,.12,.07,.27,spec.shoes,0,-.42,.055,.55))
+      knee.add(part(shinGeo,.055*b,.42,.06,legLow,0,-.2,0,.84))
+      knee.add(part(unitBox,.095,.065,.25,spec.shoes,0,-.42,.045,.55))
     } else {
-      hip.add(part(unitBox,.12,.07,.27,spec.shoes,0,-.85,.055,.55))
+      hip.add(part(unitBox,.095,.065,.25,spec.shoes,0,-.85,.045,.55))
     }
     legs.push({hip,knee})
     const shoulder = new T.Group()
-    shoulder.position.set(side*.25*b,shoulderY-.04,0); g.add(shoulder)
-    shoulder.add(part(unitBox,.11*b,.32,.13,spec.top,0,-.15,0,.8))
+    shoulder.position.set(side*.225*b,shoulderY-.04,0); g.add(shoulder)
+    shoulder.add(part(armGeo,.052*b,.32,.058,spec.top,0,-.15,0,.86))
     let elbow = null
     if (detailed) {
       elbow = new T.Group(); elbow.position.y = -.31; shoulder.add(elbow)
-      elbow.add(part(unitBox,.095*b,.28,.11,
-        spec.sleeves?spec.top:spec.skin,0,-.13,0,.7))
-      elbow.add(part(unitSphere,.09,.11,.09,spec.skin,0,-.3,0,.65))
+      elbow.add(part(armGeo,.042*b,.28,.047,
+        spec.sleeves?spec.top:spec.skin,0,-.13,0,spec.sleeves?.86:.62))
+      elbow.add(part(unitSphere,.038,.05,.04,spec.skin,0,-.3,0,.62))
     } else {
-      shoulder.add(part(unitSphere,.09,.11,.09,spec.skin,0,-.36,0,.65))
+      shoulder.add(part(unitSphere,.038,.05,.04,spec.skin,0,-.36,0,.62))
     }
     arms.push({shoulder,elbow})
   }
   if (detailed && spec.coffee && !spec.shopping && room()) {
-    const cup = part(unitCyl,.07,.13,.07,0xf5f5f4,.3,.78,.14,.7)
-    g.add(detail(cup))
-    g.add(detail(part(unitCyl,.075,.04,.075,0x713f12,.3,.82,.14,.8)))
+    g.add(detail(part(unitCyl,.032,.11,.032,0xf0ece2,.27,.8,.13,.7)))
+    g.add(detail(part(unitCyl,.035,.03,.035,0x6b4a2f,.27,.845,.13,.8)))
   }
   if (detailed && spec.shopping && room()) {
-    g.add(detail(part(unitBox,.24,.34,.13,pick(topColours),-.34,.62,.05,.9)))
+    g.add(detail(part(unitBox,.22,.32,.12,pick(topColours),-.31,.62,.05,.9)))
     if (!spec.bag)
-      g.add(detail(part(unitBox,.2,.28,.11,pick(topColours),.34,.66,-.03,.9)))
+      g.add(detail(part(unitBox,.19,.27,.11,pick(topColours),.31,.66,-.03,.9)))
   }
-  const phone = part(unitBox,.09,.17,.03,0x0a0a0a,.3,1.54,.26,.35)
+  const phone = part(unitBox,.075,.15,.015,0x101216,.3,1.54,.26,.3,.3)
   phone.visible = false; g.add(phone)
-  const flash = new T.Mesh(new T.SphereGeometry(.1,8,6),
+  const flash = new T.Mesh(new T.SphereGeometry(.07,8,6),
     new T.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0}))
   flash.position.set(.3,1.62,.34); g.add(flash)
+  // Grounding: no shadow-map shadows for people in game.
+  g.add(contactShadow(.62,.62,.34))
   g.traverse(o => { if (o.isMesh) o.frustumCulled = false })
   return {group:g,legs,arms,head,phone,flash,spec,detailParts}
 }

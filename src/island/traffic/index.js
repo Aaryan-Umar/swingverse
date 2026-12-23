@@ -1,7 +1,8 @@
 // The island's traffic: the native route data (./routes.js circuits in
-// place of the city's grid, parked cars along the kerbs) driven by our
-// own cars (./own-cars.js, created inside world/street/fleet.js, which
-// hides the native models). Cars on the move are bodies the player can
+// place of the city's grid, parked cars along the kerbs) with the
+// native models, posed by our reacting-driver sim (./own-cars.js,
+// created inside world/street/fleet.js, which draws the native models
+// at the sim's lagged poses). Cars on the move are bodies the player can
 // land on, as in the city; a parked car's body comes and goes with
 // its tile.
 import {fleet,kerbBody} from '../../world/street/fleet.js'

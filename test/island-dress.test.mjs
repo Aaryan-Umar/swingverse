@@ -263,13 +263,13 @@ test('the city lamps, signals, castings and pavements stand where its rules put 
   // A 100 m face along x, its street to +z: lamps 3.45 m out, off the corners.
   const plan = {streets:[{cls:1}],edges:[{k:0,j:0,x:50,z:0,yaw:0,length:100,face:'S',street:0,outer:true,borough:true}]}
   const f = faces(plan,[0,-10,256,10]), out = {lamp:new Instances(),pool:new Instances()}
-  assert.deepEqual(f[0].lamps,[-37.5,-12.5,12.5,37.5])
+  assert.deepEqual(f[0].lamps,[-25,0,25]) // staggered half a spacing across the street
   let n = 0
   lampFaces(plan,f,-19.2,() => .5,out)
   const a = out.lamp.array()
   for (let o = 0; o < a.length; o += 8, n++) assert.ok(Math.abs(a[o+2]-3.45) < 1e-4,'inside the kerb')
-  assert.equal(n,4)
-  assert.equal(out.pool.count,4,'each lamp throws its pool')
+  assert.equal(n,3)
+  assert.equal(out.pool.count,3,'each lamp throws its pool')
   // Its castings, as the city's: a gully just past the kerb at each end of
   // the face, a cover in the crossing and one 21 m along each way from it.
   const {streetMetal} = await import('../src/island/road/posts.js')

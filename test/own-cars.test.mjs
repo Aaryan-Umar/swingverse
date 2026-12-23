@@ -5,7 +5,7 @@ import {
   carSpec,dimsOf,headwayGap,swerveTarget,conflictYield,selectDetailed,
   buildParkedIndex,parkedNear,stepOwnCar,createOwnSim,STREET_Y
 } from '../src/island/traffic/own-cars.js'
-import {createOwnTraffic} from '../src/island/traffic/own-cars-view.js'
+import {createOwnTraffic,carSky} from '../src/island/traffic/own-cars-view.js'
 import {fleet,traffic as cityTraffic} from '../src/world/street/fleet.js'
 import {optics} from '../src/world/street/light.js'
 
@@ -274,10 +274,21 @@ test('own sim on native Manhattan routes: dispersed, capped, density obeyed', ()
   assert.equal(sim.movers(41,centre,100).length,0,'density off still collides')
 })
 
-test('view: detailed instanced parts, beams by lamp, parked pool', () => {
+test('carSky ambient floor never goes black, warm at sunset', () => {
+  for (const [elev,lamp] of [[.7,0],[.05,.8],[-.3,1],[0,.5]]) {
+    const sky = carSky(elev,lamp)
+    assert.ok(Math.min(...sky) > .04,`black sky at ${elev}/${lamp}: ${sky}`)
+  }
+  const day = carSky(.7,0), dusk = carSky(.03,.8), night = carSky(-.3,1)
+  assert.ok(day[2] > day[0],'day sky not blue-grey')
+  assert.ok(dusk[0] > dusk[2],'sunset not warm')
+  assert.ok(night[2] >= night[0] && night[0] < day[0],'night not low blue')
+})
+
+test('view (procedural fallback): parts, beams by lamp, parked pool', () => {
   const {cars,positions} = fakeFleet()
   const ticks = []
-  const ctx = {scene:new T.Scene(),low:false,
+  const ctx = {scene:new T.Scene(),low:false,ownCarsProcedural:true,
     u:{day:{value:{y:1}}},tick:fn => ticks.push(fn)}
   const shared = {player:{x:0,y:STREET_Y,z:0},density:1,honk:null}
   const parked = [{x:4,z:-6,dx:0,dz:1,type:'wagon',paint:0x224466},
@@ -307,9 +318,46 @@ test('view: detailed instanced parts, beams by lamp, parked pool', () => {
   own.tick(2,1/30,camera,shared.player)
   assert.ok(beam.material.opacity < nightOpacity,'beams ignore the lamp factor')
   assert.ok(own.movers(2,shared.player,100).length >= 4)
+  // No part instance may collapse on one axis only: that leaves a
+  // full-area plane with degenerate normals — the black slab that
+  // stood through every cabin in Nathan's screenshot.
+  const m = new T.Matrix4(), pos = new T.Vector3(),
+    quat = new T.Quaternion(), scale = new T.Vector3()
+  for (const mesh of instanced) {
+    if (mesh.name.startsWith('Own far')) continue
+    for (let i = 0;i < mesh.count;i++) {
+      mesh.getMatrixAt(i,m); m.decompose(pos,quat,scale)
+      const axes = [scale.x,scale.y,scale.z].map(Math.abs)
+      const zero = axes.filter(a => a < 1e-6).length
+      assert.ok(zero === 0 || zero === 3,
+        `${mesh.name}[${i}] scale ${axes} is a black-slab plane`)
+    }
+  }
+  // Far models split paint body from fixed-colour glass/wheel trim.
+  assert.ok(instanced.some(o => o.name === 'Own far carTrim'))
+  assert.ok(instanced.some(o => o.name === 'Own far parkedTallTrim'))
 })
 
-test('fleet hides native moving and parked models, own cars take over', () => {
+test('view (native default): sim only, no procedural parts', () => {
+  const {cars,positions} = fakeFleet()
+  const ticks = []
+  const ctx = {scene:new T.Scene(),low:false,
+    u:{day:{value:{x:.1,y:.7}}},tick:fn => ticks.push(fn)}
+  const shared = {player:{x:0,y:STREET_Y,z:0},density:1,honk:null}
+  const own = createOwnTraffic(ctx,{cars,positions,parked:[],shared})
+  assert.equal(own.native,true)
+  const camera = new T.PerspectiveCamera()
+  camera.position.set(0,STREET_Y+4,-30)
+  for (let step = 0;step < 30;step++)
+    own.tick(step/30,1/30,camera,shared.player)
+  let instanced = 0
+  ctx.scene.traverse(o => { if (o.isInstancedMesh) instanced++ })
+  assert.equal(instanced,0,'procedural parts drawn in native mode')
+  assert.ok(own.detailedCount >= 2)
+  assert.ok(own.movers(1,shared.player,100).length >= 4)
+})
+
+test('fleet draws native models at sim poses, brake state carried', () => {
   const {cars,positions} = fakeFleet()
   const ticks = []
   const ctx = {scene:new T.Scene(),u:{time:{value:0},day:{value:{y:.6}}},
@@ -318,7 +366,51 @@ test('fleet hides native moving and parked models, own cars take over', () => {
     mapTraffic:{cars:[...cars],positions,lent:true,
       parked:[{x:3,z:0,dx:0,dz:1,type:'sedan',paint:0x123456}]}}
   const movers = fleet(ctx,[],optics())
-  assert.ok(ctx.ownTraffic,'own traffic not created')
+  assert.ok(ctx.ownTraffic?.native,'own sim not created in native mode')
+  ctx.streetLifeTraffic.player = {x:0,y:STREET_Y,z:0}
+  const camera = new T.PerspectiveCamera(50,1,.1,500)
+  camera.position.set(0,STREET_Y+5,-40); camera.lookAt(0,STREET_Y,0)
+  camera.updateMatrixWorld()
+  // Player in the leader's lane: it brakes and stops short, and the
+  // native instance must sit at that lagged pose with brake lights.
+  for (let step = 0;step < 60*8;step++)
+    for (const fn of ticks) fn(step/60,1/60,camera,{x:0,y:STREET_Y,z:0})
+  let nativeDrawn = 0, ownDrawn = 0, braking = 0, leaderZ = null
+  ctx.scene.traverse(o => {
+    if (!o.isInstancedMesh) return
+    if (o.name.startsWith('Own')) ownDrawn += o.count
+    else if (o.geometry.attributes.movement) {
+      nativeDrawn += o.count
+      const move = o.geometry.attributes.movement
+      const m = new T.Matrix4()
+      for (let i = 0;i < o.count;i++) {
+        if (move.getX(i) === 1) braking++
+        if (move.getZ(i) === 0) {
+          o.getMatrixAt(i,m); leaderZ = m.elements[14]
+        }
+      }
+    }
+  })
+  assert.ok(nativeDrawn > 0,'native car models not drawn')
+  assert.equal(ownDrawn,0,'procedural parts drawn beside native models')
+  assert.ok(braking > 0,'brake state never reached the native model')
+  // Native pose at t=8 would be z=18 (through the player); the drawn
+  // leader must be the stopped, lagged one.
+  assert.ok(leaderZ !== null && leaderZ < -4 && leaderZ > -10,
+    `leader drawn at z=${leaderZ}, not the held pose`)
+  const bodies = movers(8,{x:0,y:STREET_Y,z:0},100)
+  assert.ok(bodies.some(b => b.id === 0 && b.tag === 'car'))
+})
+
+test('fleet procedural fallback hides native models again', () => {
+  const {cars,positions} = fakeFleet()
+  const ticks = []
+  const ctx = {scene:new T.Scene(),u:{time:{value:0},day:{value:{y:.6}}},
+    tick:fn => ticks.push(fn),material:() => new T.ShaderMaterial(),
+    solid() {},low:false,ownCarsProcedural:true,
+    mapTraffic:{cars:[...cars],positions,lent:true,
+      parked:[{x:3,z:0,dx:0,dz:1,type:'sedan',paint:0x123456}]}}
+  fleet(ctx,[],optics())
   const camera = new T.PerspectiveCamera(50,1,.1,500)
   camera.position.set(0,STREET_Y+5,-40); camera.lookAt(0,STREET_Y,0)
   camera.updateMatrixWorld()
@@ -329,8 +421,6 @@ test('fleet hides native moving and parked models, own cars take over', () => {
     if (o.name.startsWith('Own')) ownDrawn += o.count
     else if (o.geometry.attributes.movement) nativeDrawn += o.count
   })
-  assert.equal(nativeDrawn,0,'native car models still drawn')
-  assert.ok(ownDrawn > 0,'own cars not drawn')
-  const bodies = movers(3,{x:0,y:STREET_Y,z:0},100)
-  assert.ok(bodies.some(b => b.id === 0 && b.tag === 'car'))
+  assert.equal(nativeDrawn,0,'native models drawn in procedural mode')
+  assert.ok(ownDrawn > 0,'procedural cars not drawn')
 })

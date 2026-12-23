@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "textures": [
+    {
+      "key": "ambientcg-bricks097",
+      "source": "ambientcg",
+      "id": "Bricks097",
+      "name": "Bricks 097",
+      "authors": [],
+      "page": "https://ambientcg.com/view?id=Bricks097",
+      "licence": "CC0-1.0",
+      "resolution": "1K-JPG",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "ambientcg-bricks097/color.webp",
+          "sha256": "4ffaf1aa93e067c7a45d0269b6d05025ce9a8b48770ac1d8c4f04102e6348bd5",
+          "bytes": 36408,
+          "from": "Bricks097_1K-JPG_Color.jpg"
+        },
+        "normal": {
+          "path": "ambientcg-bricks097/normal.webp",
+          "sha256": "af298d88e94ca65d8ec791e69849135f83f564b1dbdbac8382d04d9fb3c8235c",
+          "bytes": 38316,
+          "from": "Bricks097_1K-JPG_NormalGL.jpg"
+        },
+        "roughness": {
+          "path": "ambientcg-bricks097/roughness.webp",
+          "sha256": "f57ca1426487c87a47af516b3576bffe574a00de41a0c2b46aded56dc6c5511f",
+          "bytes": 44924,
+          "from": "Bricks097_1K-JPG_Roughness.jpg"
+        }
+      }
+    },
+    {
+      "key": "ambientcg-pavingstones036",
+      "source": "ambientcg",
+      "id": "PavingStones036",
+      "name": "Paving Stones 036",
+      "authors": [],
+      "page": "https://ambientcg.com/view?id=PavingStones036",
+      "licence": "CC0-1.0",
+      "resolution": "1K-JPG",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "ambientcg-pavingstones036/color.webp",
+          "sha256": "62955ef50621085019e52b562286fe10eda7e33ba0ae897815b004bc1316df4f",
+          "bytes": 63914,
+          "from": "PavingStones036_1K-JPG_Color.jpg"
+        },
+        "normal": {
+          "path": "ambientcg-pavingstones036/normal.webp",
+          "sha256": "d116106d31d48252e74ed4ab923d2b19845f4193c240789ff27a581cfaf9f092",
+          "bytes": 89738,
+          "from": "PavingStones036_1K-JPG_NormalGL.jpg"
+        },
+        "roughness": {
+          "path": "ambientcg-pavingstones036/roughness.webp",
+          "sha256": "2bbdde2745bc9a8cc28e9cf283d959117bd26c5b81f3be2e746a1b34cb5e7845",
+          "bytes": 70312,
+          "from": "PavingStones036_1K-JPG_Roughness.jpg"
+        }
+      }
+    },
+    {
+      "key": "polyhaven-asphalt-03",
+      "source": "polyhaven",
+      "id": "asphalt_03",
+      "name": "Asphalt 03",
+      "authors": [
+        "Dario Barresi",
+        "Charlotte Baglioni"
+      ],
+      "page": "https://polyhaven.com/a/asphalt_03",
+      "licence": "CC0-1.0",
+      "resolution": "1k",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "polyhaven-asphalt-03/color.webp",
+          "sha256": "9611ca0eebe3b18b4864a2095e871d229940626cca368a18cd4480ce3890ac3c",
+          "bytes": 18230,
+          "from": "asphalt_03_diff_1k.jpg"
+        },
+        "normal": {
+          "path": "polyhaven-asphalt-03/normal.webp",
+          "sha256": "02d2586ef143b9581a22f1258c7fa4cf4f7dd170a9567c21a7d927ae12b084ba",
+          "bytes": 54488,
+          "from": "asphalt_03_nor_gl_1k.jpg"
+        },
+        "roughness": {
+          "path": "polyhaven-asphalt-03/roughness.webp",
+          "sha256": "a460171b4f10d68884f354f0bf36a3d9ad61f720274e6a41e4a212022b881a52",
+          "bytes": 21488,
+          "from": "asphalt_03_rough_1k.jpg"
+        }
+      }
+    },
+    {
+      "key": "polyhaven-dark-brick-wall",
+      "source": "polyhaven",
+      "id": "dark_brick_wall",
+      "name": "Dark Brick Wall",
+      "authors": [
+        "Dario Barresi",
+        "Dimitrios Savva"
+      ],
+      "page": "https://polyhaven.com/a/dark_brick_wall",
+      "licence": "CC0-1.0",
+      "resolution": "1k",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "polyhaven-dark-brick-wall/color.webp",
+          "sha256": "f5cecb4f23951bb6387b8fbfc4a0b56b179dbc155cca309a99096f2787eef1ff",
+          "bytes": 55216,
+          "from": "dark_brick_wall_diff_1k.jpg"
+        },
+        "normal": {
+          "path": "polyhaven-dark-brick-wall/normal.webp",
+          "sha256": "1009a2b37e3bcb765ee892e73d7aa5b0732260b07f9d475485ebb15ca6e297cd",
+          "bytes": 128772,
+          "from": "dark_brick_wall_nor_gl_1k.jpg"
+        },
+        "roughness": {
+          "path": "polyhaven-dark-brick-wall/roughness.webp",
+          "sha256": "eb52525832db575719d8d2a6b854814611f94b0a4b694f23655821cd66355a0f",
+          "bytes": 7878,
+          "from": "dark_brick_wall_rough_1k.jpg"
+        }
+      }
+    }
+  ]
+}

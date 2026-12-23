@@ -10,6 +10,7 @@ import { annex, avenue, grid, halfRoad, asphalt } from './map.js'
 import { nearby } from './nearby.js'
 import { roadSpray } from './spray.js'
 import { createOwnTraffic } from '../../island/traffic/own-cars-view.js'
+import { densityKeep } from '../../island/traffic/react.js'
 
 const bodyColors = [
   0xe4e0cf,0xc1c5cc,0x898d9f,0x434468,0x4d657c,0x333c55,0x385f69,
@@ -586,12 +587,17 @@ export function fleet(ctx,edges,lights) {
   for(let i=0;i<reserve;i++)
     cars.push({x:0,z:0,dx:0,dz:1,type:'truck',paint:haulColors[0]})
   parked(ctx,edges.filter(e=>e.mills),cars,kerbs,areas)
-  // Our own cars on this native route data: the fleet's solver, signals
-  // and spacing stay, its models are hidden below (bridge deck cars and
-  // the loading-dock reserve keep theirs), and own-cars poses, reacts,
-  // collides and draws instead. The expansion fills streetLifeTraffic
-  // with the player, density and a honk once it starts.
+  // Our reacting cars on this native route data: the fleet's solver,
+  // signals, spacing and models stay; own-cars (island/traffic) poses
+  // each car at an earlier time on its route when its driver brakes,
+  // queues, swerves, yields or reverses, and the tick below draws the
+  // native model at that pose with its brake/indicator state, so
+  // renderer, colliders and headlights read the same lagged pose.
+  // ctx.ownCarsProcedural restores the procedural renderer instead
+  // (native models hidden, as before). The expansion fills
+  // streetLifeTraffic with the player, density and a honk.
   ctx.streetLifeTraffic ??= {player:null,density:1,honk:null}
+  const procedural = !!ctx.ownCarsProcedural
   const own = ctx.scene && ctx.tick && ctx.ownCars !== false && start > 0
     ? createOwnTraffic(ctx,{cars:cars.slice(0,start),positions,
         parked:cars.slice(moving).filter((car,i) =>
@@ -604,6 +610,7 @@ export function fleet(ctx,edges,lights) {
   }
   let loaded=0
   const poses=new Float32Array(cars.length*4),meters=new Float32Array(moving)
+  const ownTravel=new Float32Array(start) // wheel roll at lagged speed
   const motion=new Float32Array(2*moving)
   const speed=new Float32Array(moving), passing=[]
   let road
@@ -627,7 +634,7 @@ export function fleet(ctx,edges,lights) {
     const reach=Math.hypot(w/2,Math.max(1,h-1),d/2)+.48
     models[type]={meshes,axle,reach}
   }
-  for (let id=own?start:0;id<moving;id++) {
+  for (let id=own&&procedural?start:0;id<moving;id++) {
     const type=cars[id].type
     const w=type==='bus'?.89:type==='van'?.79:type==='truck'?.75:.70
     const h=type==='bus'?.79:type==='van'?.74:type==='truck'?.8:.68
@@ -677,8 +684,24 @@ export function fleet(ctx,edges,lights) {
     let contacts=0
     for (let k=0;k<active.length;k++) {
       const i=active[k]
-      if (own && (i<start || (i>=moving &&
+      if (own && procedural && (i<start || (i>=moving &&
           !(i>=firstTruck && i<firstTruck+reserve)))) continue
+      // Reacting car: native model at the sim's pose, not the solver's.
+      if (own && !procedural && i<start) {
+        if (!densityKeep(i,ctx.streetLifeTraffic?.density ?? 1)) continue
+        const pose=own.sim.poseOf(i), state=own.states.get(i)
+        poses[4*i]=pose.x; poses[4*i+1]=pose.z
+        poses[4*i+2]=pose.dx; poses[4*i+3]=pose.dz
+        speed[i]=own.sim.speedOf(i)
+        ownTravel[i]+=speed[i]*Math.min(Math.max(dt||0,0),.1)
+        meters[i]=ownTravel[i]
+        // Brake lights while braking and while held stopped in a queue.
+        motion[2*i]=state?.braking ||
+          (state && state.hold>.05 && speed[i]<1.5) ? 1 : motion[2*i]
+        motion[2*i+1]=state?.hazards
+          ? ((time*1.7)%1<.55 ? 1 : -1)
+          : state?.indicator ?? motion[2*i+1]
+      }
       const car=cars[i], {type,paint}=car
       const j=i*4, idle=i>=moving
       const x=poses[j], z=poses[j+1]
@@ -689,7 +712,7 @@ export function fleet(ctx,edges,lights) {
       const d=camera.position.distanceToSquared(sphere.center)
       if(atCurb && i<start && d<43**2) {
         if(speed[i]>1)passing.push(i)
-        if(!own)spray.add(i,frustum)
+        if(!own || !procedural)spray.add(i,frustum)
       }
       if (d>310**2 || !frustum.intersectsSphere(sphere)) continue
       const dx=poses[j+2], dz=poses[j+3]

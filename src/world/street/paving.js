@@ -1,6 +1,6 @@
-import { CanvasTexture, FrontSide } from 'three'
+import { CanvasTexture, FrontSide, RepeatWrapping } from 'three'
 import { Batch, rng } from '../batch.js'
-import { annex, asphalt, grid, bikeway, halfRoad, mills, walkY } from './map.js'
+import { annex, asphalt, avenue, grid, bikeway, halfRoad, mills, walkY } from './map.js'
 import { runoff, roadGlaze } from './rain.js'
 import { ironPrints, streetMetal } from './iron.js'
 
@@ -12,7 +12,7 @@ export const atlas = {
   el:[0,32,18,32], quay:[18,32,12,32],
   broad:[30,32,18,18], small:[30,50,18,12],cycle:[48,32,12,32],
 }
-const white='#dbd5c4', yellow='#d4983a'
+const white='#ece5d3', yellow='#e2a93d'
 // oneWay: another map's one-way streets read without the centre line,
 // their stop line across the whole road and no arrow: 'back' one lane,
 // 'el' two, 'quay' three, 'express' four (today's sheet is oneWay false).
@@ -40,12 +40,19 @@ export function asphaltAtlas(low,{oneWay=false}={}) {
     // The patch shapes and the drags of the roller run with the street.
     const half=width*.5
     const base=c.createLinearGradient(-half,0,half,0)
-    base.addColorStop(0,'#393c42')
-    base.addColorStop(.23,'#514e51')
-    base.addColorStop(.58,'#57595b')
-    base.addColorStop(.89,'#4d5255')
-    base.addColorStop(1,'#373c42')
-    rect(-half,0,width,length,junction ? '#5e5856' : base)
+    base.addColorStop(0,'#2e3136')
+    base.addColorStop(.23,'#43464b')
+    base.addColorStop(.58,'#4a4d51')
+    base.addColorStop(.89,'#3f4247')
+    base.addColorStop(1,'#2b2e33')
+    rect(-half,0,width,length,junction ? '#45464a' : base)
+    // Aggregate: thousands of stone chips at sheet resolution, so the
+    // surface has grain at kerb distance instead of flat paint.
+    for (let i=0;i<1500;i++) {
+      const x=(r()-.5)*width,z=r()*length
+      rect(x,z,.02+r()*.045,.02+r()*.045,
+        r()<.5 ? '#5c6066' : r()<.5 ? '#24262b' : '#6d6a63')
+    }
     for (let i=0;i<85;i++) {
       const x=(r()-.5)*width,z=r()*length
       rect(x,z,r()*1.85,.1+r()*8, r()<.35 ? '#27243c21' : '#998b9620')
@@ -162,7 +169,7 @@ export function asphaltAtlas(low,{oneWay=false}={}) {
       const x=(r()-.5)*span
       for (let j=0;j<4;j++) {
         rect(x+(r()-.5)*.17,z+(r()-.5)*.29,.02+r()**2*.06,.02+r()**2*.17,
-          r()<.58 ? '#474354a4' : '#565361ea')
+          r()<.58 ? '#3c3f4666' : '#4a4d5388')
       }
     }
     for (let i=0;i<180;i++) {
@@ -216,10 +223,10 @@ export function asphaltAtlas(low,{oneWay=false}={}) {
       rect(s*h-(s>0?.22:0),0,.22,d,'#726a6e')
       rect(s*h-(s>0?.55:.07),0,.56,d,'#28283676')
       if(wide&&!lane2||quay||lane3) {
-        for (let i=7;i<d;i+=8) rect(s*3.13-.071,i,.142,2.67,white)
+        for (let i=7;i<d;i+=8) rect(s*3.13-.08,i,.16,2.67,white)
       }
       if(!quay&&!lane3) {
-        rect(s*(el ? 4.8 : h-2.6)-.056,5.5,.112,d,el?'#a69c93':'#c8c5b9')
+        rect(s*(el ? 4.8 : h-2.6)-.075,5.5,.15,d,el?'#b3aa9f':'#d8d3c4')
         if(el) {
           for(let i=7;i<d;i+=2) line([[s*4.91,i],[s*6.65,i+1.3]],.13,'#96857a')
         }
@@ -228,7 +235,7 @@ export function asphaltAtlas(low,{oneWay=false}={}) {
     if(one) {
       const stop=wide ? 6.25 : lane3 ? 5.98 : 3.4
       rect(-stop,5.4,2*stop,.32,white)
-      if(wide) for(let i=7;i<d;i+=8) rect(-.071,i,.142,2.67,white)
+      if(wide) for(let i=7;i<d;i+=8) rect(-.08,i,.16,2.67,white)
     } else {
       rect(-.19,5.6,.118,d,yellow)
       rect(.071,5.6,.118,d,yellow)
@@ -238,7 +245,7 @@ export function asphaltAtlas(low,{oneWay=false}={}) {
     const n=wide||el? 15 : 10
     for(let i=0;i<n;i++) {
       const x=-h+.36+1.2*i,z=1.725+.073*r()
-      rect(x,z,.49,2.94+.077*r(),white)
+      rect(x,z,.56,2.94+.077*r(),white)
       rect(x+.015,z+.06,.044,2.81,'#fff7d489')
       if(r()<.66) scars(x+.16,z+.98,.52,1.74,19)
       if(r()<.17) scars(x+.29,z+2.1,.49,1.31,31)
@@ -268,7 +275,7 @@ export function asphaltAtlas(low,{oneWay=false}={}) {
   }
   ironPrints(c)
   const map=new CanvasTexture(sheet)
-  map.anisotropy=low ? 2 : 4
+  map.anisotropy=low ? 4 : 8
   map.name='Repair seams and worn markings'
   return map
 }
@@ -279,7 +286,7 @@ export function asphaltAtlas(low,{oneWay=false}={}) {
 // long from (x,z), facing yaw); a blank is a block's courtyard
 // [x0,x1,z0,z1].
 export function gridPlan(ctx) {
-  const r=rng(9883), tiles=[], blanks=[]
+  const r=rng(9883), tiles=[], blanks=[], caps=[]
   const {left:west,right:east,bottom:south,avenues,crossings}=grid(ctx.borough)
   const blank=(x0,x1,z0,z1)=>blanks.push([x0,x1,z0,z1])
   function tile(x,z,yaw,key,d) {
@@ -364,7 +371,27 @@ export function gridPlan(ctx) {
       for(const [l,e] of gaps) blank(l,e,a,c)
     }
   }
-  return {tiles,blanks}
+  // Where a street truly ends at the city's edge: an apron and a
+  // barrier row (surface) instead of the sheet stopping dead against
+  // bare ground. Avenues the annex and mills carry on are capped at
+  // their far end; the two the annex does not carry stop at the old
+  // grid's south edge. Cross streets cap at the east and west edges.
+  if(ctx.borough) {
+    const g=grid(true)
+    for(let k=-11;k<=12;k++) {
+      const x=avenue(k)
+      if(k>11) caps.push({x,z:g.bottom,dx:0,dz:1,width:18})
+      else caps.push({x,z:annex.bottom,dx:0,dz:1,width:18})
+    }
+    for(const z of g.crossings) {
+      const width=2*halfRoad(z)
+      caps.push({x:g.left,z,dx:-1,dz:0,width},{x:g.right,z,dx:1,dz:0,width})
+    }
+    for(const z of annex.crossings)
+      caps.push({x:mills.left,z,dx:-1,dz:0,width:12},
+        {x:annex.right,z,dx:1,dz:0,width:12})
+  }
+  return {tiles,blanks,caps}
 }
 
 // Where a part of the sheet lies on it, as a tile's corners read it (the
@@ -376,19 +403,93 @@ export function sheetUV(key,from=0,to=atlas[key][3]) {
   return [[l,bb],[rr,bb],[rr,t],[l,t]]
 }
 
+// The ground inside a block that no building covers: a parking and
+// service yard, painted once and repeated at world scale, so an empty
+// lot reads as a lot (stalls, aisle, oil, cracks) and not as a void
+// the road fell into. One 26 m tile: two stall rows and the aisle.
+export function lotAtlas(low) {
+  const sheet=document.createElement('canvas')
+  sheet.width=sheet.height=low ? 256 : 512
+  const c=sheet.getContext('2d'), r=rng(51731), S=sheet.width/26
+  c.fillStyle='#3a3d42'; c.fillRect(0,0,sheet.width,sheet.height)
+  for(let i=0;i<2600;i++) {
+    c.fillStyle=r()<.5?'#4c5057':r()<.5?'#2b2e33':'#5d5a52'
+    c.fillRect(r()*sheet.width,r()*sheet.height,1+r()*2,1+r()*2)
+  }
+  for(let i=0;i<26;i++) { // oil and patch stains
+    c.fillStyle=r()<.6?'#26282d88':'#45484e77'
+    c.beginPath()
+    c.ellipse(r()*sheet.width,r()*sheet.height,(.6+r()*2.2)*S,(.4+r()*1.4)*S,r()*3,0,7)
+    c.fill()
+  }
+  c.strokeStyle='#23252999'; c.lineWidth=1.4
+  for(let i=0;i<9;i++) { // cracks
+    let x=r()*sheet.width,y=r()*sheet.height
+    c.beginPath(); c.moveTo(x,y)
+    for(let j=0;j<6;j++){ x+=(r()-.5)*3*S; y+=(r()-.5)*3*S; c.lineTo(x,y) }
+    c.stroke()
+  }
+  // Stall rows top and bottom (2.6 m stalls, 5 m deep), aisle between.
+  c.fillStyle='#d9d2bdaa'
+  for(let i=0;i<=10;i++) {
+    c.fillRect(i*2.6*S-.07*S,0,.14*S,5*S)
+    c.fillRect(i*2.6*S-.07*S,21*S,.14*S,5*S)
+  }
+  c.fillRect(0,5*S,sheet.width,.14*S)
+  c.fillRect(0,20.86*S,sheet.width,.14*S)
+  // Aisle direction arrows and a faded centre dash.
+  c.fillStyle='#c9a24a88'
+  for(let i=0;i<4;i++) c.fillRect((2+i*6.5)*S,12.93*S,3*S,.14*S)
+  for(const x of [6.5,19.5]) {
+    c.beginPath()
+    c.moveTo(x*S,10.6*S); c.lineTo((x-1)*S,12.4*S); c.lineTo((x-.35)*S,12.4*S)
+    c.lineTo((x-.35)*S,15.4*S); c.lineTo((x+.35)*S,15.4*S); c.lineTo((x+.35)*S,12.4*S)
+    c.lineTo((x+1)*S,12.4*S); c.closePath(); c.fill()
+  }
+  const map=new CanvasTexture(sheet)
+  map.wrapS=map.wrapT=RepeatWrapping
+  map.anisotropy=low ? 4 : 8
+  map.name='Parking lot'
+  return map
+}
+
 // plan: the tiles and blanks to lay (gridPlan: today's).
 function surface(ctx,plan=gridPlan(ctx)) {
-  const b=new Batch(), backdrop=new Batch()
-  const tar={kind:'asphalt',color:0x4a4852}
+  const b=new Batch(), backdrop=new Batch(), barriers=new Batch()
+  const tar={kind:'asphalt',color:[.94,.94,.96]}
+  const lotUV=(x,z)=>[x/26,z/26]
   for(const [x0,x1,z0,z1] of plan.blanks)
-    backdrop.quad([x0,asphalt,z1],[x1,asphalt,z1],[x1,asphalt,z0],[x0,asphalt,z0],tar)
+    backdrop.quad([x0,asphalt+.012,z1],[x1,asphalt+.012,z1],
+      [x1,asphalt+.012,z0],[x0,asphalt+.012,z0],tar,
+      [lotUV(x0,z1),lotUV(x1,z1),lotUV(x1,z0),lotUV(x0,z0)])
+  // Street ends: a plain apron running on past the last crossing,
+  // closed by a row of concrete barriers with a kerb, so the road
+  // ends somewhere deliberate instead of stopping against bare ground.
+  const concrete={kind:'stone',color:0x8d8a84}
+  const hazard={kind:'paint',color:0xc9a24a}
+  for(const cap of plan.caps ?? []) {
+    const {x,z,dx,dz,width}=cap, px=-dz, pz=dx, half=width/2, run=16
+    const corner=(along,across)=>[x+dx*along+px*across,asphalt+.008,
+      z+dz*along+pz*across]
+    const a=corner(0,-half),bb=corner(0,half),cc=corner(run,half),d=corner(run,-half)
+    backdrop.quad(a,bb,cc,d,tar,[lotUV(a[0],a[2]),lotUV(bb[0],bb[2]),
+      lotUV(cc[0],cc[2]),lotUV(d[0],d[2])])
+    const yaw=Math.atan2(dx,dz)
+    for(let across=-half+1.6;across<half-1;across+=3.1) {
+      const bx=x+dx*(run-1.2)+px*across, bz=z+dz*(run-1.2)+pz*across
+      barriers.box(bx,asphalt+.30,bz,2.5,.6,.55,concrete,yaw)
+      barriers.box(bx,asphalt+.63,bz,2.5,.07,.57,hazard,yaw)
+    }
+  }
   for(const {x,z,yaw,key,d,color} of plan.tiles) {
     const a=atlas[key][2]/2
     b.push(x,asphalt,z,yaw)
     b.quad([-a,0,d],[a,0,d],[a,0,0],[-a,0,0],{kind:'asphalt',color},sheetUV(key))
     b.pop()
   }
-  backdrop.build(ctx,{name:'Courtyards',shadow:false,side:FrontSide})
+  backdrop.build(ctx,{name:'Courtyards',map:lotAtlas(ctx.low),shadow:false,
+    side:FrontSide,finish:roadGlaze,alphaTest:0})
+  if(plan.caps?.length) barriers.build(ctx,{name:'Street end barriers',shadow:false})
   const map=asphaltAtlas(ctx.low)
   b.build(ctx,{name:'Asphalt',map,shadow:false,side:FrontSide,finish:roadGlaze,alphaTest:0})
   return map

@@ -11,7 +11,8 @@ import { nearby } from './nearby.js'
 // Shafts and apertures in mist, and much weaker broken-up light on damp
 // asphalt. All vehicles share one twelve-quad rig driven by the fleet poses.
 const vertexShader=`
-  uniform float time,night;
+  uniform float time,night,real;
+  uniform vec4 day;
   #ifdef VEHICLE
   attribute vec4 car;
   attribute vec4 chassis;
@@ -125,6 +126,11 @@ const vertexShader=`
       world+=vec3(vec4(p,.0,.0)*viewMatrix);
     }
     float fade=1.-smoothstep(35.,floorLight ? 152. : 303.,range);
+    // Street lamps are off in daylight (day.y is the lamp amount from
+    // the atmosphere); signals and vehicle lights stay lit. Comic
+    // keeps the old permanent-dusk lamps at full strength.
+    float lampAmt=mix(1.,clamp(day.y*1.2,0.,1.),real);
+    if(style==0. || style==3. || style==8. || style==9.) power*=lampAmt;
     radiance=rgb*power*(.49+.51*fade)*fade*(1.+.51*night);
     street=world.xz;
     uvLamp=corner;
@@ -196,10 +202,11 @@ const fragmentShader=`
 
 function addRig(ctx,geo,vehicle) {
   const {time,night,strokeSheet}=ctx.u
+  const real=ctx.u.real??{value:0}, day=ctx.u.day??{value:{x:0,y:1,z:0,w:1}}
   const defines=vehicle ? {VEHICLE:1} : {}
   if(strokeSheet)defines.BRUSH=1
   const material=new ShaderMaterial({
-    uniforms:{time,night,strokeSheet:strokeSheet??{value:null}},
+    uniforms:{time,night,real,day,strokeSheet:strokeSheet??{value:null}},
     defines,
     vertexShader,fragmentShader,
     // Add only radiance. Even the clear corners of the bulb quad can
@@ -323,16 +330,16 @@ export function optics() {
       vehicles[id]={w,h,d}
     },
     lamp(x,y,z,color) {
-      patch(0,x,y,z,2.1,2.07,color,.63)
-      patch(3,x,asphalt+.06,z,6.6,6.6,color,.126)
-      patch(9,x,y,z,.64,3.6,color,.226)
-      patch(8,x,y,z,2.15,.45*(y-asphalt),color,.054)
+      patch(0,x,y,z,1.65,1.62,color,.52)
+      patch(3,x,asphalt+.06,z,5.6,5.6,color,.11)
+      patch(9,x,y,z,.55,3.2,color,.19)
+      patch(8,x,y,z,1.8,.45*(y-asphalt),color,.035)
       mark(x,y,z)
     },
     signal(x,y,z,dx,dz,sx,sz,customPhase) {
       const offset=customPhase??phase(sx,sz,Math.abs(dz)>.5)
       patch(4,x,y,z,.154,.154,0,1.56,dx,dz,offset)
-      patch(5,x,y,z,2.32,2.05,0,.98,dx,dz,offset)
+      patch(5,x,y,z,1.7,1.5,0,.8,dx,dz,offset)
       patch(10,x,y,z,.44,3.16,0,.27,dx,dz,offset)
       patch(6,x+dx,asphalt+.067,z+dz,1.32,3.1,0,.18,dx,dz,offset)
       mark(x,y,z)
@@ -354,8 +361,8 @@ export function optics() {
         if(type===7&&y<asphalt+.1)continue
         const hue=Math.round(packed[i+10]*255)*65536+Math.round(packed[i+11]*255)*256+
           Math.round(packed[i+12]*255)
-        if(type===0)ctx.glow(x,y-1.62,z,17.7,hue,.87)
-        else ctx.glow(x,y+2.21,z,11.25,hue,1.06)
+        if(type===0)ctx.glow(x,y-1.62,z,13,hue,.58)
+        else ctx.glow(x,y+2.21,z,9,hue,.7)
       }
       const quad=new PlaneGeometry(2,2),geo=new InstancedBufferGeometry()
       geo.setAttribute('position',quad.attributes.position)

@@ -20,6 +20,13 @@ export const PAVE_DUSK = .9
 export const PAVE_DECL = 'uniform float dusk;\n'
 
 export const pavingGlaze = /* glsl */`
+  // Street iron (lamp and signal posts, railings) is dark painted
+  // metal in Real, not the pale lavender the dusk grade gives it:
+  // the avenue's white colonnade was this, not the posts' placement.
+  if(k==${kinds.iron} && real>.001){
+    float ironGrey=gray(lit);
+    lit=mix(lit,vec3(ironGrey)*vec3(.92,.95,1.02)*.52,real*.85);
+  }
   if(k==${kinds.stone} && N.y>.9 && p.y>-19.16 && p.y<-18.9){
     // Paving is never a lamp. The boards' tint on Times Square's paving
     // (landmarks/times.js, its glow TINT) glows by day as it always has,
@@ -46,13 +53,19 @@ export const pavingGlaze = /* glsl */`
     vec3 sunny=mix(lit,vec3(g)*vec3(1.+.12*PAVE_WARM,1.,1.-.14*PAVE_WARM),.4);
     vec3 shaded=lit*vec3(.74,.86,1.06)*PAVE_SHADE;
     lit=mix(shaded,sunny,sunlight)*grey*PAVE_LIFT;
+    // In Real the flags are neutral warm-grey concrete, lighter than
+    // the asphalt beside them, not violet shade: pull most of the
+    // colour cast out and lift a little so kerb, pavement and road
+    // read as three surfaces.
+    float paveGrey=gray(lit);
+    lit=mix(lit,vec3(paveGrey)*vec3(1.04,1.02,.99)*1.14,real*.78);
     // Joints and lips, drawn only while a joint is wider than a pixel.
     vec2 fw=fwidth(q);
     float wide=1.-smoothstep(.02,.06,max(fw.x,fw.y));
     vec2 edge=min(f,1.-f);
     float joint=1.-smoothstep(.006,.006+fw.x+fw.y,min(edge.x,edge.y));
     float lip=(1.-smoothstep(.016,.03+fw.x+fw.y,min(f.x,f.y)))*(1.-joint);
-    lit=mix(lit,lit*vec3(.5,.43,.5),joint*wide*.85);
+    lit=mix(lit,lit*mix(vec3(.5,.43,.5),vec3(.34,.34,.36),real),joint*wide*.9);
     lit=mix(lit,lit*vec3(1.22,1.13,1.02),lip*wide*.7);
   }
 `

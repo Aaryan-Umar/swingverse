@@ -198,16 +198,47 @@ export function helicopterImpact(player, heli, playerVelocity = null) {
     push:{x:away.x*17,y:6,z:away.z*17}}
 }
 
-function mat(color,rough=.5,metal=.15) {
-  return new T.MeshStandardMaterial({color,roughness:rough,metalness:metal})
+// Tiny generated equirect sky as envMap (same trick as props.js):
+// the scene has no environment map, so paint/glass/metal otherwise
+// shade flat and metalness just goes black.
+let skyEnv = null
+function envTexture() {
+  if (skyEnv) return skyEnv
+  const w = 128, h = 64, data = new Uint8Array(w*h*4)
+  for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
+    const v = y/(h-1)
+    let r,g,b
+    if (v < .48) { const k = v/.48
+      r = .34+.5*k; g = .47+.38*k; b = .68+.24*k }
+    else if (v < .54) { r = 1.15; g = .92; b = .68 }
+    else { const k = (v-.54)/.46
+      r = .30-.16*k; g = .27-.14*k; b = .24-.11*k }
+    const dx = Math.min(Math.abs(x/w-.72),1-Math.abs(x/w-.72))
+    const sun = Math.exp(-(dx*dx*90+(v-.42)**2*260))*1.6
+    const i = (y*w+x)*4
+    data[i] = Math.min(255,(r+sun)*255)
+    data[i+1] = Math.min(255,(g+sun*.82)*255)
+    data[i+2] = Math.min(255,(b+sun*.55)*255)
+    data[i+3] = 255
+  }
+  skyEnv = new T.DataTexture(data,w,h)
+  skyEnv.mapping = T.EquirectangularReflectionMapping
+  skyEnv.colorSpace = T.SRGBColorSpace
+  skyEnv.needsUpdate = true
+  return skyEnv
+}
+function mat(color,rough=.5,metal=.08) {
+  return new T.MeshStandardMaterial({color,roughness:rough,
+    metalness:metal,envMap:envTexture(),
+    envMapIntensity:metal > .25 ? .95 : .55})
 }
 function box(w,h,d,color,x=0,y=0,z=0,rough=.55) {
-  const mesh = new T.Mesh(new T.BoxGeometry(w,h,d),mat(color,rough,.18))
+  const mesh = new T.Mesh(new T.BoxGeometry(w,h,d),mat(color,rough,.06))
   mesh.position.set(x,y,z)
   return mesh
 }
 function capsule(r,len,color,x,y,z,rx=0,rz=0) {
-  const mesh = new T.Mesh(new T.CapsuleGeometry(r,len,6,14),mat(color,.42,.22))
+  const mesh = new T.Mesh(new T.CapsuleGeometry(r,len,6,14),mat(color,.38,.05))
   mesh.position.set(x,y,z)
   mesh.rotation.set(rx,0,rz)
   return mesh
@@ -215,7 +246,7 @@ function capsule(r,len,color,x,y,z,rx=0,rz=0) {
 function tube(a,b,r,color) {
   const dir = new T.Vector3().subVectors(b,a)
   const mesh = new T.Mesh(new T.CylinderGeometry(r,r,dir.length(),8),
-    mat(color,.5,.3))
+    mat(color,.45,.45))
   mesh.position.copy(a).addScaledVector(dir,.5)
   mesh.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),dir.normalize())
   return mesh
@@ -291,9 +322,12 @@ function decalTexture(text,sub,color) {
   canvas.width = 512; canvas.height = 128
   const ctx = canvas.getContext('2d')
   ctx.clearRect(0,0,512,128)
-  ctx.fillStyle = color
   ctx.font = '900 74px system-ui,sans-serif'
+  try { ctx.letterSpacing = '6px' } catch {}
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+  ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(8,18,34,.55)'
+  ctx.strokeText(text,256,sub ? 46 : 64)
+  ctx.fillStyle = color
   ctx.fillText(text,256,sub ? 46 : 64)
   if (sub) {
     ctx.font = '700 34px system-ui,sans-serif'
@@ -307,13 +341,42 @@ function decalTexture(text,sub,color) {
 function decal(text,sub,color,w,h,x,y,z,side) {
   const tex = decalTexture(text,sub,color)
   if (!tex) return null
+  // Lit, not MeshBasic: unlit decals glowed white at night.
   const mesh = new T.Mesh(new T.PlaneGeometry(w,h),
-    new T.MeshBasicMaterial({map:tex,transparent:true,
+    new T.MeshStandardMaterial({map:tex,transparent:true,roughness:.42,
+      metalness:0,envMap:envTexture(),envMapIntensity:.5,
       polygonOffset:true,polygonOffsetFactor:-2,depthWrite:false}))
   mesh.position.set(x,y,z)
   mesh.rotation.y = side*Math.PI/2
   mesh.renderOrder = 2
   return mesh
+}
+
+// Spinning-rotor blur: alpha rises toward the tips (where the blade
+// spends its visual density), with faint arc streaks. A flat disc +
+// torus ring read as a solid ellipse outline from the side.
+let rotorBlurTex = null
+function rotorBlur() {
+  if (rotorBlurTex) return rotorBlurTex
+  const n = 256, data = new Uint8Array(n*n*4)
+  for (let y=0;y<n;y++) for (let x=0;x<n;x++) {
+    const dx = x-n/2, dy = y-n/2
+    const r = Math.hypot(dx,dy)/(n/2)
+    const ang = Math.atan2(dy,dx)
+    let a = 0
+    if (r < 1) {
+      a = .05+.30*Math.max(0,(r-.55)/.45)**1.6
+      a *= .82+.18*Math.sin(ang*4+r*22) // blade-pass streaks
+      if (r > .965) a *= (1-r)/.035 // soft tip edge, no hard ring
+      if (r < .09) a *= r/.09
+    }
+    const i = (y*n+x)*4
+    data[i] = 24; data[i+1] = 27; data[i+2] = 33
+    data[i+3] = Math.min(255,a*255)
+  }
+  rotorBlurTex = new T.DataTexture(data,n,n)
+  rotorBlurTex.needsUpdate = true
+  return rotorBlurTex
 }
 
 export function createHelicopter(ctx) {
@@ -335,16 +398,10 @@ export function createHelicopter(ctx) {
   const fallbackMain = fallbackBlades()
   mainRotor.add(fallbackMain)
   const disc = new T.Mesh(new T.CircleGeometry(ROTOR_LOCAL_RADIUS,48),
-    new T.MeshBasicMaterial({color:0x111318,transparent:true,opacity:.06,
+    new T.MeshBasicMaterial({map:rotorBlur(),transparent:true,
       side:T.DoubleSide,depthWrite:false}))
   disc.rotation.x = -Math.PI/2
   mainRotor.add(disc)
-  const tipRing = new T.Mesh(
-    new T.TorusGeometry(ROTOR_LOCAL_RADIUS-.06,.035,6,64),
-    new T.MeshBasicMaterial({color:0x2a2e36,transparent:true,opacity:.16,
-      depthWrite:false}))
-  tipRing.rotation.x = Math.PI/2
-  mainRotor.add(tipRing)
   group.add(mainRotor)
 
   const tailRotor = new T.Group()
@@ -353,8 +410,8 @@ export function createHelicopter(ctx) {
   tailRotor.add(fallbackTail)
   const tailDisc = new T.Mesh(
     new T.CircleGeometry(TAIL_ROTOR_LOCAL.ry,32),
-    new T.MeshBasicMaterial({color:0x111318,transparent:true,opacity:.11,
-      side:T.DoubleSide,depthWrite:false}))
+    new T.MeshBasicMaterial({map:rotorBlur(),transparent:true,
+      opacity:.85,side:T.DoubleSide,depthWrite:false}))
   tailDisc.rotation.y = Math.PI/2
   tailDisc.scale.set(1,1,TAIL_ROTOR_LOCAL.rz/TAIL_ROTOR_LOCAL.ry)
   tailRotor.add(tailDisc)
@@ -374,10 +431,38 @@ export function createHelicopter(ctx) {
     const finDecal = decal('N7NEWS',null,'#ffffff',.95,.34,
       side*.17,.78,-9.56,side)
     if (finDecal) details.add(finDecal)
-    // Boarding step + struts (collider in HELI_BOXES).
-    details.add(box(.55,.12,1.7,dark,side*1.98,-1.95,.55))
-    details.add(tube(V3(side*1.6,-2.2,-.1),V3(side*1.98,-1.98,-.1),.05,dark))
-    details.add(tube(V3(side*1.6,-2.2,1.2),V3(side*1.98,-1.98,1.2),.05,dark))
+    // Boarding step + struts (collider in HELI_BOXES). Visual tread
+    // is a touch smaller than the collider and ribbed metal, not the
+    // old solid black paddle.
+    const step = new T.Mesh(new T.BoxGeometry(.44,.09,1.4),
+      mat(0x3a4048,.5,.55))
+    step.position.set(side*1.98,-1.95,.55)
+    details.add(step)
+    for (let i=0;i<5;i++)
+      details.add(box(.4,.025,.07,0x22262c,side*1.98,-1.9,.02+i*.27,.6))
+    details.add(tube(V3(side*1.6,-2.2,-.05),V3(side*1.95,-1.98,-.05),.045,dark))
+    details.add(tube(V3(side*1.6,-2.2,1.15),V3(side*1.95,-1.98,1.15),.045,dark))
+    // Exhaust stack on the engine deck + soot streak down the boom.
+    details.add(tube(V3(side*.8,1.34,-2.95),V3(side*1.1,1.46,-3.45),.1,0x2c2622))
+    details.add(tube(V3(side*1.1,1.46,-3.45),V3(side*1.16,1.49,-3.64),.105,0x17130f))
+    if (typeof document !== 'undefined') {
+      const soot = decal('',null,'#000',2.4,.55,side*.47,.32,-5.1,side)
+      if (soot) {
+        const c = document.createElement('canvas')
+        c.width = 256; c.height = 64
+        const ctx2 = c.getContext('2d')
+        const grad = ctx2.createLinearGradient(0,0,256,0)
+        grad.addColorStop(0,'rgba(18,14,10,.5)')
+        grad.addColorStop(1,'rgba(18,14,10,0)')
+        ctx2.fillStyle = grad
+        ctx2.beginPath()
+        ctx2.ellipse(70,32,120,26,0,0,7)
+        ctx2.fill()
+        soot.material.map = new T.CanvasTexture(c)
+        soot.material.roughness = .9
+        details.add(soot)
+      }
+    }
   }
   const cameraBall = new T.Group()
   cameraBall.position.set(.62,-1.8,3.05)
@@ -385,7 +470,8 @@ export function createHelicopter(ctx) {
   const ball = new T.Mesh(new T.SphereGeometry(.36,20,14),mat(0xf0f1f3,.35,.1))
   cameraBall.add(ball)
   const lens = new T.Mesh(new T.SphereGeometry(.17,16,12),
-    new T.MeshStandardMaterial({color:0x06121e,roughness:.05,metalness:.6}))
+    new T.MeshStandardMaterial({color:0x06121e,roughness:.05,metalness:0,
+      envMap:envTexture(),envMapIntensity:1.6}))
   lens.position.set(0,-.05,.27)
   cameraBall.add(lens)
   details.add(cameraBall)
@@ -408,11 +494,15 @@ export function createHelicopter(ctx) {
   hook.position.set(0,-2.43,0)
   details.add(hook)
   // Wire cutters, pitot, antennas.
-  const cutter = box(.05,.38,.24,dark,0,.52,3.15); cutter.rotation.x = -.35; details.add(cutter)
+  // (No upper wire cutter: at this model's roof line it read as a
+  // floating black square from the side.)
   details.add(box(.05,.45,.28,dark,0,-1.75,3.4))
   details.add(tube(V3(.9,-.5,4.25),V3(.9,-.5,4.85),.025,dark))
   details.add(box(.04,.42,.2,dark,0,-1.95,-1.6))
   details.add(tube(V3(0,1.9,-3.4),V3(0,2.35,-3.75),.02,dark))
+  // Aerial wire cabin -> fin, with a slight sag.
+  details.add(tube(V3(0,1.18,2.7),V3(0,1.72,-3.6),.012,dark))
+  details.add(tube(V3(0,1.72,-3.6),V3(0,1.32,-9.45),.012,dark))
   group.add(details)
 
   // Nav/beacon/strobe lenses (glows are scene-level sprites below).
@@ -523,30 +613,85 @@ export function createHelicopter(ctx) {
       wrap.scale.set(1.36,1.24,1.263)
       wrap.position.set(0,-2.412,-1.233)
       wrap.add(scene)
-      // News-livery recolour of the vertex colours: whiten the body,
-      // deepen the blue cheatline/tail, keep glass and dark parts.
-      scene.traverse(o => {
-        if (!o.isMesh) return
+      // News-livery regrade of the vertex colours. The source palette
+      // is mostly flat greys (dark .2 / mid .4 / light .8, blue-grey
+      // glass+cheatline), so map by luminance band to a real livery:
+      // warm white body, deep navy glass/cheatline, light grey-blue
+      // secondary panels, charcoal mechanicals. A normal-based shade
+      // bakes in soft AO (undersides darker, belly grime tint), and
+      // the material shader picks roughness from the same vertex
+      // colour: glass glossy, paint satin, mechanicals rough. The
+      // model has no UVs, so vertex colour is the only texture route.
+      const gradeMesh = (o,tipAxis=null) => {
         o.castShadow = false
         o.frustumCulled = false
         if (o.material) {
           o.material = o.material.clone()
-          o.material.roughness = .38
-          o.material.metalness = .12
+          o.material.roughness = .4
+          o.material.metalness = .04
+          o.material.envMap = envTexture()
+          o.material.envMapIntensity = .62
+          o.material.onBeforeCompile = shader => {
+            shader.fragmentShader = shader.fragmentShader.replace(
+              '#include <roughnessmap_fragment>',
+              `#include <roughnessmap_fragment>
+               float heliLum = dot(vColor,vec3(.299,.587,.114));
+               float heliBlue = vColor.b-max(vColor.r,vColor.g);
+               roughnessFactor = heliBlue > .05 && heliLum < .32 ? .07
+                 : heliLum > .62 ? .3
+                 : heliLum > .34 ? .44 : .6;`)
+          }
         }
         const color = o.geometry?.getAttribute?.('color')
-        if (color) {
-          for (let i=0;i<color.count;i++) {
-            let r = color.getX(i), g = color.getY(i), b = color.getZ(i)
-            if (b > r+.07 && b > .22) { r *= .75; g *= .9; b = Math.min(1,b*1.25) }
-            else if (r > .55 && Math.abs(r-b) < .09) {
-              r = Math.min(1,r*1.1); g = Math.min(1,g*1.1); b = Math.min(1,b*1.08)
-            }
-            color.setXYZ(i,r,g,b)
-          }
-          color.needsUpdate = true
+        const normal = o.geometry?.getAttribute?.('normal')
+        const pos = o.geometry?.getAttribute?.('position')
+        if (!color) return
+        // Blade tip bands: white, then red at the very tip.
+        let rMax = 0
+        if (tipAxis && pos) for (let i=0;i<pos.count;i++) {
+          const r = tipAxis === 'y'
+            ? Math.hypot(pos.getX(i),pos.getZ(i))
+            : Math.hypot(pos.getY(i),pos.getZ(i))
+          if (r > rMax) rMax = r
         }
-      })
+        for (let i=0;i<color.count;i++) {
+          let r = color.getX(i), g = color.getY(i), b = color.getZ(i)
+          const lum = .299*r+.587*g+.114*b
+          if (b > r+.05 && lum < .42) { // glass / cheatline: deep navy
+            r *= .48; g *= .64; b = Math.min(1,b*1.16+.02)
+          } else if (lum > .6) { // body: warm white
+            r = Math.min(1,r*1.24+.05)
+            g = Math.min(1,g*1.2+.035)
+            b = Math.min(1,b*1.1+.01)
+          } else if (lum > .34) { // secondary panels: grey-blue
+            const v = lum*1.14
+            r = v*.97; g = v; b = v*1.04
+          } else if (lum > .1) { // mechanicals: charcoal
+            const v = lum*.92
+            r = v; g = v*1.02; b = v*1.1
+          }
+          if (tipAxis && pos && rMax > 0) {
+            const rad = (tipAxis === 'y'
+              ? Math.hypot(pos.getX(i),pos.getZ(i))
+              : Math.hypot(pos.getY(i),pos.getZ(i)))/rMax
+            if (rad > .955) { r = .72; g = .08; b = .1 }
+            else if (rad > .87) { r = .92; g = .92; b = .9 }
+          }
+          if (normal) {
+            const ny = normal.getY(i)
+            const shade = .86+.14*(ny*.5+.5)
+            r *= shade; g *= shade; b *= shade
+            if (ny < -.55) { r *= 1.04; g *= .97; b *= .9 } // belly grime
+          }
+          color.setXYZ(i,r,g,b)
+        }
+        color.needsUpdate = true
+      }
+      scene.traverse(o => { if (o.isMesh) gradeMesh(o) })
+      // Rotors were reparented out of the scene above; grade them too
+      // (they previously kept the source rough=.85 flat material).
+      main?.traverse(o => { if (o.isMesh) gradeMesh(o,'y') })
+      tail?.traverse(o => { if (o.isMesh) gradeMesh(o,'x') })
       group.add(wrap)
       fallback.removeFromParent()
       modelLoaded = true

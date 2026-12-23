@@ -8,6 +8,7 @@ import {archive} from './history.js'
 import {community} from './community.js'
 import {sender,Tally} from './tally.js'
 import {trouble} from './trouble.js'
+import {errors} from './errors.js'
 import {crowd,rooms} from './crowd.js'
 import {assetTypes,fileOf,guarded} from './files.js'
 export {CrowdRoom} from './crowd.js'
@@ -149,6 +150,7 @@ export default {
   async fetch(request,env,ctx){
     const url=new URL(request.url),path=url.pathname
     if(telemetryPaths.has(path))return telemetry(request,env,ctx,path)
+    if(path==='/errors')return errors(request,env,ctx)
     if(path.startsWith('/race/'))return race(request,env)
     if(path.startsWith('/courses/'))return community(request,env)
     if(path==='/crowd'||path==='/crowd/rooms')return crowd(request,env,url)

@@ -25,6 +25,39 @@ export function firmament(ctx,sky){
         p+=dot(p,p.yzx+29.17);
         return fract((p.x+p.y)*p.z);
       }
+      // A painting laid round the whole horizon without a seam or a
+      // clamped, smeared edge. The old mapping ran u past both ends of
+      // the sheet (arc*.229 spans 1.44 sheets over the circle), so a
+      // third of the sky was the sheet's edge column stretched into
+      // horizontal bands, and the atan branch cut jumped between the
+      // sheet's two unlike edges: the hard vertical seam. Here u
+      // advances exactly two sheets per revolution and is mirror-folded
+      // into [0,1], so it is continuous at the branch cut and at every
+      // fold; the painting simply mirrors where it meets itself.
+      float foldSheet(float u){
+        return abs(fract(u*.5+.5)*2.-1.);
+      }
+      // Seamless value noise on the dome itself (3D, so no azimuth seam
+      // and no pole pinch) for the Real cloud deck.
+      float cloudNoise(vec3 p){
+        vec3 cell=floor(p),f=fract(p);
+        f=f*f*(3.-2.*f);
+        float a=skySeed(cell),b=skySeed(cell+vec3(1.,0.,0.));
+        float c=skySeed(cell+vec3(0.,1.,0.)),d=skySeed(cell+vec3(1.,1.,0.));
+        float e=skySeed(cell+vec3(0.,0.,1.)),g=skySeed(cell+vec3(1.,0.,1.));
+        float h=skySeed(cell+vec3(0.,1.,1.)),i=skySeed(cell+vec3(1.,1.,1.));
+        return mix(mix(mix(a,b,f.x),mix(c,d,f.x),f.y),
+                   mix(mix(e,g,f.x),mix(h,i,f.x),f.y),f.z);
+      }
+      float cloudFbm(vec3 p){
+        float v=0.,amp=.55;
+        for(int o=0;o<4;o++){
+          v+=amp*cloudNoise(p);
+          p=p*2.13+vec3(11.7,3.1,7.9);
+          amp*=.52;
+        }
+        return v;
+      }
       vec3 twilight(vec3 d,float h) {
         if(h<.074)return vec3(0.);
         vec3 field=d*148.;
@@ -55,11 +88,11 @@ export function firmament(ctx,sky){
         float h=smoothstep(-.12,.94,height);
         // The two paintings meet along a soft crescent that follows the sun.
         // Let the highest cirrus slide just a little faster than the cloud bank.
-        float u0=.414+arc*.229+.016*sin(.025*time)*(1.+h);
+        float u0=foldSheet(.414+arc*.31831+.016*sin(.025*time)*(1.+h));
         float v0=.136+.90*(1.-exp(-3.76*max(-.08,height)))+.017*sin(4.*arc+.022*time);
         vec2 unroll=vec2(u0,clamp(v0,.015,.996));
         float skyway=atan(-east.x,east.y);
-        vec2 u2=vec2(.445+.224*skyway+.027*sin(.018*time),clamp(.014+1.32*height,.015,.997));
+        vec2 u2=vec2(foldSheet(.445+skyway*.31831+.027*sin(.018*time)),clamp(.014+1.32*height,.015,.997));
         vec3 back=texture2D(leeward,u2).rgb;
         float cloud=dot(back,vec3(.31,.56,.13));
         vec3 direct=texture2D(dye,unroll).rgb;
@@ -107,7 +140,15 @@ export function firmament(ctx,sky){
           float nightAmt=1.-smoothstep(-.28,-.05,elev);
           vec3 zenith=mix(vec3(.10,.16,.38),vec3(.16,.34,.68),dayAmt);
           zenith=mix(zenith,vec3(.012,.025,.075),nightAmt);
-          vec3 horizon=mix(vec3(.98,.52,.28),vec3(.74,.82,.90),dayAmt);
+          // The horizon is not one colour all the way round: warm only
+          // toward the sun, a rose Belt of Venus opposite it at dusk,
+          // cool blue-grey at the sides. One uniform orange horizon
+          // read as a smeared band behind every building.
+          float sunward=pow(max(0.,glowDir),2.2);
+          float anti=pow(max(0.,-glowDir),2.2);
+          vec3 horizon=mix(vec3(.42,.44,.58),vec3(.74,.82,.90),dayAmt);
+          horizon=mix(horizon,vec3(.98,.52,.28),sunward*(1.-dayAmt*.85));
+          horizon=mix(horizon,vec3(.62,.38,.46),anti*duskAmt*.75);
           horizon=mix(horizon,vec3(.05,.08,.17),nightAmt);
           vec3 physical=mix(zenith,horizon,horizonBand*.92);
           physical=mix(physical,mix(horizon,zenith,.45),midBand*.35*(1.-horizonBand));
@@ -116,6 +157,8 @@ export function firmament(ctx,sky){
           float az=pow(max(0.,glowDir),3.);
           physical+=vec3(.85,.38,.14)*az*horizonBand*duskAmt*.75;
           physical+=vec3(.45,.22,.10)*az*midBand*duskAmt*.30;
+          float belt=exp(-pow((up-.10)*7.,2.));
+          physical+=vec3(.30,.13,.16)*anti*belt*duskAmt*(1.-nightAmt);
           // Sun disc (slightly enlarged, soft limb) plus two glow lobes,
           // reddening and fading as the sun sets.
           float cosSun=dot(ray,sun);
@@ -125,30 +168,43 @@ export function firmament(ctx,sky){
           float glow=exp((cosSun-1.)*18.)*.30+exp((cosSun-1.)*140.)*.55
             +exp((cosSun-1.)*900.)*.8;
           physical+=(realDisc*2.6+glow)*sunTint*sunUp*(1.-storm.y*.75);
-          // Cloud cover: reuse the painted sheet's luminance as density,
-          // recoloured neutrally and lit warm from below at dusk, so an
-          // overcast Real sky has structure instead of a flat grey wash.
-          // Rain-bearing cloud is darker and lower: density threshold
-          // drops, the base goes slate, and the underside (near the
-          // horizon) is darker than the tops.
+          // Cloud deck: seamless procedural fbm projected on a deck
+          // above the camera and drifting with the wind, not the
+          // painting's luminance (its bright cyan sky read as cloud and
+          // its clamped edge smeared into bands). Cover lowers the
+          // density threshold; rain cloud is darker and lower, its
+          // underside darker than its tops. A thin stretched cirrus
+          // layer rides above the deck even when it is clear.
           float cover=clamp(storm.y,0.,1.);
           float rainAmt=clamp(weather.x,0.,1.);
+          float cirrus=cloudFbm(ray*vec3(1.6,9.,1.6)+vec3(time*.0022,0.,time*.0009));
+          float cirrusAmt=smoothstep(.58,.92,cirrus)*(.10+.30*cover)
+            *smoothstep(.015,.14,up)*(1.-nightAmt*.8);
+          physical=mix(physical,mix(vec3(.85,.55,.48),vec3(.92,.94,.97),dayAmt),
+            clamp(cirrusAmt,0.,.55)*(1.-rainAmt*.7));
           if(cover>.01){
-            float density=smoothstep(.62-cover*.38-rainAmt*.16,.95,cloud+.28)
-              *(1.-smoothstep(.55,1.15,height));
+            vec2 deck=ray.xz/(up+.24);
+            vec3 cp=vec3(deck*.85+vec2(time*.006*(.4+storm.x),time*.0021),4.7);
+            float f=cloudFbm(cp);
+            float f2=cloudFbm(cp*2.7+vec3(19.3,7.1,2.9));
+            float field=f*.78+f2*.34;
+            float density=smoothstep(.80-cover*.58-rainAmt*.14,
+              1.04-cover*.52-rainAmt*.10,field);
+            density*=smoothstep(-.01,.055,up);
             density=clamp(density,0.,1.);
             vec3 cloudCol=mix(vec3(.30,.32,.38),vec3(.72,.75,.80),dayAmt);
             cloudCol=mix(cloudCol,vec3(.20,.22,.27),rainAmt*.75);
             cloudCol=mix(cloudCol,vec3(.04,.05,.09),nightAmt);
             cloudCol*=(.72+.38*smoothstep(-.02,.55,height));
-            // Sheet structure: the painted channels disagree where the
-            // bank is broken, so shade the deck instead of flattening it.
-            cloudCol*=(.88+.24*clamp(back.g-back.r+.5,0.,1.));
-            cloudCol+=vec3(.55,.24,.08)*az*horizonBand*duskAmt*(1.-rainAmt*.6);
+            // Tops catch the light, bellies stay dark: shade by the
+            // same field that shaped the deck, warm toward the sun.
+            cloudCol*=.72+.55*clamp((field-.45)*1.6,0.,1.);
+            cloudCol+=vec3(.55,.24,.08)*az*(.35+.65*horizonBand)*duskAmt*(1.-rainAmt*.6);
+            cloudCol+=vec3(.16,.07,.10)*anti*belt*duskAmt;
             // Lightning lights the cloud underside from inside the deck.
             cloudCol+=vec3(.50,.58,.85)*storm.z*(.25+.75*density)
               *(1.-smoothstep(.08,.65,height));
-            physical=mix(physical,cloudCol,density*cover*(.85+.13*rainAmt));
+            physical=mix(physical,cloudCol,clamp(density*(.45+.55*cover)+density*rainAmt*.2,0.,.97));
           }
           // Overcast wash between the banks: dark slate in a storm,
           // pale in thin daytime cloud, near-black at night.

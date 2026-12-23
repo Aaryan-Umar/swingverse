@@ -894,7 +894,7 @@ export function lampPosts(edges,pick,{axis=true,kerb=3.4,
       const cold=r()<(zone?.[4] ?? (el ? .68 : wide ? .11 : .22))
       const color=zone ? zone[cold?3:2] :
         cold ? (el?0xb0daff:0xcddfff) : (r()>.67?0xffba70:0xffcf8b)
-      const metal=zone ? zone[r()>.48?0:1] : r()>.48?0x7d818c:0x617080
+      const metal=zone ? zone[r()>.48?0:1] : r()>.48?0x4c5158:0x3d444d
       const curve=el?0:zone?.[5]??0
       const h=y-(el?1.04:wide?2.13:1.75)
       const regulation=r()<.31, wear=r()
@@ -926,7 +926,7 @@ export function signalPosts(junctions) {
   const posts=[]
   for(const {x:sx,z:sz,r,heads} of junctions) for(const h of heads) {
     const {x,z,dx,dz,reach,y,zone}=h
-    const metal=zone?zone[r()<.62?0:1]:r()<.62?0x808591:0x686f7c
+    const metal=zone?zone[r()<.62?0:1]:r()<.62?0x565c64:0x454c55
     const wear=r()
     posts.push({...h,yaw:Math.atan2(dx,dz),metal,wear,offset:h.offset??phase(sx,sz,h.along),
       light:[x-dz*reach+dx*.158,walkY+y,z+dx*reach+dz*.158]})
