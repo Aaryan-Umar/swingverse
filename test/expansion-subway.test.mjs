@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import {chooseNetwork, entrancePlacement, auditEntrances,
   ENTRANCE_FOOTPRINT, ENTRANCE_EXTENT, trainState,
   entrancesLocal, localToWorld, worldToLocal,
-  STATION_U, STATION_NAMES, PLATFORM_Y, TRACK_Y, CEILING_Y} from '../src/expansion/subway.js'
+  STATION_U, STATION_NAMES, PLATFORM_Y, TRACK_Y, CEILING_Y,
+  boardingTrain, rideLocal, trainCarSpan, trainPrompt,
+  PLATFORM_LEN} from '../src/expansion/subway.js'
 import {setUndergroundZones, undergroundAt} from '../src/expansion/subway-zones.js'
 import {geometry} from '../src/game/motion/geometry.js'
 import {body} from '../src/game/motion/body.js'
@@ -121,11 +123,12 @@ test('depth fade only claims the subway footprint below street', async () => {
 })
 
 test('trains never reach the buffer stops or end walls', async () => {
-  const {BUFFER_U,END_WALL_U,TRAIN_CAR_LEN} =
+  const {BUFFER_U,END_WALL_U,TRAIN_LEN} =
     await import('../src/expansion/subway.js')
   for (const dir of [1,-1])
     for (let t=0;t<240;t+=.25) {
-      const front = Math.abs(trainState(t,dir).u)+TRAIN_CAR_LEN/2
+      // state.u is the train centre; the front end is half a train on.
+      const front = Math.abs(trainState(t,dir).u)+TRAIN_LEN/2
       assert.ok(front<BUFFER_U-4,`front ${front} vs buffer ${BUFFER_U}`)
     }
   assert.ok(END_WALL_U>BUFFER_U)
@@ -209,4 +212,135 @@ test('all five entrances fit Sunset avenue pavements, none on road', () => {
       assert.ok(Math.abs(p.centre)<=.3,`${e.name} centre ${p.centre}`)
     }
   }
+})
+
+test('trains never teleport: centre and track are continuous all cycle', () => {
+  // The old timetable jumped from the terminus to a siding 55 m past
+  // it, then to the other end of the line; the ride guard read that
+  // as a respawn and stranded the rider on the tracks. Sample two
+  // full cycles finely: no step may exceed what the speed allows.
+  for (const dir of [1,-1]) {
+    let prev = trainState(0,dir)
+    for (let t=.1;t<=220;t+=.1) {
+      const st = trainState(t,dir)
+      assert.ok(Math.abs(st.u-prev.u)<2,
+        `dir ${dir} t ${t.toFixed(1)} u ${prev.u} -> ${st.u}`)
+      assert.ok(Math.abs(st.trackV-prev.trackV)<.2,
+        `dir ${dir} t ${t.toFixed(1)} track ${prev.trackV} -> ${st.trackV}`)
+      if (st.doors) {
+        // Stopped centred on the station, every car alongside the
+        // platform — rear car included.
+        assert.equal(st.u,STATION_U[st.station])
+        const span = trainCarSpan(st)
+        assert.ok(span.min>=st.u-PLATFORM_LEN/2&&span.max<=st.u+PLATFORM_LEN/2,
+          `span ${span.min}..${span.max} vs platform at ${st.u}`)
+      }
+      prev = st
+    }
+  }
+})
+
+test('rider stays aboard through the terminus turnaround', () => {
+  // Board the rear car at Harbor, eastbound; ride past Foundry's
+  // terminus dwell, through the crossover, and back to Summit.
+  const ride = boardingTrain({u:STATION_U[0]-30,v:-6.4},PLATFORM_Y,
+    [{state:trainState(1,1),dir:1}])
+  assert.ok(ride,'rear car boards from the platform')
+  let prev = rideLocal(ride,trainState(42,1))
+  assert.equal(prev.station,2); assert.equal(prev.terminus,true)
+  for (let t=42.1;t<=82;t+=.1) {
+    const at = rideLocal(ride,trainState(t,1))
+    assert.ok(Math.hypot(at.u-prev.u,at.v-prev.v)<2,
+      `rider jump at t ${t.toFixed(1)}: ${prev.u},${prev.v} -> ${at.u},${at.v}`)
+    prev = at
+  }
+  // Doors reopen at Foundry on the opposite platform after crossing.
+  const reopened = rideLocal(ride,trainState(56,1))
+  assert.equal(reopened.doors,true); assert.equal(reopened.station,2)
+  assert.equal(reopened.platformV,6.4,'exit onto the opposite platform')
+  assert.ok(Math.abs(reopened.exitU-STATION_U[2])<=PLATFORM_LEN/2-4)
+  // Then westbound, next stop Summit, exit beside the rear car there.
+  assert.match(trainPrompt({ride,state:trainState(51,1),nearest:'Foundry'}),
+    /Turning around at Foundry · Next stop: Foundry \(opposite platform\)/)
+  assert.match(trainPrompt({ride,state:trainState(68,1),nearest:'Foundry'}),
+    /Riding toward Harbor · Next stop: Summit Central/)
+  const summit = rideLocal(ride,trainState(77,1))
+  assert.equal(summit.doors,true); assert.equal(summit.station,1)
+  assert.ok(Math.abs(summit.exitU-STATION_U[1])<PLATFORM_LEN/2)
+})
+
+test('boarding and exit stay on the platform, rear car included', () => {
+  // Even if a train stopped with cars past the platform end, only
+  // the overlap boards, and the exit is clamped back onto it.
+  const skewed = {u:40,speed:0,doors:true,at:1,station:1,next:2,
+    dir:1,trackV:-3.2,terminus:false,turning:false}
+  assert.equal(boardingTrain({u:55,v:-6.4},PLATFORM_Y,
+    [{state:skewed,dir:1}]),null,'past the platform end does not board')
+  assert.ok(boardingTrain({u:47,v:-6.4},PLATFORM_Y,
+    [{state:skewed,dir:1}]),'platform overlap boards')
+  const at = rideLocal({dir:1,offset:60,trackV:-3.2},skewed)
+  assert.ok(at.exitU<=PLATFORM_LEN/2-4,`exit ${at.exitU} on the platform`)
+})
+
+test('prompt names the actual station, not the nearest centre', () => {
+  // In the last metres before Summit the centre is already past it;
+  // the next stop is still Summit until the doors open there.
+  const ride = boardingTrain({u:STATION_U[0]-10,v:-6.4},PLATFORM_Y,
+    [{state:trainState(1,1),dir:1}])
+  assert.match(trainPrompt({ride,state:trainState(20.5,1),nearest:'Summit Central'}),
+    /Next stop: Summit Central/)
+  // A boardable terminus train names its own station (however wrong
+  // the nearest-centre label is) and the direction it turns for,
+  // never "toward" the terminus it is already at.
+  const terminus = boardingTrain({u:STATION_U[2],v:-6.4},PLATFORM_Y,
+    [{state:trainState(43,1),dir:1}])
+  assert.ok(terminus,'terminus train can be boarded for the return trip')
+  const prompt = trainPrompt({boardable:terminus,nearest:'Harbor'})
+  assert.match(prompt,/Train stopped at Foundry/)
+  assert.match(prompt,/Terminus — turns around for Harbor/)
+  assert.doesNotMatch(prompt,/toward Foundry/)
+  assert.match(trainPrompt({boardable:ride,nearest:'Foundry'}),
+    /Train stopped at Harbor · Press Jump \(Space\) to BOARD · toward Foundry · Next stop: Summit Central/)
+})
+
+test('detailed interior wears only the boarded/ridden car', async () => {
+  const {trainInteriorPlacement,TRAIN_CARS,TRAIN_CAR_LEN} =
+    await import('../src/expansion/subway.js')
+  const trains = [1,-1].map(dir => ({dir,state:trainState(1,dir)}))
+  // Nobody boarding or riding: no car wears it (passing trains keep
+  // the Dekogon interior, the 32k shell is never fleet-instanced).
+  assert.equal(trainInteriorPlacement({trains,local:{u:0,v:-6.4}}),null)
+  // Boarding at the rear car of the eastbound train at Harbor.
+  const boardable = boardingTrain({u:STATION_U[0]-30,v:-6.4},
+    PLATFORM_Y,trains)
+  assert.ok(boardable)
+  const at = trainInteriorPlacement(
+    {boardable,trains,local:{u:STATION_U[0]-30,v:-6.4}})
+  assert.equal(at.train,1)
+  assert.equal(at.car,TRAIN_CARS-1,'rear car')
+  assert.ok(Math.abs(at.u-(STATION_U[0]-1.5*TRAIN_CAR_LEN))<.01)
+  assert.equal(at.v,-3.2)
+  // Riding: the shell stays on the rider's car through the
+  // terminus crossover onto the other track.
+  const ride = boardable
+  for (const t of [10,25,43,51,56,68,77]) {
+    const state = trainState(t,1)
+    const p = trainInteriorPlacement(
+      {ride,trains:[{dir:1,state},{dir:-1,state:trainState(t,-1)}]})
+    assert.ok(p,`placement at t=${t}`)
+    assert.ok(Math.abs((state.u+ride.offset)-p.u)<=TRAIN_CAR_LEN/2,
+      `rider inside the detailed car at t=${t}`)
+    assert.equal(p.v,state.trackV)
+  }
+  // The lazy chunk stays inside its perf budget.
+  const {TRAIN_INTERIOR_STATS} =
+    await import('../src/expansion/train-interior-assets.js')
+  assert.ok(TRAIN_INTERIOR_STATS.interiorTris+
+    TRAIN_INTERIOR_STATS.doorTris<=34000,
+    `interior ${TRAIN_INTERIOR_STATS.interiorTris} tris`)
+  assert.ok(TRAIN_INTERIOR_STATS.bytes<900_000,
+    `chunk ${TRAIN_INTERIOR_STATS.bytes} bytes`)
+  for (const kind of ['sliceBench','sliceWetSign','sliceCone',
+      'sliceTrashcan'])
+    assert.ok(TRAIN_INTERIOR_STATS.sliceTris[kind]>0,`${kind} shipped`)
 })

@@ -32,6 +32,61 @@ test('freeze capture is inert with Dev mode off, simulated hitch reports when on
   assert.match(freezeReport({}),/none captured yet/)
 })
 
+test('freeze capture takes buffered long tasks and stop disables it',()=>{
+  let callback,observed,disconnected=false
+  class FakeObserver{
+    constructor(fn){callback=fn}
+    observe(options){observed=options}
+    disconnect(){disconnected=true}
+  }
+  const cap=createFreezeCapture({enabled:true,Observer:FakeObserver,city:'Sunset City'})
+  // Buffered: tasks from before Dev mode was switched on are delivered
+  // too, each stamped with when it happened.
+  assert.deepEqual(observed,{type:'longtask',buffered:true})
+  callback({getEntries:()=>[
+    {duration:30,startTime:1000},
+    {duration:420,startTime:12345,attribution:[{name:'script'}]}
+  ]})
+  assert.equal(cap.counts.longTasks,1,'only the long one')
+  assert.match(cap.report(),/420 ms · script · at \+12\.3s/)
+  assert.equal(cap.enabled,true)
+  cap.stop()
+  assert.equal(disconnected,true)
+  assert.equal(cap.enabled,false)
+  // A held reference records nothing after stop: no frames, no simulated
+  // hitch, and a queued observer callback is ignored. The report of what
+  // was captured stays readable.
+  assert.equal(cap.frame({ms:300}),false)
+  assert.equal(cap.simulate(300),false)
+  callback({getEntries:()=>[{duration:500,startTime:20000}]})
+  assert.deepEqual(cap.counts,{frames:0,hitches:0,longTasks:1})
+  assert.match(cap.report(),/420 ms/)
+  cap.stop()
+})
+
+test('freeze capture falls back where buffered longtask is refused',()=>{
+  const seen=[]
+  class PickyObserver{
+    constructor(){}
+    observe(options){
+      seen.push(options)
+      if(options.buffered)throw new Error('no buffered')
+    }
+    disconnect(){}
+  }
+  const cap=createFreezeCapture({enabled:true,Observer:PickyObserver})
+  assert.deepEqual(seen,[{type:'longtask',buffered:true},{entryTypes:['longtask']}])
+  cap.stop()
+  class NoLongTask{
+    constructor(){}
+    observe(){throw new Error('unsupported')}
+    disconnect(){}
+  }
+  const bare=createFreezeCapture({enabled:true,Observer:NoLongTask})
+  assert.equal(bare.simulate(200),true,'frames still capture without longtask support')
+  bare.stop()
+})
+
 test('trains can be boarded at a platform, ridden, and exited at another stop',()=>{
   const atHarbor=trainState(1,1)
   assert.equal(atHarbor.doors,true); assert.equal(atHarbor.u,STATION_U[0])
@@ -73,7 +128,7 @@ test('train prompt says board, exit and the actual next stop',()=>{
   assert.match(trainPrompt({ride,state:atFoundry,nearest:'Foundry'}),
     /Doors open at Foundry · Press Jump \(Space\) to EXIT · Terminus/)
   // The other direction names its own next stop and destination.
-  const west=trainState(42,-1) // between Foundry and Summit, westbound
+  const west=trainState(13,-1) // between Foundry and Summit, westbound
   assert.match(trainPrompt({ride:{...ride,dir:-1},state:west,nearest:'Foundry'}),
     /Riding toward Harbor · Next stop: Summit Central/)
   assert.match(trainPrompt({nearest:'Summit Central'}),

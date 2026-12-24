@@ -22,6 +22,11 @@ export function earned(best) {
   return won
 }
 export const open = (set,won) => !set.unlock || won.has(set.unlock)
+// The visible V2 successor of a dev-only set: each original suit moves
+// to its own rebuild; the FFH A-Q variants (and Far From Home) to FFH V2.
+const successors = {homecoming:'homecomingv2',upgraded:'ffhv2',across:'acrossv2',
+  iron:'ironv2',classic:'classicv2',symbiote:'symbiotev2'}
+export const v2Successor = id => outfit(successors[id] ?? 'ffhv2')
 
 // The stored record, made safe: known ids or none, and known unlocks.
 export function parse(text) {
@@ -61,14 +66,18 @@ export function closet({store = browser, best = ()=>null, devMode = ()=>false} =
   let who = person(saved.person) || fallback
   // Each person has an outfit of their own, worn until the player picks one;
   // a picked outfit then stays on whoever plays.
-  const own = p => { const set = outfit(p.outfit); return set && open(set,won) ? set : dusk }
+  const own = p => {
+    let set = outfit(p.outfit)
+    if (set?.dev && !devMode()) set = v2Successor(set.id)
+    return set && open(set,won) ? set : dusk
+  }
   let worn = outfit(saved.outfit)
   let picked = !!worn && open(worn,won)
   if (!picked) worn = own(who)
-  // A hidden A-Q test variant cannot remain the clean player's worn suit:
-  // move to its V2 successor. Turning Dev Mode on makes A-Q selectable again.
+  // A hidden dev-only suit cannot remain the clean player's worn suit:
+  // move to its own V2 successor. Turning Dev Mode on makes it selectable again.
   let migrated=false
-  if (worn.dev && !devMode()) { worn=outfit('ffhv2'); picked=true; migrated=true }
+  if (worn.dev && !devMode()) { worn=v2Successor(worn.id); picked=true; migrated=true }
   // The default person is not written down, so a record from before people
   // stays the same; anyone else picked (Rook included) is, so they stick.
   // Nor is an outfit or a rope color nobody picked.

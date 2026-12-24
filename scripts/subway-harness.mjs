@@ -78,9 +78,41 @@ function advance(seconds) {
   }
 }
 window.harness = {subway,net,renderer,scene,
-  async ready() { subway.loadAssets(); await subway.assetsReady
+  async ready() { subway.loadAssets(); subway.loadTrainInterior()
+    subway.loadMetroSlices()
+    await Promise.all([subway.assetsReady,subway.interiorReady,
+      subway.metroReady])
     return {state:subway.assetState,stats:subway.assetStats,
-      merge:subway.mergeStats,net} },
+      merge:subway.mergeStats,net,
+      interiorState:subway.interiorState,
+      interiorStats:subway.interiorStats,
+      metroState:subway.metroState,metroStats:subway.metroStats,
+      metro:Object.fromEntries(Object.entries(subway.metroPlacements)
+        .map(([k,v]) => [k,v.length])),
+      slices:Object.fromEntries(Object.entries(subway.slicePlacements)
+        .map(([k,v]) => [k,v.length]))} },
+  boardAtSummit() {
+    // Wait for a dwelling train at Summit, stand beside a middle
+    // car, board with Jump, and report where the detailed interior
+    // landed. The rider stays pinned, so the interior shots that
+    // follow use the returned car centre as playerAt.
+    for (let i=0;i<600;i++) {
+      const t = subway.trains.find(t => t.state.doors && t.state.u===0)
+      if (t) {
+        const v = Math.sign(t.state.trackV)*6.4
+        stepTo(-8,v,PLATFORM_Y,.1)
+        if (subway.boardable) {
+          subway.step(1/60,player,null,{jumpDown:true})
+          stepTo(-8,t.state.trackV,PLATFORM_Y,.1)
+          return {dir:t.state.dir,trackV:t.state.trackV,
+            ride:subway.ride,placement:subway.interiorPlacement,
+            visible:subway.interiorVisible}
+        }
+      }
+      advance(.25)
+    }
+    return null
+  },
   trainAtSummit() {
     stepTo(-16,7.6,PLATFORM_Y,.2)
     for (let i=0;i<400;i++) {
@@ -90,9 +122,9 @@ window.harness = {subway,net,renderer,scene,
     }
     return 1
   },
-  shot({cam,look,playerAt,advanceBy=0}) {
+  shot({cam,look,playerAt,advanceBy=0,seconds=1.6}) {
     if (advanceBy) advance(advanceBy)
-    stepTo(playerAt[0],playerAt[1],playerAt[2])
+    stepTo(playerAt[0],playerAt[1],playerAt[2],seconds)
     camera.position.fromArray(W(cam[0],cam[1],cam[2]))
     camera.lookAt(...W(look[0],look[1],look[2]))
     renderer.render(scene,camera)
@@ -163,6 +195,24 @@ try {
     playerAt:[-16,side,P]})
   await shot('h-train-front',{cam:[26,side,P+1.65],
     look:[0,dir>0?-3.2:3.2,P+1.4],playerAt:[24,side,P]})
+  await shot('h-platform-slices',{cam:[-45,6.9,P+1.65],
+    look:[-38.5,9.5,P+.55],playerAt:[-42,7.6,P]})
+  const boarded = await page.evaluate(()=>window.harness.boardAtSummit())
+  console.log('boarded',JSON.stringify(boarded))
+  if (boarded?.placement) {
+    const {u:carU,v:trackV,dir} = boarded.placement
+    await shot('h-train-interior',{cam:[carU-dir*6.3,trackV,P+1.62],
+      look:[carU+dir*7.5,trackV,P+1.2],playerAt:[carU,trackV,P],
+      seconds:.3})
+    await shot('h-train-interior-door',
+      {cam:[carU+dir*2.6,trackV,P+1.6],
+       look:[carU-dir*.5,trackV+Math.sign(trackV)*1.5,P+1.25],
+       playerAt:[carU,trackV,P],seconds:.3})
+    await shot('h-train-interior-bench',
+      {cam:[carU-dir*3.4,trackV,P+1.55],
+       look:[carU+dir*2,trackV-Math.sign(trackV)*1.3,P+.55],
+       playerAt:[carU,trackV,P],seconds:.3})
+  }
   await shot('h-surface',{cam:[7,53,-16.6],look:[0,38,-19],
     playerAt:[1,50,-19.05]})
   await shot('h-surface-close',{cam:[4.5,46.5,-17.2],look:[0,37,-19.2],

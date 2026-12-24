@@ -28,7 +28,7 @@ import {vitals,refusal,family} from './vitals.js'
 import {installErrorReporting} from './error-report.js'
 import {leaderboard,ownBest,player,follow} from './game/routes/board.js'
 import {savedBest} from './game/routes.js'
-import {closet} from './game/closet.js'
+import {closet,v2Successor} from './game/closet.js'
 import {webs,swatch} from './game/fiber/webs.js'
 import {racePanel} from './game/routes/panel.js'
 import {usernameSection} from './game/routes/username.js'
@@ -86,9 +86,19 @@ let opening=false,lived=false,started=false,ending=()=>({})
 // timeline as the graphics are lost (gfx:lost), with what the crowd drew.
 let holding=()=>null
 // A paint yield: resolving inside rAF continues before the browser paints,
-// so progress set just before a chunk would never be seen. Two frames (or
-// scheduler.yield where present) let the loading screen actually update.
-const later=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))
+// so progress set just before a chunk would never be seen. Two frames let
+// the loading screen actually update. But rAF never fires in a hidden tab,
+// so a load started (or left) in the background would hang on the first
+// yield forever: hidden, there is no paint to wait for and a timer yields
+// instead; visible, a timeout still rescues a page whose frames have
+// stalled (occluded, throttled) so loading always makes progress.
+const later=()=>new Promise(resolve=>{
+  if(document.hidden)return setTimeout(resolve,0)
+  let settled=false
+  const finish=()=>{if(!settled){settled=true;clearTimeout(timer);resolve()}}
+  const timer=setTimeout(finish,200)
+  requestAnimationFrame(()=>requestAnimationFrame(finish))
+})
 // How long the way to a spot picked on the big map waits at most for the
 // city there to arrive, in seconds, as the way to a course's start does.
 const TRIP=14
@@ -111,10 +121,16 @@ if(early?.drawn)report?.early(early.on?'on':'off')
 const islandModule=island?import('./island/index.js').then(m=>{if(early.on)m.hire(low);return m}):null
 const builder=island?islandModule.then(m=>m.island):import('./world.js').then(m=>m.city)
 
+// The percentage is whole numbers, but the dial moves by the raw share:
+// late loading advances in steps of a tenth of a percent or so, and a
+// dial quantised to the percentage would sit still for several of them.
+// Neither ever goes backwards.
+let shown=0
 function progress(value){
-  const v=Math.max(Number(dial.getAttribute('aria-valuenow')),Math.round(value*100))
+  shown=Math.max(shown,Math.min(1,value))
+  const v=Math.round(shown*100)
   dial.setAttribute('aria-valuenow',v)
-  dial.style.setProperty('--fraction',v/100)
+  dial.style.setProperty('--fraction',shown)
   percent.textContent=v+'%'
 }
 // What the loading is at, in words, on its own line under the percentage,
@@ -203,9 +219,9 @@ screen.querySelector('button').onclick=()=>location.reload()
 // Someone other than Rook: their model and their module, fetched together,
 // once. Without them, for any reason, Rook plays.
 const arrivals=new Map()
-function join(who){
+function join(who,onProgress){
   if(!who.look)return Promise.resolve(null)
-  if(!arrivals.has(who.id))arrivals.set(who.id,Promise.all([who.base?Promise.resolve(null):person(who.id),who.look()])
+  if(!arrivals.has(who.id))arrivals.set(who.id,Promise.all([who.base?Promise.resolve(null):person(who.id,onProgress),who.look()])
     .then(([asset,look])=>({id:who.id,asset,look})).catch(()=>{
       arrivals.delete(who.id)
       return null
@@ -297,7 +313,13 @@ function realtime(ctx,game,wardrobe){
       expansionSettings.toggleDevMode()
       setFreezeCapture()
       game.actor.setExpressiveLenses?.(expansionSettings.devMode)
-      if(!expansionSettings.devMode&&wardrobe.worn.dev){wardrobe.choose('ffhv2');game.actor.wear(wardrobe.worn);refresh=true}
+      // Dev off: a worn or merely previewed dev-only suit moves to its
+      // own V2 successor, so neither stays on the figure hidden.
+      if(!expansionSettings.devMode&&(wardrobe.worn.dev||previewSet?.dev)){
+        if(wardrobe.worn.dev)wardrobe.choose(v2Successor(wardrobe.worn.id).id)
+        if(previewSet?.dev)previewSet=v2Successor(previewSet.id)
+        game.actor.wear(previewSet||wardrobe.worn);refresh=true
+      }
       character.paint();sync()
     },
     async copyFreezeReport(){
@@ -993,7 +1015,14 @@ async function start(){
   // Who this browser plays, their outfit and rope color, read before loading:
   // anyone but Rook brings a model of their own.
   const wardrobe=closet({best:fastest,devMode:()=>expansionSettings.devMode})
-  const joining=join(wardrobe.person)
+  // The character's own download share (person() reports the pack's bytes
+  // as 0 to .71, delivery.js), kept for the loading bar's last slice
+  // below: it usually finishes behind the city, but when it does not the
+  // bar can show its real progress instead of sitting at 87%.
+  let joinShare=0,joined=false
+  const joining=join(wardrobe.person,n=>{
+    joinShare=Math.max(joinShare,Math.min(1,n/.71))
+  }).then(first=>{joined=true;return first})
   let downloaded=0,built=0,loadError
   const loading=load(n=>{
     downloaded=.2*n
@@ -1139,15 +1168,29 @@ async function start(){
   stage('Loading character…')
   progress(.87);await later()
   mark=perf.now()
+  // The character gets the 87–88% slice: its download share when it has
+  // one, otherwise a slow creep that never claims the whole slice (the
+  // module fetch and model parse report nothing). Either way the bar
+  // moves while this waits, instead of dwelling at 87%.
+  const joinWait=performance.now()
+  while(!joined){
+    const creep=1-Math.exp(-(performance.now()-joinWait)/6000)
+    progress(.87+.01*Math.max(joinShare,creep*.99))
+    await Promise.race([joining,new Promise(resolve=>setTimeout(resolve,150))])
+  }
   const first=await joining
   if(!first&&wardrobe.person.look)wardrobe.cast('rook')
   // Staged construction: every system yields to paint and advances the
   // bar, instead of player+expansion+prime running as one task at 87%.
+  // Play and the shader prime tick about 45 times between them, so the
+  // 88–94.5% band is spread over 45 steps: the old .0032 a step hit the
+  // cap at step 24 and the percentage sat at 95% for the second half.
   let loadStep=0
+  const loadShare=()=>Math.min(.945,.88+loadStep*(.065/45))
   const loadTick=async name=>{
     loadStep++
-    progress(Math.min(.945,.87+loadStep*.0032))
-    stage(name.startsWith('interior:')?`Building explorable interiors · ${name.slice(9)}…`:
+    progress(loadShare())
+    stage(name.startsWith('interior:')?`Opening landmark interior · ${name.slice(9)}…`:
       name.startsWith('subway:station:')?`Building subway · ${name.slice(15)} station…`:
       name.startsWith('subway')?'Building subway…':
       name.startsWith('helicopter')?'Launching helicopters…':
@@ -1155,7 +1198,10 @@ async function start(){
     await later()
   }
   const game=await play(ctx,asset,first,loadTick)
-  progress(.932);stage('Dressing character…');await later()
+  // No jump ahead here or before the prime: a milestone past where the
+  // ticks have reached would hold the percentage still while they catch
+  // up, which is the saturation loadShare's spread exists to avoid.
+  progress(loadShare());stage('Dressing character…');await later()
   // The outfit and rope color this browser chose, on before the first frame.
   game.actor.wear(wardrobe.worn)
   game.web(wardrobe.web)
@@ -1163,7 +1209,7 @@ async function start(){
   if(!proof)game.summit()
   report?.phase('draws')
   await ctx.step('programs')
-  progress(.94);stage('Compiling shaders…');await later()
+  progress(loadShare());stage('Compiling shaders…');await later()
   if(ctx.primeAsync)await ctx.primeAsync(loadTick)
   else ctx.prime()
   progress(.945);stage('Preparing first frame…');await later()

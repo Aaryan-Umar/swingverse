@@ -36,13 +36,13 @@ export const WATER_Y = -22.2
 export const SUNSET_LANDMARKS = [
   {id:'liberty',     name:'Statue of Liberty',   x:-660, z:-460,  yaw:.35, h:93,  detail:900},
   {id:'one-wtc',     name:'One World Trade Center', x:-760, z:-1000, yaw:0, h:541, detail:1100},
-  {id:'nypl',        name:'Public library',      x:-430, z:-745,  yaw:0,   h:30,  detail:650},
+  {id:'nypl',        name:'New York Public Library', explorable:true,      x:-430, z:-745,  yaw:0,   h:30,  detail:650},
   {id:'brownstones', name:'Brownstone row',      x:-545, z:-745,  yaw:0,   h:18,  detail:550},
-  {id:'flatiron',    name:'Flatiron Building',   x:-170, z:-855,  yaw:0,   h:87,  detail:800},
-  {id:'grand-central', name:'Grand Central',     x:175,  z:-750,  yaw:0,   h:48,  detail:700},
+  {id:'flatiron',    name:'Flatiron Building',   explorable:true, x:-170, z:-855,  yaw:0,   h:87,  detail:800},
+  {id:'grand-central', name:'Grand Central Terminal', explorable:true, x:175,  z:-750,  yaw:0,   h:48,  detail:700},
   {id:'brownstones-e', name:'Brownstone row east', x:335, z:-745, yaw:0,   h:18,  detail:550},
-  {id:'empire-state', name:'Empire State Building', x:575, z:-1200, yaw:0, h:443, detail:1200},
-  {id:'chrysler',    name:'Chrysler Building',   x:1000,  z:-1230, yaw:0,   h:319, detail:1100},
+  {id:'empire-state', name:'Empire State Building', explorable:true, x:575, z:-1200, yaw:0, h:443, detail:1200},
+  {id:'chrysler',    name:'Chrysler Building',   explorable:true, x:1000,  z:-1230, yaw:0,   h:319, detail:1100},
 ]
 
 // Manhattan already has every one of these modelled in place (see the

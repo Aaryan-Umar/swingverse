@@ -11,6 +11,7 @@
 // original CSS/SVG swatches.
 import './outfits.css'
 import { css } from '../../player/wardrobe.js'
+import { v2Successor } from '../closet.js'
 
 const spider = colour =>
   `<svg class="spider" viewBox="0 0 100 100" aria-hidden="true" style="color:${colour}">`+
@@ -271,6 +272,17 @@ export function outfitPanel({wardrobe, name = null}) {
       lines.innerHTML = webMarkup(wardrobe.webs,wardrobe.web.id)
       if (focused?.outfit) node.querySelector(`[data-outfit="${focused.outfit}"]`)?.focus({preventScroll:true})
       else if (focused?.person) node.querySelector(`[data-person="${focused.person}"]`)?.focus({preventScroll:true})
+    }
+    // Dev Mode off can hide the highlighted set from under the panel:
+    // move the selection to its V2 successor (previewing it while open,
+    // and restoring focus the redraw dropped) rather than leaving a
+    // stale dev-only selection with no card.
+    if (selected.kind === 'outfit' && selected.id && !entryOf(selected.id)) {
+      const next = v2Successor(selected.id).id
+      if (open_) {
+        select('outfit',next)
+        if (tab === 'outfits' && !node.contains(document.activeElement)) focusSelected()
+      } else selected = {kind:'outfit',id:next}
     }
     // The equipped check follows the worn outfit at once, suit or jacket:
     // exactly one card carries it.

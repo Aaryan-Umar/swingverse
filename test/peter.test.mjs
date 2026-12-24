@@ -12,7 +12,7 @@ test('Peter Parker is selectable like the others, on his own person pack', () =>
   assert.ok(peter)
   assert.equal(peter.name, 'Peter Parker')
   assert.equal(peter.base, undefined, 'no base rig: his person pack is built')
-  assert.equal(peter.outfit, 'classic')
+  assert.equal(peter.outfit, 'classicv2')
   assert.equal(people[0].id, 'rook')
   assert.ok(recordLooks.person.includes('peter'))
   assert.deepEqual(recordLooks.person, people.map(p=>p.id),
@@ -20,7 +20,8 @@ test('Peter Parker is selectable like the others, on his own person pack', () =>
   const set = outfit(peter.outfit)
   assert.ok(set)
   assert.equal(set.jacket, 0xc1272d)
-  assert.equal(set.lining, 0x24408e)
+  assert.equal(set.lining, 0x1d4e6e)
+  assert.ok(!set.dev, 'his own outfit is not dev-hidden')
   assert.ok(!set.unlock, 'his own outfit is open from the start')
   assert.match(peter.picture, /peter\.svg/)
 })

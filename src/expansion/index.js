@@ -8,7 +8,7 @@ import {createParkour} from './parkour.js'
 import {createInteriors} from './interiors.js'
 import {createSubway} from './subway.js'
 import {createLandmarks,SUNSET_LANDMARKS} from './landmarks.js'
-import {setMapPlaces} from '../map-places.js'
+import {setMapPlaces, STREET_Y} from '../map-places.js'
 
 // Free-roam expansion systems that sit beside the motor rather than inside
 // it: health/damage/death, the helicopter, weather, day/night,
@@ -33,17 +33,20 @@ export async function createExpansion(ctx,{motor,routes,respawn,summit,tick=asyn
     hurt:(amount,kind) => hurt(amount,kind),kill:kind => kill(kind)})
   await tick('subway')
   const landmarks = createLandmarks(ctx,{motor}); await tick('landmarks')
-  // Mark explorable buildings (at their street lift) and subway
+  // Mark explorable landmarks (at their street doors) and subway
   // entrances on the minimap and big map, so they are easy to travel
   // to; the atlas pick-to-travel does the moving.
   const places = [
-    ...interiors.buildings.map(b => ({name:b.type+' · ground + upper',kind:'building',
-      x:b.street.x,y:0,z:b.street.z})),
+    ...interiors.buildings.map(b => ({name:b.name+' · '+b.room,kind:'building',
+      x:b.street.x,y:b.street.y ?? STREET_Y,z:b.street.z,
+      door:b.entry?.streetDoor,entry:b.entry})),
     ...subway.entrances.map(e => ({
       name:e.kind === 'station' ? e.name+' station · ride trains' : 'Emergency exit',
-      kind:e.kind === 'station' ? 'subway' : 'exit',x:e.x,y:-19.05,z:e.z})),
-    ...(ctx.island ? [] : SUNSET_LANDMARKS.map(l => ({
-      name:l.name,kind:'landmark',x:l.x,y:0,z:l.z})))
+      kind:e.kind === 'station' ? 'subway' : 'exit',x:e.x,y:STREET_Y+.15,z:e.z})),
+    // The five explorable landmarks are marked above at their street
+    // doors; the rest of the skyline keeps its landmark markers.
+    ...(ctx.island ? [] : SUNSET_LANDMARKS.filter(l => !l.explorable).map(l => ({
+      name:l.name,kind:'landmark',x:l.x,y:STREET_Y,z:l.z})))
   ]
   setMapPlaces(places)
   let lastInput = {}

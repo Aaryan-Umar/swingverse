@@ -637,7 +637,7 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
       }
     }
     // Legend, bottom centre clear of the scale bar.
-    const label = '◆ explorable building    ● subway station    ◆ landmark — pick a marker to travel'
+    const label = '◆ explorable landmark    ● subway station    ◆ landmark — pick a marker to travel'
     c.font = "700 12px Barlow,sans-serif"
     const w = c.measureText(label).width+24
     const x = size[0]/2-w/2, y = size[1]-34

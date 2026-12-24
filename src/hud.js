@@ -42,46 +42,31 @@ export function createHud(quality,renderer,governor){
 }
 
 // ---- entry guidance: prompt chip, first-time toast, map legend ----
-// Pure wording, so tests can pin it: state is {kind, name} from the
-// interiors guide (streetDoor / pavilion / door / hatch / lift /
-// inside / near), or null when nothing should show.
+// Pure wording, so tests can pin it: state is {kind, name, room}
+// from the landmark interiors guide (streetDoor / inside / exit /
+// near), or null when nothing should show.
 export function entryPrompt(state) {
   if (!state?.kind) return null
-  const name = state.name ?? 'this building'
-  // Distance in 5 m buckets so the chip text (and DOM paint) only
-  // changes a few times on approach, not every frame.
+  const name = state.name ?? 'this landmark'
+  const room = state.room ? ` — ${state.room}` : ''
   const away = Number.isFinite(state.dist) && state.dist > 6
     ? ` · ${Math.round(state.dist / 5) * 5} m` : ''
   switch (state.kind) {
     case 'streetDoor':
-      return `Enter via the glowing door — ${name} ground floor, lobby and lift inside${away}`
-    case 'ground':
-      return `${name} ground floor — explore the lobby and room; stairs and lift are at the south-west core`
-    case 'groundLift':
-      return `${name} lift — jump to ride up to the upper floor`
-    case 'pavilion':
-      return `${name} ground floor — stairs and lift are at the south-west core`
-    case 'door':
-      return `Enter via the glowing door — ${name} (or drop through the roof hatch)${away}`
-    case 'hatch':
-      return `Roof hatch — drop in to enter ${name}; the stairs inside lead back up`
-    case 'lift':
-      return `${name} lift — jump to ride down to the ground floor`
+      return `Enter ${name}${room} — walk through the glowing street door${away}`
     case 'inside':
-      return `Inside ${name} — exit via the glowing south door, the lift cab ` +
-        '(SW corner, jump to ride down to the ground floor), or the east stairs to the roof hatch'
+      return `Inside ${name}${room} — leave through the glowing doorway at the south end`
+    case 'exit':
+      return `Walk through the doorway to leave ${name} for the sidewalk`
     case 'near':
-      return `${name} is explorable — follow the glowing door / roof hatch${away}`
+      return `${name} is explorable${room} — follow the glowing street door${away}`
     default: return null
   }
 }
 export const ENTRY_TOAST =
-  'Explorable buildings: follow the glowing door. At street level, walk ' +
-  'into its ground floor, explore the lobby, then jump at the lift/stairs to ride up; on the roof, use the glowing ' +
-  'door, drop through the roof hatch, or swing through a window fast ' +
-  'enough to break it. Inside, jump in the lift cab to leave.'
-const TOAST_KEY = 'swing-entry-guide-seen'
-
+  'Explorable landmarks: Grand Central, the NYPL Rose Reading Room and the ' +
+  'Empire State, Chrysler and Flatiron lobbies are open — walk through the ' +
+  'glowing street door at ground level to go inside, and back out the same way.'
 // DOM side. One chip reused for prompt/toast (toast wins while it
 // shows), plus a legend chip shown while the big map is open. All
 // pointer-events none; text only changes when the wording does.

@@ -711,10 +711,24 @@ test('Dev mode hides FFH A-Q and the original suits; V2 is visible and worn migr
     [...suits.map(o=>o.id),...variants.map(o=>o.id)])
   assert.equal(c.choose('ffhq').set.id,'ffhq')
   assert.equal(c.choose('iron').set.id,'iron','originals wearable in Dev Mode')
-  // A stored worn original migrates to the visible V2 set on load.
-  const migrated=closet({store:storage({[closetKey]:JSON.stringify({outfit:'iron'})})})
-  assert.equal(migrated.worn.id,'ffhv2')
-  assert(!migrated.worn.dev)
+  // A stored worn original migrates to its own V2 successor on load.
+  for(const [from,to] of [['homecoming','homecomingv2'],['upgraded','ffhv2'],
+    ['across','acrossv2'],['iron','ironv2'],['classic','classicv2'],['symbiote','symbiotev2']]){
+    const migrated=closet({store:storage({[closetKey]:JSON.stringify({outfit:from})})})
+    assert.equal(migrated.worn.id,to,from+' migrates to '+to)
+    assert(!migrated.worn.dev)
+  }
+  // Peter's own outfit is the visible Classic V2, worn unpicked on cast.
+  const cast=closet({store:storage()})
+  cast.cast('peter')
+  assert.equal(cast.worn.id,'classicv2')
+  // Dev off in main migrates worn and previewed suits per-suit, and the
+  // customizer moves a stale dev-only selection to its successor.
+  const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8')
+  assert.match(main,/wardrobe\.choose\(v2Successor\(wardrobe\.worn\.id\)\.id\)/)
+  assert.match(main,/previewSet\?\.dev\)previewSet=v2Successor\(previewSet\.id\)/)
+  const panel=readFileSync(new URL('../src/game/input/outfits.js',import.meta.url),'utf8')
+  assert.match(panel,/!entryOf\(selected\.id\)[\s\S]*?v2Successor\(selected\.id\)/)
 })
 
 test('Black Symbiote reference spider/rim/lenses and Iron Spider V2 gold',()=>{

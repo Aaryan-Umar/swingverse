@@ -16,7 +16,7 @@ export const people = [
   {id:'spidermiles', picture:new URL('../../../art/people/spidermiles.svg',import.meta.url).href, name:'Spidermiles', outfit:'miles', look:()=>import('./spidermiles.js').then(m=>m.look)},
   // Peter is built by scripts/person.py too (scripts/people/peter.json):
   // MakeHuman body with an ICT FaceKit head on the player's skeleton.
-  {id:'peter', picture:new URL('../../../art/people/peter.svg',import.meta.url).href, name:'Peter Parker', outfit:'classic', look:()=>import('./peter.js').then(m=>m.look)},
+  {id:'peter', picture:new URL('../../../art/people/peter.svg',import.meta.url).href, name:'Peter Parker', outfit:'classicv2', look:()=>import('./peter.js').then(m=>m.look)},
 ]
 export const rook = people[0]
 export const person = id => people.find(p => p.id === id)

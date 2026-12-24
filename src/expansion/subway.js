@@ -44,6 +44,20 @@ import {setUndergroundZones} from './subway-zones.js'
 // environment map for metal/glass response, and the sourced
 // materials are re-graded on load (painted metal is not a mirror,
 // the corrosed lining is brown-grey, not signal red).
+//
+// A second lazy chunk (train-interior-assets.js, built by
+// scripts/train-interior-assets.mjs) carries ONE detailed Sketchfab
+// car interior — teal benches, poles, ceiling lights, sliding door
+// leaves — shown only in the car the player is boarding or riding
+// (first person inside it is the point), plus dirty-NY-station
+// slices (bench, wet-floor sign, cone, trash can) dressing the
+// platforms/mezzanines. The Dekogon interior remains in every
+// other car, so the detailed shell costs ~32k tris once, not x8.
+// A third lazy chunk (interior-assets.js, shared with the landmark
+// interiors) adds metro-station slices (dustbin, mosaic tile panel,
+// hanging sign frame, column) instanced on platforms/mezzanines;
+// its movie/Paris poster planes and airport-sign texture are not
+// shipped. It loads on the same underground trigger.
 
 export const PLATFORM_Y = -30.4
 export const TRACK_Y = -31.55
@@ -292,34 +306,62 @@ export function chooseNetwork(sample,summit) {
   return best || {x:sx,z:sz,yaw:0}
 }
 
-// Train timetable as a pure function: two trains, one per track,
-// stopping at every station. Returns centre u along the line, speed
-// (signed, m/s) and whether the doors are open at a platform.
-const DWELL = 6, TRAVEL = 15, TURN = 7
+// Train timetable as a pure function. Two physical trains start at
+// opposite termini and mirror each other: dwell, travel, dwell,
+// travel, dwell at the far terminus, then a crossover move in the
+// siding beyond it onto the other track, and back the way they came.
+// There is no teleport anywhere in the cycle — u (the train's centre,
+// so a stopped train sits centred on its 96 m platform with every car
+// alongside it) and trackV are continuous throughout, which is what
+// lets a rider stay aboard through the terminus turnaround instead of
+// being stranded where the train used to vanish from. `dir` is the
+// direction the train first sets off in (its identity); the returned
+// state.dir / state.trackV are where it is actually heading now, and
+// state.station / state.next are actual station indices (next = where
+// the doors will next open), so prompts never have to guess a station
+// from geometry.
+export const TRAIN_CARS = 4, TRAIN_CAR_LEN = 16.4 // Dekogon car is 15.1 m
+export const TRAIN_LEN = TRAIN_CARS*TRAIN_CAR_LEN
+export const PLATFORM_LEN = 96
+export const BUFFER_U = 235, END_WALL_U = 242.5
+const DWELL = 6, TRAVEL = 15, TURN = 7, TURN_OUT = 20
+const ease = k => k*k*(3-2*k), easeRate = k => 6*k*(1-k)
 export function trainState(time,dir=1) {
-  const stops = dir > 0 ? STATION_U : [...STATION_U].reverse()
+  const first = dir > 0 ? 1 : -1
   const leg = DWELL+TRAVEL
-  const cycle = leg*2+DWELL+TURN
-  let t = ((time+(dir>0?0:cycle/2))%cycle+cycle)%cycle
-  // Dwell, travel, dwell, travel, dwell, turn around (out of sight
-  // past the end station the train waits, then comes back).
+  const half = leg*2+DWELL+TURN // one direction, terminus to terminus
+  const phase = ((time%(half*2))+half*2)%(half*2)
+  const now = phase < half ? first : -first
+  const order = now > 0 ? [0,1,2] : [2,1,0]
+  const stops = order.map(i => STATION_U[i])
+  const trackV = now > 0 ? -3.2 : 3.2
+  let t = phase%half
   for (let i=0;i<3;i++) {
-    if (t < DWELL) return {u:stops[i],speed:0,doors:true,at:i}
+    if (t < DWELL) return {u:stops[i],speed:0,doors:true,at:i,
+      station:order[i],next:i<2?order[i+1]:order[2],dir:now,trackV,
+      terminus:i===2,turning:false}
     t -= DWELL
     if (i === 2) break
     if (t < TRAVEL) {
       const k = t/TRAVEL
-      const ease = k*k*(3-2*k)
-      const u = stops[i]+(stops[i+1]-stops[i])*ease
-      const speed = (stops[i+1]-stops[i])*(6*k*(1-k))/TRAVEL
-      return {u,speed,doors:false,at:-1}
+      return {u:stops[i]+(stops[i+1]-stops[i])*ease(k),
+        speed:(stops[i+1]-stops[i])*easeRate(k)/TRAVEL,
+        doors:false,at:-1,station:-1,next:order[i+1],dir:now,trackV,
+        terminus:false,turning:false}
     }
     t -= TRAVEL
   }
-  return {u:stops[2]+dir*55,speed:0,doors:false,at:-1}
+  // Crossover in the siding: ease out past the terminus while sliding
+  // across to the other track, then ease back in facing the other way.
+  // Centre and trackV meet the next dwell exactly, so nothing jumps.
+  const k = t/TURN, out = k < .5
+  const along = out ? ease(k*2) : 1-ease(k*2-1)
+  const rate = easeRate(out?k*2:k*2-1)*2/TURN*(out?1:-1)
+  return {u:stops[2]+now*TURN_OUT*along,speed:now*TURN_OUT*rate,
+    doors:false,at:-1,station:-1,next:order[2],
+    dir:k<.5?now:-now,trackV:trackV*(1-2*ease(k)),
+    terminus:false,turning:true}
 }
-export const TRAIN_CARS = 4, TRAIN_CAR_LEN = 16.4 // Dekogon car is 15.1 m
-export const BUFFER_U = 235, END_WALL_U = 242.5
 // Signal aspect: red while the train on that track is approaching
 // or passing the signal, green once it has cleared.
 export function signalRed(trainU,dir,signalU) {
@@ -327,65 +369,118 @@ export function signalRed(trainU,dir,signalU) {
   return gap > -70 && gap < 95
 }
 // Rideable trains: the stopped train beside a platform can be boarded
-// with Jump; the rider keeps a fixed offset in one car through the
-// tunnel and can Jump out only while doors are open at a stop. Pure
-// geometry here so the route is unit-testable without a renderer.
+// with Jump; the rider keeps a fixed offset from the train's centre
+// through the tunnel and the terminus crossover, and can Jump out
+// only while doors are open at a stop. Boarding is limited to where
+// train and platform actually overlap, and the exit is clamped onto
+// the platform, so the rear car can never set a rider down past the
+// platform end. Pure geometry here so the route is unit-testable
+// without a renderer.
 export const TRAIN_RIDE_Y = PLATFORM_Y + .05
-export function trainCarSpan(state,dir){
-  const front=state.u+dir*(TRAIN_CAR_LEN/2)
-  const back=state.u-dir*((TRAIN_CARS-1)*TRAIN_CAR_LEN+TRAIN_CAR_LEN/2)
+export function trainCarSpan(state,dir=state.dir??1){
+  const front=state.u+dir*(TRAIN_LEN/2), back=state.u-dir*(TRAIN_LEN/2)
   return {min:Math.min(front,back),max:Math.max(front,back),front,back}
 }
+// Centre u of car i (0 = front) for a train centred on state.u.
+const carU = (state,i) => state.u+state.dir*((TRAIN_CARS-1)/2-i)*TRAIN_CAR_LEN
+const stationIndex = (state,dir) => state.station ??
+  (state.at>=0 ? (dir>0?[0,1,2]:[2,1,0])[state.at] : -1)
 export function boardingTrain(local,y,trains){
   if(Math.abs(y-PLATFORM_Y)>2.2)return null
   for(const train of trains){
-    const state=train.state??train,dir=train.dir
+    const state=train.state??train
     if(!state.doors)continue
-    const trackV=dir>0?-3.2:3.2
+    const dir=state.dir??train.dir
+    const trackV=state.trackV??(dir>0?-3.2:3.2)
     // On that train's platform, close enough to its open doors.
     if(Math.sign(local.v)!==Math.sign(trackV)||Math.abs(local.v)<4.4||Math.abs(local.v)>11.5)continue
-    const span=trainCarSpan(state,dir)
-    if(local.u<span.min||local.u>span.max)continue
-    return {dir,station:state.at,offset:(local.u-state.u)*dir,
+    const station=stationIndex(state,dir)
+    if(station<0)continue
+    const span=trainCarSpan(state,dir), su=STATION_U[station]
+    // Only where the train is actually alongside the platform.
+    const lo=Math.max(span.min,su-PLATFORM_LEN/2)
+    const hi=Math.min(span.max,su+PLATFORM_LEN/2)
+    if(local.u<lo||local.u>hi)continue
+    return {train:train.dir??dir,dir,station,next:state.next??station,
+      terminus:state.terminus??state.at>=2,offset:local.u-state.u,
       trackV,platformV:Math.sign(trackV)*6.4}
   }
   return null
 }
 export function rideLocal(ride,state){
-  return {u:state.u+ride.dir*ride.offset,v:ride.trackV,y:TRAIN_RIDE_Y,
-    doors:!!state.doors,station:state.at,speed:state.speed}
+  const dir=state.dir??ride.dir
+  const trackV=state.trackV??ride.trackV
+  const station=stationIndex(state,dir)
+  const u=state.u+ride.offset
+  // Exit onto the platform the doors opened at (which, after a
+  // terminus crossover, is the opposite platform), clamped clear of
+  // the platform ends whatever car the rider boarded.
+  const exitU=station>=0
+    ? Math.min(STATION_U[station]+PLATFORM_LEN/2-4,
+        Math.max(STATION_U[station]-PLATFORM_LEN/2+4,u))
+    : u
+  return {u,v:trackV,y:TRAIN_RIDE_Y,doors:!!state.doors,station,
+    speed:state.speed,dir,trackV,exitU,platformV:Math.sign(trackV)*6.4,
+    next:state.next??station,turning:!!state.turning,
+    terminus:!!state.terminus}
 }
 // The one-line prompt over the platform: what Jump does right now, and
 // where the train goes next. Pure text so the wording is unit-tested;
-// the HUD in step() is its only caller. `state` is the ridden train's
-// trainState, `boardable` a boardingTrain() result, `nearest` the
-// closest station's name.
+// the HUD in step() is its only caller. Station names come from the
+// timetable state itself (the actual stop / next stop), never from
+// whichever station centre happens to be nearest the player — beside
+// the rear car, or in the last metres before arrival, nearest-centre
+// names the wrong station. `nearest` only labels the generic prompt.
 export function trainPrompt({ride=null,state=null,boardable=null,nearest=''}={}){
   const toward=dir=>dir>0?STATION_NAMES.at(-1):STATION_NAMES[0]
-  // Stops in travel order for a direction, and the next one still
-  // ahead of u (past the terminus the train turns and comes back, so
-  // the first stop is next again).
-  const order=dir=>dir>0?[0,1,2]:[2,1,0]
-  const nextStop=(dir,u)=>{
-    for(const i of order(dir)) if((STATION_U[i]-u)*dir>2) return STATION_NAMES[i]
-    return STATION_NAMES[order(dir)[0]]
-  }
+  const name=i=>STATION_NAMES[i]??nearest
   if(ride&&state){
+    const dir=state.dir??ride.dir
     if(state.doors){
-      const here=STATION_NAMES[order(ride.dir)[state.at]]??nearest
-      const last=state.at>=2
+      const here=name(stationIndex(state,dir))
+      const last=state.terminus??state.at>=2
       return `K LINE · Doors open at ${here} · Press Jump (Space) to EXIT`+
-        (last?` · Terminus — train turns around for ${toward(-ride.dir)}`
-          :` · Stay on for ${nextStop(ride.dir,state.u)}`)
+        (last?` · Terminus — stay on and the train turns around for ${toward(-dir)}`
+          :` · Stay on for ${name(state.next)}`)
     }
-    return `K LINE · Riding toward ${toward(ride.dir)} · Next stop: `+
-      `${nextStop(ride.dir,state.u)} · Press Jump (Space) at a station to EXIT`
+    if(state.turning)
+      return `K LINE · Turning around at ${name(state.next)}`+
+        ` · Next stop: ${name(state.next)} (opposite platform)`+
+        ` · Press Jump (Space) at a station to EXIT`
+    return `K LINE · Riding toward ${toward(dir)} · Next stop: `+
+      `${name(state.next)} · Press Jump (Space) at a station to EXIT`+
+      ` · V first person inside the car`
   }
-  if(boardable)
-    return `K LINE · Train stopped at ${nearest} · Press Jump (Space) to BOARD`+
-      ` · toward ${toward(boardable.dir)}`
+  if(boardable){
+    const here=name(boardable.station)
+    if(boardable.terminus)
+      return `K LINE · Train stopped at ${here} · Press Jump (Space) to BOARD`+
+        ` · Terminus — turns around for ${toward(-boardable.dir)}`
+    return `K LINE · Train stopped at ${here} · Press Jump (Space) to BOARD`+
+      ` · toward ${toward(boardable.dir)} · Next stop: ${name(boardable.next)}`
+  }
   return `K LINE · ${STATION_NAMES.join(' — ')} · near ${nearest}`+
     ` · Board a stopped train with Jump (Space) · EXIT signs to street`
+}
+// Which car wears the detailed Sketchfab interior: the rider's car
+// while riding, the car at the player's shoulder while boarding
+// (visible through the open doors), and no car otherwise — the
+// Dekogon interior covers passing trains, so the 32k-tri shell is
+// never instanced across the fleet or popped between cars at speed.
+export function trainInteriorPlacement({ride=null,boardable=null,
+    trains=[],local=null}={}) {
+  const target = ride ?? boardable
+  if (!target) return null
+  const train = trains.find(t => t.dir === (target.train??target.dir))
+  if (!train) return null
+  const state = train.state ?? train
+  const dir = state.dir ?? target.dir ?? train.dir
+  const offset = ride ? ride.offset
+    : (local ? local.u-state.u : target.offset ?? 0)
+  const car = Math.min(TRAIN_CARS-1,Math.max(0,
+    Math.round((TRAIN_CARS-1)/2-offset/(dir*TRAIN_CAR_LEN))))
+  return {train:train.dir,dir,car,u:carU(state,car),
+    v:state.trackV ?? target.trackV ?? (dir>0?-3.2:3.2)}
 }
 // How far the surface light rig is faded out at a depth (0 street,
 // 1 platform), only inside the subway footprint.
@@ -715,6 +810,15 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
   // entrances, culled per kiosk) instead of an underground zone.
   const place = (kind,u,y,v,ry=0,s=1,sy=null,group=null) =>
     (placements[kind] ??= []).push({u,y,v,ry,s,sy,group})
+  // Dirty-station slices ride the train-interior chunk, not the
+  // subway-assets chunk, so they record separately.
+  const slicePlacements = {}
+  const placeSlice = (kind,u,y,v,ry=0) =>
+    (slicePlacements[kind] ??= []).push({u,y,v,ry})
+  // Metro-station slices ride the interior-assets chunk instead.
+  const metroPlacements = {}
+  const placeMetro = (kind,u,y,v,ry=0,s=1,sy=null) =>
+    (metroPlacements[kind] ??= []).push({u,y,v,ry,s,sy})
 
   const colliders = []
   let nextId = 930000
@@ -814,7 +918,7 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     const name = STATION_NAMES[index]
     const seg = segment(su,0)
     const g = seg.group
-    const L = 96 // platform length along u
+    const L = PLATFORM_LEN // platform length along u
     // Track bed, rails, sleepers.
     box(g,su,TRACK_Y-.15,0,L+8,.3,13,0,{collide:true,surface:'ballast'})
     for (const trackV of [-3.2,3.2]) {
@@ -885,6 +989,31 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
         place(du<0?'recycling':'securityBin',su+du,PLATFORM_Y,side*9.4,
           side<0?0:Math.PI)
       }
+      // Dirty-NY-station slices: grimy benches at the platform
+      // ends (past the wooden ones), a dented trash can, and on
+      // one side per station a wet-floor sign + cone pair.
+      for (const du of [-39.5,39.5]) {
+        solid(su+du,PLATFORM_Y+.46,side*9.35,3.4,.92,.66,{tag:'prop'})
+        placeSlice('sliceBench',su+du,PLATFORM_Y,side*9.35,
+          side<0?0:Math.PI)
+      }
+      solid(su+27.5,PLATFORM_Y+.42,side*9.55,.5,.85,.5,{tag:'prop'})
+      placeSlice('sliceTrashcan',su+27.5,PLATFORM_Y,side*9.55,
+        side<0?.4:Math.PI+.4)
+      if (side === (index%2 ? 1 : -1)) {
+        placeSlice('sliceWetSign',su+12.5,PLATFORM_Y,side*7.9,.5)
+        placeSlice('sliceCone',su-13.5,PLATFORM_Y,side*7.7,.2)
+      }
+      // Metro-station slices: ribbed dustbin opposite the dirty
+      // trash can, hanging sign frames between the wayfinding
+      // signs, a black platform column clear of the riveted row.
+      solid(su-27.5,PLATFORM_Y+.43,side*9.55,.55,.86,.55,{tag:'prop'})
+      placeMetro('metroBin',su-27.5,PLATFORM_Y,side*9.55,
+        side<0?.3:Math.PI+.3)
+      for (const du of [-14,14])
+        placeMetro('metroSign',su+du,CEILING_Y-2.45,side*7.6,Math.PI/2)
+      solid(su+7,PLATFORM_Y+2.35,side*8.9,.6,4.7,.6,{tag:'prop'})
+      placeMetro('metroColumn',su+7,PLATFORM_Y,side*8.9,0,1,.68)
       for (let du=-42;du<=42;du+=14) {
         box(g,su+du,(PLATFORM_Y+CEILING_Y)/2,side*8.9,.55,CEILING_Y-PLATFORM_Y,.55,
           0,{collide:true,surface:'greenMetal',replace:'column'})
@@ -1064,6 +1193,19 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
       signTexture(['GATE →'],{accent:'#2fbf71'}),0)
     sign(mg,su+17.6,MEZZ_Y+2.2,fareV,3.4,.85,
       signTexture(['← GATE'],{accent:'#2fbf71'}),Math.PI)
+    placeSlice('sliceWetSign',su-6.5,MEZZ_Y,14.6,-.4)
+    placeSlice('sliceCone',su+9.5,MEZZ_Y,15.2,.9)
+    // Metro-station slices on the mezzanine: mosaic tile panels
+    // flanking the wall ads, a dustbin by the fare line, black
+    // columns either side of the clock.
+    for (const du of [-16,16])
+      placeMetro('metroTile',su+du,MEZZ_Y,24.25,Math.PI,.45)
+    solid(su+12.5,MEZZ_Y+.43,14.6,.55,.86,.55,{tag:'prop'})
+    placeMetro('metroBin',su+12.5,MEZZ_Y,14.6,-.4)
+    for (const du of [-7,7]) {
+      solid(su+du,MEZZ_Y+1.65,17,.6,3.3,.6,{tag:'prop'})
+      placeMetro('metroColumn',su+du,MEZZ_Y,17,0,1,.48)
+    }
     place('ticketBin',su-15.5,MEZZ_Y,20.6,0)
     place('ticketBin',su+15.5,MEZZ_Y,20.6,Math.PI)
     place('clock',su,CEILING_Y+1.65,17,Math.PI/2)
@@ -1756,8 +1898,10 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
           m.envMapIntensity = .55
           m.color.setRGB(.7,.74,.8)
         } else if (/glass/.test(name)) {
-          m.opacity = .8; m.roughness = .08; m.metalness = .05
-          m.color.setRGB(.55,.68,.78); m.envMapIntensity = 1.25
+          // Clear enough to see the platform/tunnel from inside the
+          // detailed car (and its benches from the platform).
+          m.opacity = .48; m.roughness = .08; m.metalness = .05
+          m.color.setRGB(.42,.55,.66); m.envMapIntensity = 1.1
         } else if (/bogie|underbody|metal_dull/.test(name)) {
           capMetal(.3); m.color.setRGB(1.25,1.25,1.28); m.envMapIntensity = .5
         } else if (/chair|plastic|wall_01|wallplastic|floor_01|ceilingpanel|woodenpanel|metalpole/.test(name)) {
@@ -1802,6 +1946,29 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
           // Entrance railing/globes/kerb atlas.
           capMetal(.35); m.roughness = Math.max(m.roughness,.42)
           m.envMapIntensity = .55
+        } else if (/^TI_(walls|bench)$/.test(name)) {
+          // Sketchfab benches/walls atlases: painted surfaces, not
+          // the full-metal MR the atlas metallic channel claims.
+          capMetal(.22); m.envMapIntensity = .38
+        } else if (/^TI_metal$/.test(name)) {
+          capMetal(.55); m.envMapIntensity = .8
+        } else if (/^TI_lights$/.test(name)) {
+          m.emissiveIntensity = 1.25
+        } else if (/^TI_billboard$/.test(name)) {
+          m.emissiveIntensity = .38; capMetal(.05)
+        } else if (/^TI_floor$/.test(name)) {
+          capMetal(.3); m.envMapIntensity = .45
+        } else if (/^IA_/.test(name)) {
+          // Metro-station slices from the interior-assets chunk.
+          capMetal(.3); m.envMapIntensity = .35
+          if (/glass/i.test(name)) {
+            m.transparent = true; m.opacity = .34; m.depthWrite = false
+          }
+        } else if (/^TI_dirtyStation$/.test(name)) {
+          capMetal(.15); m.envMapIntensity = .3
+          m.color.setRGB(1.06,1.05,1.02)
+        } else if (/^TI_/.test(name)) {
+          capMetal(.4); m.envMapIntensity = .45
         } else if (/SCREEN/.test(name)) {
           m.envMapIntensity = .3; m.emissiveIntensity = 0
         }
@@ -1837,7 +2004,13 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
             TRAIN_CARS*2)
           im.frustumCulled = false
           assetGroup.add(im)
-          return {im,matrix:t.matrix}
+          // Interior-only primitives (chairs, poles, floor,
+          // ceiling, ads) hide in the one car wearing the detailed
+          // Sketchfab interior, or its benches share the carriage
+          // with Dekogon chairs poking through them.
+          return {im,matrix:t.matrix,interior:
+            /chair|metalpole|floor_01|ceilingpanel|overheadlight|plastic_01|ads_01/
+              .test(t.material.name||'')}
         })
         trainInstances.push({group:node.name,meshes})
       }
@@ -1903,6 +2076,85 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     })
     return assetPromise
   }
+  // ---- Detailed train interior + station slices (lazy) ----------
+  // Separate chunk from the subway assets: it is only needed once
+  // the player is underground, and only ONE car wears it (the one
+  // being boarded/ridden), so it loads on the same trigger as the
+  // station assets but never blocks or bloats that chunk.
+  const interiorGroup = new T.Group(); interiorGroup.visible = false
+  const sliceGroup = new T.Group(); sliceGroup.visible = false
+  root.add(interiorGroup,sliceGroup)
+  let interiorState = 'idle', interiorPromise = null
+  let interiorDoors = [], lastInteriorPlacement = null
+  const interiorStats = {}
+  function loadTrainInterior() {
+    if (interiorPromise) return interiorPromise
+    interiorState = 'loading'
+    interiorPromise = import('./train-interior-assets.js')
+      .then(async mod => {
+        const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+        const bin = atob(mod.TRAIN_INTERIOR_GLB)
+        const bytes = new Uint8Array(bin.length)
+        for (let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i)
+        const scene = (await loader.parseAsync(bytes.buffer,'')).scene
+        gradeMaterials(scene)
+        for (const node of [...scene.children]) {
+          if (node.name === 'interior' ||
+              node.name.startsWith('intDoor')) {
+            node.traverse(o => { if (o.isMesh) o.frustumCulled = false })
+            interiorGroup.add(node)
+            if (node.name.startsWith('intDoor'))
+              interiorDoors.push({obj:node,baseX:node.position.x,
+                sign:node.name.endsWith('p') ? 1 : -1})
+          } else if (node.name.startsWith('slice')) {
+            const list = slicePlacements[node.name] || []
+            if (list.length)
+              addInstances(templatesOf(scene,node),
+                list.map(placementMatrix),sliceGroup)
+          }
+        }
+        Object.assign(interiorStats,mod.TRAIN_INTERIOR_STATS)
+        interiorState = 'ready'
+      }).catch(err => {
+        interiorState = 'failed'
+        console.warn('train interior failed to load',err)
+      })
+    return interiorPromise
+  }
+  // ---- Metro-station slices (lazy, interior-assets chunk) -------
+  let metroState = 'idle', metroPromise = null
+  const metroStats = {}
+  function loadMetroSlices() {
+    if (metroPromise) return metroPromise
+    metroState = 'loading'
+    metroPromise = import('./interior-assets.js').then(async mod => {
+      const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+      const bin = atob(mod.INTERIOR_ASSETS_GLB)
+      const bytes = new Uint8Array(bin.length)
+      for (let i = 0;i < bin.length;i++) bytes[i] = bin.charCodeAt(i)
+      const scene = (await loader.parseAsync(bytes.buffer,'')).scene
+      gradeMaterials(scene)
+      const names = Object.keys(mod.INTERIOR_ASSET_STATS.slices)
+        .sort((a,b) => b.length - a.length)
+      const bySlice = {}
+      for (const node of scene.children) {
+        const key = names.find(n => node.name === n ||
+          node.name.startsWith(n))
+        if (key && metroPlacements[key]) (bySlice[key] ??= []).push(node)
+      }
+      for (const [kind,nodes] of Object.entries(bySlice)) {
+        const templates = nodes.flatMap(node => templatesOf(scene,node))
+        addInstances(templates,metroPlacements[kind].map(placementMatrix),
+          sliceGroup)
+      }
+      Object.assign(metroStats,mod.INTERIOR_ASSET_STATS)
+      metroState = 'ready'
+    }).catch(err => {
+      metroState = 'failed'
+      console.warn('metro slices failed to load',err)
+    })
+    return metroPromise
+  }
   const _m = new T.Matrix4(), _m2 = new T.Matrix4(), _q = new T.Quaternion(),
     _p = new T.Vector3(), _s = new T.Vector3(1,1,1),
     _yAxis = new T.Vector3(0,1,0),
@@ -1915,10 +2167,10 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     let slot = 0
     trains.forEach((train,ti) => {
       if (!detailed[ti]) return
-      const st = train.state, v = train.dir>0?-3.2:3.2
-      _q.setFromAxisAngle(_yAxis,train.dir>0?0:Math.PI)
+      const st = train.state, v = st.trackV
+      _q.setFromAxisAngle(_yAxis,st.dir>0?0:Math.PI)
       for (let i=0;i<TRAIN_CARS;i++) {
-        const u = st.u-train.dir*i*TRAIN_CAR_LEN
+        const u = carU(st,i)
         for (const {group,meshes} of trainInstances) {
           let offset = 0
           if (group === 'doorAminus') offset = -doorOpen[train.dir]*.62
@@ -1926,9 +2178,13 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
           _p.set(u,TRACK_Y+1.15,v)
           _m.compose(_p,_q,_s).multiply(
             _m2.makeTranslation(offset,0,-1.5))
-          for (const {im,matrix} of meshes)
+          const hideInterior = interiorGroup.visible &&
+            lastInteriorPlacement?.train === train.dir &&
+            lastInteriorPlacement?.car === i
+          for (const {im,matrix,interior} of meshes)
             im.setMatrixAt(slot*TRAIN_CARS+i,
-              _m2.multiplyMatrices(_m,matrix))
+              hideInterior && interior ? _zero
+                : _m2.multiplyMatrices(_m,matrix))
         }
       }
       slot++
@@ -1976,11 +2232,11 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     }
     // Train cars as dynamic colliders with their velocity.
     for (const train of trains) {
-      if (ride && train.dir === ride.dir) continue // rider is inside, not colliding with own car
+      if (ride && train.dir === (ride.train??ride.dir)) continue // rider is inside, not colliding with own car
       const st = train.state
       for (let i=0;i<TRAIN_CARS;i++) {
-        const u = st.u-train.dir*i*TRAIN_CAR_LEN
-        const v = train.dir>0?-3.2:3.2
+        const u = carU(st,i)
+        const v = st.trackV
         if (player) {
           const p = localToWorld(net,u,v)
           if (Math.hypot(p.x-player.x,p.z-player.z) > 185) continue
@@ -2009,6 +2265,14 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     if (assetState === 'idle' && (underground ||
         entrances.some(e => Math.hypot(e.x-player.x,e.z-player.z) < 420)))
       loadAssets()
+    if (interiorState === 'idle' && (underground ||
+        entrances.some(e => Math.hypot(e.x-player.x,e.z-player.z) < 420)))
+      loadTrainInterior()
+    if (metroState === 'idle' && (underground ||
+        entrances.some(e => Math.hypot(e.x-player.x,e.z-player.z) < 420)))
+      loadMetroSlices()
+    sliceGroup.visible = underground &&
+      (interiorState === 'ready' || metroState === 'ready')
     dust.visible = lightCones.visible = underground
     assetGroup.visible = underground
     for (const zone of assetZones)
@@ -2063,20 +2327,26 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
       Math.abs(local.u-train.state.u) < 205)
     trains.forEach((train,ti) => {
       train.state = trainState(elapsed,train.dir)
-      train.group.position.set(train.state.u,0,0)
+      // Procedural cars are built front-first for the train's starting
+      // direction; mirror the group once it has crossed over and is
+      // heading back, so the cab leads and every car stays centred.
+      train.group.scale.x = train.state.dir/train.dir
+      train.group.position.set(
+        train.state.u+train.state.dir*((TRAIN_CARS-1)/2)*TRAIN_CAR_LEN,0,
+        train.state.trackV-(train.dir>0?-3.2:3.2))
       train.group.visible = !detailed[ti] && underground
       const target = train.state.doors ? 1 : 0
       doorOpen[train.dir] += clamp(target-doorOpen[train.dir],
         -dt*1.5,dt*1.5)
       const {spot,glow} = trainLights[ti]
-      const front = train.state.u+train.dir*(TRAIN_CAR_LEN/2)
-      const v = train.dir>0?-3.2:3.2
+      const front = train.state.u+train.state.dir*(TRAIN_LEN/2)
+      const v = train.state.trackV
       if (!detailed[ti]) { spot.intensity = 0; glow.intensity = 0 }
       if (detailed[ti]) {
         spot.position.set(front,TRACK_Y+2.2,v)
-        spot.target.position.set(front+train.dir*55,TRACK_Y+.8,v)
+        spot.target.position.set(front+train.state.dir*55,TRACK_Y+.8,v)
         spot.intensity = 520
-        glow.position.set(train.state.u-train.dir*TRAIN_CAR_LEN,
+        glow.position.set(train.state.u+train.state.dir*TRAIN_CAR_LEN/2,
           TRACK_Y+2.6,v)
         glow.intensity = 20
       }
@@ -2087,7 +2357,7 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     // to the car (O(1), no extra colliders or draws); map places and
     // Go-here are untouched, and a teleport/respawn clears the ride.
     if (ride) {
-      const train0 = trains.find(t=>t.dir===ride.dir)
+      const train0 = trains.find(t=>t.dir===(ride.train??ride.dir))
       const expected = rideLocal(ride,train0.state)
       if (player.y > STREET_Y-1.2 ||
           Math.hypot(local.u-expected.u,local.v-expected.v) > 24) ride = null
@@ -2097,10 +2367,10 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
       ride = boardable
       hurtCooldown = Math.max(hurtCooldown,1)
     } else if (ride) {
-      const train = trains.find(t=>t.dir===ride.dir)
+      const train = trains.find(t=>t.dir===(ride.train??ride.dir))
       const at = rideLocal(ride,train.state)
       if (input?.jumpDown && at.doors) {
-        const exit = localToWorld(net,at.u,ride.platformV)
+        const exit = localToWorld(net,at.exitU,at.platformV)
         ride = null
         if (motor?.position) motor.position.set(exit.x,PLATFORM_Y+.1,exit.z)
         if (motor?.velocity) motor.velocity.set(0,0,0)
@@ -2116,12 +2386,45 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
         local.u = at.u; local.v = at.v
       }
     }
+    // Detailed interior follows the boarded/ridden car; its door
+    // leaves slide with the same doorOpen the Dekogon leaves use,
+    // and the train's existing glow light moves inside with the
+    // rider (same light, no count change) so first person in the
+    // car is lit like a real carriage, not by platform spill.
+    lastInteriorPlacement = trainInteriorPlacement(
+      {ride,boardable,trains,local})
+    interiorGroup.visible = underground &&
+      interiorState === 'ready' && !!lastInteriorPlacement
+    if (interiorGroup.visible) {
+      const at = lastInteriorPlacement
+      interiorGroup.position.set(at.u,PLATFORM_Y,at.v)
+      // Back wall (local +x end) trails, divider leads.
+      interiorGroup.rotation.y = at.dir > 0 ? Math.PI : 0
+      for (const leaf of interiorDoors)
+        leaf.obj.position.x = leaf.baseX +
+          leaf.sign*doorOpen[at.train]*.58
+    }
+    if (ride && underground) {
+      const ti = trains.findIndex(t => t.dir === (ride.train??ride.dir))
+      if (ti >= 0) {
+        const {glow} = trainLights[ti]
+        glow.position.set(local.u,PLATFORM_Y+2.25,local.v)
+        glow.intensity = 15
+      }
+    }
     // Signals: red while a train on that side's track is within
     // braking distance of the signal, green otherwise.
     if (underground) for (const sig of signals) {
       if (Math.abs(local.u-sig.u) > 170) continue
-      const train = trains[sig.side<0?0:1]
-      const red = signalRed(train.state.u,train.dir,sig.u)
+      const red = trains.some(train => {
+        const st = train.state
+        // On this signal's track (or crossing onto/off it nearby):
+        // aspect follows the front car, as before.
+        if (Math.sign(st.trackV)!==sig.side &&
+            !(st.turning&&Math.abs(st.u-sig.u)<95)) return false
+        return signalRed(st.u+st.dir*((TRAIN_CARS-1)/2)*TRAIN_CAR_LEN,
+          st.dir,sig.u)
+      })
       sig.red.emissiveIntensity = red?2.2:.06
       sig.green.emissiveIntensity = red?.06:1.8
     }
@@ -2131,11 +2434,9 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
         player.y < PLATFORM_Y+.4) {
       for (const train of trains) {
         const st = train.state
-        const v = train.dir>0?-3.2:3.2
-        if (Math.abs(local.v-v) > 1.75) continue
-        const front = st.u+train.dir*(TRAIN_CAR_LEN/2)
-        const back = st.u-train.dir*((TRAIN_CARS-1)*TRAIN_CAR_LEN+TRAIN_CAR_LEN/2)
-        if (local.u < Math.min(front,back) || local.u > Math.max(front,back)) continue
+        if (Math.abs(local.v-st.trackV) > 1.75) continue
+        const span = trainCarSpan(st)
+        if (local.u < span.min || local.u > span.max) continue
         if (Math.abs(st.speed) > 7) { kill?.('train'); hurtCooldown = 2 }
         else if (Math.abs(st.speed) > .5) {
           hurt?.(18,'train'); hurtCooldown = 1
@@ -2207,7 +2508,7 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
           Math.abs(local.u-u)<Math.abs(local.u-STATION_U[best])?i:best,0)]
         hud.style.display = ''
         hud.textContent = trainPrompt({ride,boardable,nearest,
-          state:ride?trains.find(t=>t.dir===ride.dir)?.state:null})
+          state:ride?trains.find(t=>t.dir===(ride.train??ride.dir))?.state:null})
       } else {
         let best = null, bestDist = Infinity
         for (const e of entrances) {
@@ -2224,11 +2525,19 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
   }
 
   return {step,shapes,net,stations,entrances,trains,loadAssets,
+    loadTrainInterior,interiorStats,slicePlacements,
+    loadMetroSlices,metroStats,metroPlacements,
+    get metroState() { return metroState },
+    get metroReady() { return metroPromise },
     placement:entrancePlacement(sample,net),
     auditEntrances:(step=.25) => auditEntrances(sample,net,step),
     mergeStats,assetStats,placements,
     get assetState() { return assetState },
     get assetsReady() { return assetPromise },
     get elapsed() { return elapsed },
-    get ride() { return ride }, get boardable() { return lastBoardable }}
+    get ride() { return ride }, get boardable() { return lastBoardable },
+    get interiorState() { return interiorState },
+    get interiorReady() { return interiorPromise },
+    get interiorPlacement() { return lastInteriorPlacement },
+    get interiorVisible() { return interiorGroup.visible }}
 }

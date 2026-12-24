@@ -381,3 +381,83 @@ files from either pack ship in the game. The in-game examine trial
 frost crystal, first-person pick-up/put-back) with
 registerInspectionModel() as the swap-in hook if an export ever
 arrives.
+
+## Sketchfab train interior + dirty NY station slices (2026-12-24)
+
+Free Sketchfab downloads of 2026-12-24 (browser_downloads/
+sess-1681983835): file 0 "subway-train-interior" (FBX + 4K PBR
+atlases for benches/walls) and file 8 "2-floor_dirty_new_york_
+subway_station" GLB — the same dirty-station model downloaded
+2026-12-23, re-downloaded with 4K textures instead of 1K (264 MB;
+identical 217k-tri/501-prim geometry). The zips carry no licence
+file; both ship only embedded (meshopt-compressed, base64) in the
+lazy train-interior chunk, never as extractable asset files.
+Built by scripts/train-interior-assets.mjs (+ .py Blender half)
+into src/expansion/train-interior-assets.js (~517 KB GLB):
+
+- Train interior: source car is 1.30M tris (one ceiling air vent
+  is 956k) in a 12.0 x 4.06 m shell. Vent and window glass dropped,
+  every other part collapse-decimated to per-part caps (28.1k tris
+  shell + 4.2k sliding door leaves), remapped into the Dekogon car
+  envelope (15.1 x 2.6 m), benches/walls atlases downscaled to
+  512px with AO baked into base colour (near-flat 4K normal maps
+  not shipped). Shown only in the car being boarded/ridden; the
+  Dekogon interior remains in the other seven cars and its
+  interior primitives hide in the detailed car.
+- Dirty-station slices: only four small props are usable without
+  importing the diorama structure the game already builds — bench
+  (118 tris), wet-floor sign (60), cone (262) and trash can (836),
+  normalised to real heights and instanced on platforms/
+  mezzanines wearing the station's M_SubwayAssets atlas at 512px.
+  The rest (tunnel shell, turnstiles, ticket machines, posters)
+  remains unshipped, superseding the "measured and not shipped"
+  note for this pack above.
+
+## General interior downloads, files 12-18 (2026-12-24)
+
+Free Sketchfab downloads of 2026-12-24 (browser_downloads/
+sess-1681983835), built by scripts/interior-assets.mjs (+ .py
+Blender half) into src/expansion/interior-assets.js (~1.0 MB GLB,
+22.3k tris, meshopt + 512px WebP textures, base64-embedded in the
+lazy chunk, never extractable asset files). Only decimated slices
+ship; the source scenes do not. Except where noted the zips carry
+no licence file.
+
+- File 12 "free-london-skyscraper" (One Blackfriars, .blend in a
+  nested .rar, 142.8k tris whole building): lobby shell
+  (Lobby_Interior_1 7,712 -> 2,600 tris + curtains + floor),
+  lobby furniture + glass railing (1,456) and one concrete pillar
+  (310), placed in the Empire State / Chrysler lobbies. Facade,
+  top piece, sidewalks and the tower interiors do not ship.
+- File 13 "Palau Moja. Saló del Vigatà." by Giravolt
+  (https://sketchfab.com/3d-models/palau-moja-salo-del-vigata-af84eff3b2fd4915b6bf0c08a5122f66),
+  CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/) per the
+  included license.txt: a 4,606,993-point coloured point cloud
+  (no mesh, no textures), voxel-downsampled to 14,570 points and
+  shown as a walk-through scan exhibit in Grand Central, with an
+  in-game credit plaque. This work is based on "Palau Moja. Saló
+  del Vigatà." by Giravolt, licensed under CC-BY-4.0.
+- File 14 "vintage-living-room" (one merged 201,704-tri mesh):
+  room shell and sub-25cm clutter dropped, remaining 221 furniture
+  pieces decimated per-piece to ~10.1k tris as one lounge set,
+  placed in NYPL and Flatiron.
+- File 15 "subway-train-interior": byte-identical to file 0
+  (md5 71d5ceaaddb7ef0eddedaef07a31c7a9), already shipped via the
+  train-interior chunk above; nothing extra taken.
+- File 16 "metrosubway-station-interior" (.blend, 56.7k tris):
+  dustbin (777), mosaic tile wall panel (20), hanging sign frame
+  (272, flat material) and platform column (420 -> instanced),
+  placed on subway platforms/mezzanines. The airport-sign texture,
+  the "IT Chapter Two" and Paris Métro poster planes, the 34k-tri
+  sign lettering and the station shell do not ship.
+- File 17 "building_lobby_after_hours" GLB (3,348 tris, authored
+  in inches, 41 MB of textures downscaled to 512px): the whole
+  lobby as a walk-in pod in Chrysler and Flatiron.
+- File 18 "[MySimsWorld] LibraryHall" (.blend in .rar, 73.8k
+  tris): one bookcase bay (6,199 -> 1,100), one arched end wall
+  (4,396 -> 1,000) and one window bay (617), instanced in NYPL.
+  The rest of the hall does not ship.
+
+Fab "Bank Interior" and Unity "Japan Office" were claimed into
+Nathan's libraries only - no files were downloaded, so nothing
+from either ships.

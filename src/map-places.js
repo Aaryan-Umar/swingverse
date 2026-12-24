@@ -1,30 +1,36 @@
-// Places the expansion adds to the city — explorable buildings and
-// subway entrances — published for the maps. The corner minimap and
+// Places the expansion adds to the city — explorable landmark
+// interiors and subway entrances — published for the maps. The corner minimap and
 // the big atlas both read this registry, so a place is marked in
 // both, and the atlas's existing pick-to-travel lands the player at
 // the marked spot. Neutral module: neither the game nor the
 // expansion imports the other through it.
 let places = []
 
-// Each place: {name, kind:'building'|'subway'|'exit', x, z} in world
-// metres. Explorable buildings publish x/z at their actual street
-// lift door (not the rooftop centre), and may also carry
-// door:{x,y,z} / entry:{...} so guidance can target the door itself.
+// Street datum in world metres: the city's roads/sidewalks sit at
+// y=-19.2, not y=0. Ground floors, street doors, lift triggers and
+// map markers all hang off this; anything built at y=0 floats ~19 m
+// above the street. (landmarks.js exports the same value.)
+export const STREET_Y = -19.2
+
+// Each place: {name, kind:'building'|'subway'|'exit'|'landmark', x, z}
+// in world metres. Explorable landmarks publish x/z at their actual
+// street door, and may also carry door:{x,y,z} / entry:{...} so
+// guidance can target the door itself.
 // Replaced wholesale when a city (re)builds its expansion.
 
 // How entry works, in one line, for the big map's legend. The atlas
 // canvas legend is drawn elsewhere; the entry guide (hud.js) shows
 // this over the open map so the marker's meaning is never a guess.
 export const MAP_ENTRY_LEGEND =
-  '◆ explorable building — the marker is its street door: ' +
-  'explore the ground floor, then jump at the lift/stairs to ride up. ' +
-  'On the roof, enter via the glowing door or drop through the roof hatch.'
+  '◆ explorable landmark — the marker is its street door: ' +
+  'walk in at ground level to explore the concourse / reading room / lobby, ' +
+  'and back out the same doorway.'
 
 export function entryHint(place) {
   if (!place) return null
   if (place.kind === 'building')
-    return `Enter ${place.name} via the glowing street door, ` +
-      'explore its ground floor, then jump at the lift/stairs to ride up — or use the rooftop door / roof hatch.'
+    return `Enter ${place.name} via the glowing street door at ground level ` +
+      'to explore its interior, and leave back out the same doorway.'
   if (place.kind === 'subway') return `Enter ${place.name} via the station stairs.`
   return null
 }
@@ -34,12 +40,15 @@ export function entryHint(place) {
 export function waypointTarget(place) {
   const d = place?.door ?? place?.entry?.streetDoor ?? place?.entry?.door
   if (d && Number.isFinite(d.x) && Number.isFinite(d.z))
-    return {x: d.x, y: Number.isFinite(d.y) ? d.y : (place.y ?? 0), z: d.z}
-  return place ? {x: place.x, y: place.y ?? 0, z: place.z} : null
+    return {x: d.x, y: Number.isFinite(d.y) ? d.y : (place.y ?? STREET_Y), z: d.z}
+  return place ? {x: place.x, y: place.y ?? STREET_Y, z: place.z} : null
 }
 export function setMapPlaces(list) {
+  // Places are street-level unless they publish their own y: a
+  // missing y means the street datum, never y=0 (19 m in the air).
   places = Array.isArray(list) ? list.filter(p =>
-    p && Number.isFinite(p.x) && Number.isFinite(p.z)) : []
+    p && Number.isFinite(p.x) && Number.isFinite(p.z))
+    .map(p => Number.isFinite(p.y) ? p : {...p, y: STREET_Y}) : []
   return places
 }
 

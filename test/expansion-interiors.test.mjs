@@ -1,125 +1,113 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {chooseRoofs, glassBreaks, INTERIOR_TYPES, INTERIOR_LOD} from '../src/expansion/interiors.js'
-test('four spaced large roofs are chosen', () => {
-  const roof = (x,z,maxY=50) => ({tag:'building',roof:true,w:34,d:30,x,z,maxY,dynamic:false})
-  const shapes = [roof(0,0),roof(40,0),roof(300,0),roof(0,320),roof(-330,80),roof(900,900),
-    {tag:'building',roof:true,w:10,d:10,x:20,z:20,maxY:40}]
-  const chosen = chooseRoofs(shapes,[0,400,0])
-  assert.equal(chosen.length,4)
-  assert.equal(INTERIOR_TYPES.length,10)
-})
-test('glass breaks only at speed', () => {
-  assert.equal(glassBreaks(4),false)
-  assert.equal(glassBreaks(14),true)
-})
-
-test('ten interior types can be placed with tighter spacing', () => {
-  const roof = (x,z) => ({tag:'building',roof:true,w:34,d:30,x,z,maxY:50,dynamic:false})
-  const shapes = Array.from({length:12},(_,i)=>roof(i*130,0))
-  assert.equal(chooseRoofs(shapes,[0,400,0],10,115).length,10)
-  assert.deepEqual(INTERIOR_TYPES.slice(6),['Bakery','Clinic','Arcade','Hotel'])
-  assert.ok(INTERIOR_LOD.detail < INTERIOR_LOD.building)
-  assert.ok(INTERIOR_LOD.npcDetail < INTERIOR_LOD.detail)
-})
-
-import {hatchStairs, entryPoints, paneDistance, guideState, GROUND_FLOOR, groundFloorRoute, HATCH_W, HATCH_D} from '../src/expansion/interiors.js'
+import {LANDMARK_INTERIORS, INTERIOR_TYPES, INTERIOR_LOD, CELL_Y,
+  SLICE_PLACEMENTS, guideState, STREET_Y} from '../src/expansion/interiors.js'
 import {entryPrompt, ENTRY_TOAST} from '../src/hud.js'
+import {SUNSET_LANDMARKS} from '../src/expansion/landmarks.js'
 
-// W=19, D=15, H=4.4 for every placed building (roofs are >=24x20).
-test('hatch stairs climb to under the hatch with head clearance', () => {
-  const steps = hatchStairs(19, 15, 4.4)
-  assert.equal(steps.length, 9)
-  const hatchSouth = 15 / 2, hatchNorth = hatchSouth - HATCH_D
-  const top = steps.at(-1)
-  // Top step sits under the hatch gap, near roof height: climb out.
-  assert.ok(top.dz > hatchNorth && top.dz < hatchSouth)
-  assert.ok(top.dy + .11 > 4.4 - .3)
-  assert.ok(top.dx > 19 / 2 - HATCH_W && top.dx < 19 / 2)
-  // Every step still under the solid slab leaves headroom to the
-  // slab underside (H - .14); steps rise monotonically southward.
-  for (const [i, st] of steps.entries()) {
-    if (st.dz < hatchNorth) assert.ok(4.4 - .14 - (st.dy + .11) > 1.8, `step ${i}`)
-    if (i) assert.ok(st.dy > steps[i - 1].dy && st.dz > steps[i - 1].dz)
+test('exactly five key landmark interiors, no generic buildings', () => {
+  assert.equal(LANDMARK_INTERIORS.length, 5)
+  assert.deepEqual(LANDMARK_INTERIORS.map(l => l.id),
+    ['grand-central', 'nypl', 'empire-state', 'chrysler', 'flatiron'])
+  assert.deepEqual(INTERIOR_TYPES, ['Grand Central Terminal',
+    'New York Public Library', 'Empire State Building',
+    'Chrysler Building', 'Flatiron Building'])
+  for (const generic of ['Apartment', 'Office', 'Cafe', 'Penthouse', 'Gym',
+    'Bakery', 'Clinic', 'Arcade', 'Hotel'])
+    assert.ok(!INTERIOR_TYPES.includes(generic), generic)
+  const byId = Object.fromEntries(LANDMARK_INTERIORS.map(l => [l.id, l]))
+  assert.match(byId['grand-central'].room, /Concourse/)
+  assert.match(byId.nypl.room, /Rose Main Reading Room/)
+  assert.ok(byId['grand-central'].W >= 80 && byId['grand-central'].H >= 28)
+  assert.ok(byId.nypl.W >= 85)
+  assert.ok(INTERIOR_LOD.marker < INTERIOR_LOD.porch)
+})
+
+test('street doors sit on the sidewalk in front of each facade, both cities', () => {
+  for (const l of LANDMARK_INTERIORS) {
+    for (const city of ['sunset', 'manhattan']) {
+      const site = l[city]
+      assert.ok(site, `${l.id} ${city}`)
+      const dx = site.door[0] - site.centre[0], dz = site.door[1] - site.centre[1]
+      assert.ok(dx * site.dir[0] + dz * site.dir[1] > 8, `${l.id} ${city} door offset`)
+      assert.equal(Math.hypot(...site.dir), 1)
+    }
+    const placed = SUNSET_LANDMARKS.find(s => s.id === l.id)
+    assert.ok(placed?.explorable, `${l.id} marked explorable in skyline`)
+    assert.deepEqual(l.sunset.centre, [placed.x, placed.z])
   }
-  // Bottom step is a low step up from the floor, clear of the door.
-  assert.ok(steps[0].dy < .5 && Math.abs(steps[0].dx) > 1.2)
+  assert.deepEqual(SUNSET_LANDMARKS.filter(s => s.explorable).map(s => s.id).sort(),
+    LANDMARK_INTERIORS.map(l => l.id).sort())
 })
 
-test('entry points name the actual doors, hatch and lift', () => {
-  const e = entryPoints({cx: 100, cz: 200, floorY: 50, W: 19, D: 15,
-    pavilion: {x: 130, z: 200}, lift: {x: 92.6, z: 205.4}})
-  assert.deepEqual(e.door, {x: 100, y: 50, z: 207.5})
-  assert.deepEqual(e.streetDoor, {x: 133.5, y: 0, z: 201.3})
-  assert.ok(e.hatch.x > 100 && e.hatch.z > 200 && e.hatch.y > 50)
-  assert.deepEqual(e.lift, {x: 92.6, y: 50, z: 205.4})
+test('interior cells sit beneath the landmark, below the subway', () => {
+  assert.equal(STREET_Y, -19.2)
+  // Subway ceiling/track are y=-25.65/-31.55; even the tallest vault
+  // (Grand Central, 30 m) stays underneath them.
+  assert.ok(CELL_Y + 30 < -32, `vault top ${CELL_Y + 30}`)
 })
 
-test('windows break from a fast hit anywhere on the pane', () => {
-  const pane = {x: 0, y: 52, z: -7.5, w: 18, d: .12}
-  // Off-centre hit: far from the pane centre, on the glass.
-  assert.ok(paneDistance(pane, {x: 8, y: 51.1, z: -7.5}) < .2)
-  assert.ok(paneDistance(pane, {x: 8, y: 51.1, z: -4}) > 3)
-  const side = {x: -9.5, y: 52, z: 0, w: .12, d: 10.6}
-  assert.ok(paneDistance(side, {x: -9.5, y: 51.1, z: 5}) < .2)
+const fakeBuilding = () => ({
+  name: 'Grand Central Terminal', room: 'Main Concourse',
+  cell: {cx: 175, cz: -750, floorY: CELL_Y, W: 84, D: 40, H: 30},
+  entry: {streetDoor: {x: 175, y: STREET_Y, z: -731}},
+  exit: {x: 175, y: CELL_Y, z: -731},
 })
-
-const fakeBuilding = () => {
-  const entry = entryPoints({cx: 0, cz: 0, floorY: 50, W: 19, D: 15,
-    pavilion: {x: 30, z: 0}, lift: {x: -7.4, z: 5.4}})
-  return {type: 'Cafe', centre: {x: 0, z: 0}, floorY: 50, W: 19, D: 15, entry}
-}
 test('guide state picks the prompt for where the player stands', () => {
   const b = [fakeBuilding()]
-  assert.equal(guideState(b, {x: 38, y: 0, z: 1.3}).kind, 'streetDoor')
-  assert.equal(guideState(b, {x: 30, y: 0, z: 0}).kind, 'ground')
-  assert.equal(guideState(b, {x: 30+GROUND_FLOOR.lift.dx, y: 0, z: GROUND_FLOOR.lift.dz}).kind, 'groundLift')
-  assert.equal(guideState(b, {x: 0, y: 50, z: 11}).kind, 'door')
-  assert.equal(guideState(b, {x: 7.2, y: 55, z: 4.7}).kind, 'hatch')
-  assert.equal(guideState(b, {x: -7.4, y: 50, z: 5.4}).kind, 'lift')
-  assert.equal(guideState(b, {x: 0, y: 50, z: 0}).kind, 'inside')
-  assert.equal(guideState(b, {x: 0, y: 50, z: 26}).kind, 'near')
-  assert.equal(guideState(b, {x: 400, y: 0, z: 400}), null)
-  // Street level under the rooftop building is not "near" the roof.
-  assert.equal(guideState(b, {x: 0, y: 0, z: 26}), null)
+  assert.equal(guideState(b, {x: 175, y: STREET_Y, z: -725}).kind, 'streetDoor')
+  assert.equal(guideState(b, {x: 175, y: STREET_Y, z: -690}).kind, 'near')
+  assert.equal(guideState(b, {x: 175, y: CELL_Y, z: -750}).kind, 'inside')
+  assert.equal(guideState(b, {x: 175, y: CELL_Y, z: -733}).kind, 'exit')
+  assert.equal(guideState(b, {x: 175, y: STREET_Y, z: -750}).kind, 'near') // over the cell, not inside it
+  assert.equal(guideState(b, {x: 175, y: 0, z: -725}), null)
+  assert.equal(guideState(b, {x: 900, y: STREET_Y, z: 900}), null)
 })
 
 test('prompt wording tells the player how to get in and out', () => {
-  assert.match(entryPrompt({kind: 'door', name: 'Cafe'}), /glowing door/)
-  assert.match(entryPrompt({kind: 'streetDoor', name: 'Cafe'}), /ground floor/)
-  assert.match(entryPrompt({kind: 'ground', name: 'Cafe'}), /stairs and lift/)
-  assert.match(entryPrompt({kind: 'groundLift', name: 'Cafe'}), /ride up/)
-  assert.match(entryPrompt({kind: 'hatch', name: 'Cafe'}), /drop in/)
-  assert.match(entryPrompt({kind: 'inside', name: 'Cafe'}), /lift cab/)
-  assert.match(entryPrompt({kind: 'lift', name: 'Cafe'}), /jump to ride down/)
+  assert.match(entryPrompt({kind: 'streetDoor', name: 'Grand Central Terminal',
+    room: 'Main Concourse'}), /walk through the glowing street door/)
+  assert.match(entryPrompt({kind: 'inside', name: 'New York Public Library',
+    room: 'Rose Main Reading Room'}), /leave through the glowing doorway/)
+  assert.match(entryPrompt({kind: 'exit', name: 'Chrysler Building'}), /sidewalk/)
+  assert.match(entryPrompt({kind: 'near', name: 'Flatiron Building'}), /explorable/)
   assert.equal(entryPrompt(null), null)
-  assert.match(ENTRY_TOAST, /glowing door/)
+  assert.match(ENTRY_TOAST, /Grand Central/)
+  assert.match(ENTRY_TOAST, /glowing street door/)
 })
 
-import {choosePavilionSpot} from '../src/expansion/interiors.js'
-test('pavilion spot avoids neighbouring buildings', () => {
-  const host = {x: 0, z: 0, w: 30, d: 26, maxY: 60, tag: 'building'}
-  // Clear east side: default spot.
-  assert.deepEqual(choosePavilionSpot([host], host), {x: 22, z: 0})
-  // Neighbour sealing the default spot: move along the street.
-  const neighbour = {x: 30, z: 0, w: 24, d: 20, maxY: 40, tag: 'building'}
-  const spot = choosePavilionSpot([host, neighbour], host)
-  assert.ok(Math.abs(spot.z) >= 9 || spot.x > 22)
-  // Low shapes (props/kerbs) do not block; taken spots are avoided.
-  const low = {x: 22, z: 0, w: 10, d: 10, maxY: 2, tag: 'building'}
-  assert.deepEqual(choosePavilionSpot([host, low], host), {x: 22, z: 0})
-  assert.notDeepEqual(choosePavilionSpot([host], host, [{x: 22, z: 0}]), {x: 22, z: 0})
-})
-
-
-test('every ground floor has a walkable lobby-room and lobby-stairs-lift route',()=>{
-  assert.ok(GROUND_FLOOR.w>=7.5 && GROUND_FLOOR.d>=9.5)
-  const route=groundFloorRoute()
-  for(const path of [route.room,route.lift]) for(const [x,z] of path){
-    assert.ok(Math.abs(z)<GROUND_FLOOR.d/2+.01 || x>GROUND_FLOOR.w/2)
-    if(Math.abs(z-GROUND_FLOOR.partitionZ)<.25) assert.ok(Math.abs(x-GROUND_FLOOR.doorwayX)<.8,'partition crossed at doorway')
+test('sourced slices fit their rooms and the lazy chunk stays in budget', async () => {
+  const {INTERIOR_ASSET_STATS, PALAU_POINTS} =
+    await import('../src/expansion/interior-assets.js')
+  assert.ok(INTERIOR_ASSET_STATS.tris <= 30000,
+    `slices ${INTERIOR_ASSET_STATS.tris} tris`)
+  assert.ok(INTERIOR_ASSET_STATS.bytes < 1_200_000,
+    `chunk ${INTERIOR_ASSET_STATS.bytes} bytes`)
+  for (const kind of ['londonShell', 'londonFurniture', 'londonPillar',
+      'afterHours', 'libraryBay', 'libraryEnd', 'libraryArch',
+      'vintageLounge', 'metroBin', 'metroTile', 'metroSign',
+      'metroColumn'])
+    assert.ok(INTERIOR_ASSET_STATS.slices[kind] > 0, `${kind} shipped`)
+  assert.ok(PALAU_POINTS.count > 10000 && PALAU_POINTS.count <= 15000,
+    `palau ${PALAU_POINTS.count} points`)
+  // Every room gets slices, and every placement's rotated footprint
+  // stays inside its cell (the hand-built shell is never pierced).
+  for (const l of LANDMARK_INTERIORS) {
+    const list = SLICE_PLACEMENTS[l.id]
+    assert.ok(list?.length, `${l.id} has slice placements`)
+    for (const p of list) {
+      if (p.slice !== 'palau')
+        assert.ok(INTERIOR_ASSET_STATS.slices[p.slice] > 0,
+          `${l.id} ${p.slice} exists in chunk`)
+      const w = p.dim[0] * p.s, d = p.dim[2] * p.s
+      const c = Math.abs(Math.cos(p.ry)), sn = Math.abs(Math.sin(p.ry))
+      const hw = (w * c + d * sn) / 2, hd = (w * sn + d * c) / 2
+      assert.ok(Math.abs(p.x) + hw <= l.W / 2 + .01,
+        `${l.id} ${p.slice} x ${p.x}±${hw.toFixed(1)} within ${l.W / 2}`)
+      assert.ok(Math.abs(p.z) + hd <= l.D / 2 + .01,
+        `${l.id} ${p.slice} z ${p.z}±${hd.toFixed(1)} within ${l.D / 2}`)
+      assert.ok(p.dim[1] * (p.sy ?? p.s) < l.H,
+        `${l.id} ${p.slice} height under ceiling`)
+    }
   }
-  assert.deepEqual(route.room[0],[5.8,1.3])
-  assert.ok(route.room.at(-1)[1]<GROUND_FLOOR.partitionZ)
-  assert.deepEqual(route.lift.at(-1),[GROUND_FLOOR.lift.dx,GROUND_FLOOR.lift.dz])
 })

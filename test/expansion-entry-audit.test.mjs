@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-// Collider-level entry audit for all ten explorable buildings:
-// instantiate them on fake roofs (document stubbed for canvas
-// labels/textures), then grid-BFS every entry/exit path over the
-// real collider list. A player is a point with .3 m clearance;
-// a cell is blocked when a collider overlaps the body column
+// Collider-level entry audit for the five landmark interiors:
+// instantiate them in both cities (document stubbed for canvas
+// labels/textures), grid-BFS the walkable routes inside each cell
+// over the real collider list, and drive the enter/exit threshold
+// logic through step(). A player is a point with .3 m clearance; a
+// cell is blocked when a collider overlaps the body column
 // [feet+.55, feet+1.75] (step-over height .55).
 const ctx2d = new Proxy({}, {
   get: (t, k) => k in t ? t[k] : () => ctx2d,
@@ -18,28 +19,29 @@ globalThis.document = {
   body: {append() {}, appendChild() {}},
   querySelector: () => null
 }
-const {createInteriors, guideState, hatchStairs, GROUND_FLOOR} =
+const {createInteriors, guideState, CELL_Y, STREET_Y} =
   await import('../src/expansion/interiors.js')
 
-const roofs = Array.from({length: 12}, (_, i) => ({tag: 'building', roof: true,
-  w: 30, d: 26, x: i * 200, z: 0, maxY: 60, dynamic: false}))
-const ctx = {summit: {position: [0, 420, 0]},
-  scene: {add() {}, remove() {}}, low: true, quality: {detail: 1}}
-const motor = {geo: {query: (x0, z0, x1, z1, out) => {
-  out.push(...roofs); return roofs
-}}, velocity: {length: () => 0}, yaw: 0}
-const respawns = []
-const {buildings, step} = await createInteriors(ctx,
-  {motor, respawn: at => respawns.push(at)})
+async function build(city) {
+  const respawns = []
+  const ctx = {island: city === 'manhattan', low: true,
+    quality: {detail: 1}, scene: {add() {}, remove() {}}}
+  const motor = {velocity: {length: () => 0}, yaw: 0}
+  const api = await createInteriors(ctx,
+    {motor, respawn: (at, yaw) => respawns.push({at, yaw})})
+  return {...api, respawns}
+}
+const sunset = await build('sunset')
+const manhattan = await build('manhattan')
 
-function blocked(b, x, z, feetY) {
-  for (const c of b.colliders)
+function blocked(colliders, x, z, feetY) {
+  for (const c of colliders)
     if (Math.abs(x - c.x) < c.w / 2 + .3 && Math.abs(z - c.z) < c.d / 2 + .3 &&
         c.y + c.h / 2 > feetY + .55 && c.y - c.h / 2 < feetY + 1.75) return true
   return false
 }
-function reachable(b, from, to, feetY, bounds) {
-  const step = .4, seen = new Set()
+function reachable(colliders, from, to, feetY, bounds) {
+  const step = .5, seen = new Set()
   const gx = x => Math.round((x - bounds[0]) / step)
   const gz = z => Math.round((z - bounds[2]) / step)
   const q = [[gx(from[0]), gz(from[1])]]
@@ -47,7 +49,7 @@ function reachable(b, from, to, feetY, bounds) {
   while (q.length) {
     const [ix, iz] = q.pop()
     const x = bounds[0] + ix * step, z = bounds[2] + iz * step
-    if (Math.hypot(x - to[0], z - to[1]) < .8) return true
+    if (Math.hypot(x - to[0], z - to[1]) < .9) return true
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nx = ix + dx, nz = iz + dz
       const wx = bounds[0] + nx * step, wz = bounds[2] + nz * step
@@ -56,87 +58,90 @@ function reachable(b, from, to, feetY, bounds) {
       const k = nx + ',' + nz
       if (seen.has(k)) continue
       seen.add(k)
-      if (!blocked(b, wx, wz, feetY)) q.push([nx, nz])
+      if (!blocked(colliders, wx, wz, feetY)) q.push([nx, nz])
     }
   }
   return false
 }
 
-test('all ten buildings are placed with entry records', () => {
-  assert.equal(buildings.length, 10)
-  for (const b of buildings) {
-    assert.ok(b.entry.door && b.entry.hatch && b.entry.streetDoor && b.entry.lift)
-    // Map marker spot is the street door itself.
-    assert.equal(b.street.x, b.entry.streetDoor.x)
-    assert.equal(b.street.z, b.entry.streetDoor.z)
-  }
-})
-
-for (const b of buildings) {
-  test(`${b.type}: every entry path is walkable`, () => {
-    const {x: cx, z: cz} = b.centre, fy = b.floorY, e = b.entry
-    const roofBounds = [cx - 14, cx + 14, cz - 12, cz + 12]
-    // Rooftop door: deck -> inside, then to lift cab and stair foot.
-    assert.ok(reachable(b, [cx, cz + 11], [cx, cz + 5], fy, roofBounds), 'door in')
-    assert.ok(reachable(b, [cx, cz + 5], [e.lift.x, e.lift.z], fy, roofBounds), 'to lift')
-    assert.ok(reachable(b, [cx, cz + 5], [cx + b.W / 2 - 1.9, cz - 2.2], fy,
-      roofBounds), 'to stairs')
-    // Street door -> ground-floor lobby -> themed room and lift core.
-    const groundBounds=[e.pavilion.x-6,e.pavilion.x+8,e.pavilion.z-7,e.pavilion.z+7]
-    const roomPoints=[[-.6,-3.1],[.8,-2.2],[3,-4],[-1.25,-3.1],[1.6,-3.8]]
-      .map(([dx,dz])=>[e.pavilion.x+dx,e.pavilion.z+dz])
-    assert.ok(roomPoints.some(point=>reachable(b,
-      [e.streetDoor.x + 3, e.streetDoor.z],point,0,groundBounds)),
-      'street to ground room')
-    assert.ok(reachable(b, [e.streetDoor.x + 3, e.streetDoor.z],
-      [e.pavilion.x + GROUND_FLOOR.lift.dx + .8,
-       e.pavilion.z + GROUND_FLOOR.lift.dz], 0, groundBounds),
-      'street to ground lift')
-    assert.ok(roomPoints.some(point=>reachable(b,point,
-      [e.streetDoor.x + 3, e.streetDoor.z],0,groundBounds)),
-      'ground room back to street')
-    // Hatch: no collider seals the drop column at roof level, and
-    // the stairs climb in even rises to the top step under the gap.
-    assert.ok(!b.colliders.some(c => Math.abs(e.hatch.x - c.x) < c.w / 2 &&
-      Math.abs(e.hatch.z - c.z) < c.d / 2 &&
-      c.y - c.h / 2 > fy + 4.0 && c.y - c.h / 2 < fy + 4.4), 'hatch open')
-    const steps = hatchStairs(b.W, b.D, 4.4)
-    assert.ok(steps.every((st, i) => !i || st.dy - steps[i - 1].dy <= .55), 'climb')
-    // Guidance prompts fire at each entry.
-    assert.equal(guideState([b],
-      {x: e.streetDoor.x + 4, y: 0, z: e.streetDoor.z})?.kind, 'streetDoor')
-    assert.equal(guideState([b],
-      {x: e.door.x, y: fy, z: e.door.z + 4})?.kind, 'door')
-    assert.equal(guideState([b],
-      {x: e.hatch.x, y: fy + 5, z: e.hatch.z})?.kind, 'hatch')
-    assert.equal(guideState([b],
-      {x: e.lift.x, y: fy, z: e.lift.z})?.kind, 'lift')
-    assert.equal(guideState([b], {x: cx, y: fy, z: cz})?.kind, 'inside')
+for (const [city, api] of [['sunset', sunset], ['manhattan', manhattan]]) {
+  test(`${city}: five landmarks placed, doors at the street datum`, () => {
+    assert.equal(api.buildings.length, 5)
+    for (const b of api.buildings) {
+      // Map marker spot is the street door itself, at the datum
+      // (library terrace excepted), never floating at y=0.
+      assert.equal(b.street.x, b.entry.streetDoor.x)
+      assert.equal(b.street.z, b.entry.streetDoor.z)
+      assert.ok(b.street.y >= STREET_Y && b.street.y < STREET_Y + 2,
+        `${b.name} door y ${b.street.y}`)
+      assert.equal(b.floorY, CELL_Y)
+      assert.ok(b.entry.inspection.y > CELL_Y && b.entry.inspection.y < CELL_Y + 3)
+      // Porch geometry bottoms out on the pavement datum.
+      let minY = Infinity
+      b.porch.traverse(o => {
+        if (!o.isMesh) return
+        o.geometry.computeBoundingBox()
+        minY = Math.min(minY, o.geometry.boundingBox.min.y)
+      })
+      assert.ok(minY > -1.2 && minY < .2, `${b.name} porch minY ${minY}`)
+      // Cells start hidden (perf lazy); colliders are distance-gated.
+      assert.equal(b.group.visible, false)
+      assert.ok(b.colliders.length > 30, `${b.name} colliders ${b.colliders.length}`)
+      assert.ok(b.npcs.length >= 4)
+    }
+    // Shapes far from every door/cell: nothing submitted.
+    assert.equal(api.shapes({x: 4000, y: STREET_Y, z: 4000}).length, 0)
   })
+
+  for (const b of api.buildings) {
+    test(`${city} ${b.name}: cell walkable entry -> far end -> exit`, () => {
+      const c = b.cell
+      const bounds = [c.cx - c.W / 2 - 1, c.cx + c.W / 2 + 1,
+        c.cz - c.D / 2 - 1, c.cz + c.D / 2 + 1]
+      const arrive = [b.arrive.x, b.arrive.z]
+      // Far end of the room (north wall centre offset to a clear lane).
+      const far = [c.cx + c.W / 4, c.cz - c.D / 2 + 3.2]
+      assert.ok(reachable(b.cellColliders, arrive, far, CELL_Y, bounds),
+        'entry to far end')
+      assert.ok(reachable(b.cellColliders, far, [b.exit.x, b.exit.z], CELL_Y, bounds),
+        'far end back to exit doorway')
+      // Side lanes reachable too (not a sealed centre corridor).
+      for (const s of [-1, 1])
+        assert.ok(reachable(b.cellColliders, arrive,
+          [c.cx + s * (c.W / 2 - 3.4), c.cz], CELL_Y, bounds), `side ${s}`)
+      // The exit doorway itself is not sealed by a collider.
+      assert.ok(!blocked(b.cellColliders, b.exit.x, b.exit.z, CELL_Y), 'exit clear')
+      assert.ok(!blocked(b.cellColliders, b.arrive.x, b.arrive.z, CELL_Y), 'arrive clear')
+    })
+  }
 }
 
-test('markers cull by distance and height; lift jump triggers fire', () => {
-  const b = buildings[0], e = b.entry
-  // Far away: no markers.
-  step(.016, {x: 5000, y: 0, z: 5000}, {}, {})
-  assert.equal(b.roofGuide.visible, false)
-  assert.equal(b.streetGuide.visible, false)
-  // At the street door: street markers on, rooftop markers off.
-  step(.016, {x: e.streetDoor.x + 4, y: 0, z: e.streetDoor.z}, {}, {})
-  assert.equal(b.streetGuide.visible, true)
-  assert.equal(b.roofGuide.visible, false)
-  // On the roof deck: rooftop markers on, street markers off.
-  step(.016, {x: e.door.x, y: b.floorY, z: e.door.z + 4}, {}, {})
-  assert.equal(b.roofGuide.visible, true)
-  assert.equal(b.streetGuide.visible, false)
-  // Jump at the ground lift/stairs rides up to the upper lift cab.
-  respawns.length = 0
-  step(.016, {x: e.pavilion.x + GROUND_FLOOR.lift.dx, y: 0,
-    z: e.pavilion.z + GROUND_FLOOR.lift.dz}, {}, {jumpDown: true})
-  assert.deepEqual(respawns.at(-1), [e.lift.x, b.floorY + .25, e.lift.z])
-  // Jump in the upper cab rides back down into the ground lobby.
-  step(2, {x: e.lift.x, y: b.floorY, z: e.lift.z}, {}, {jumpDown: true})
-  assert.deepEqual(respawns.at(-1),
-    [e.pavilion.x + GROUND_FLOOR.lift.dx + .4, .3,
-     e.pavilion.z + GROUND_FLOOR.lift.dz])
+test('walking through the street door enters; the south doorway leaves', () => {
+  const api = sunset, b = api.buildings[0] // Grand Central
+  const door = b.entry.streetDoor
+  // Approach from the sidewalk: prompt, porch + guide visible.
+  api.step(.016, {x: door.x, y: STREET_Y, z: door.z + 9}, {}, {}, 0)
+  assert.equal(b.porch.visible, true)
+  assert.equal(b.guide.visible, true)
+  assert.equal(guideState(api.buildings,
+    {x: door.x, y: STREET_Y, z: door.z + 9}).kind, 'streetDoor')
+  // Cross the threshold: respawn inside the cell, facing into it.
+  api.step(.016, {x: door.x, y: STREET_Y, z: door.z + .5}, {}, {}, 0)
+  assert.equal(api.respawns.length, 1)
+  assert.deepEqual(api.respawns[0].at, [b.arrive.x, b.arrive.y, b.arrive.z])
+  assert.equal(api.respawns[0].yaw, Math.PI)
+  // Inside: cell visible, residents present, prompt says how to leave.
+  api.step(.016, {x: b.centre.x, y: CELL_Y, z: b.centre.z}, {}, {}, 0)
+  assert.equal(b.group.visible, true)
+  assert.equal(guideState(api.buildings,
+    {x: b.centre.x, y: CELL_Y, z: b.centre.z}).kind, 'inside')
+  // Walk to the exit doorway after the cooldown: back to the sidewalk.
+  for (let i = 0; i < 120; i++)
+    api.step(.016, {x: b.centre.x, y: CELL_Y, z: b.centre.z}, {}, {}, 0)
+  api.step(.016, {x: b.exit.x, y: CELL_Y, z: b.exit.z}, {}, {}, 0)
+  assert.equal(api.respawns.length, 2)
+  assert.deepEqual(api.respawns[1].at, [b.leave.x, b.leave.y, b.leave.z])
+  // Leave spot is on the pavement in front of the door.
+  assert.ok(Math.hypot(b.leave.x - door.x, b.leave.z - door.z) > 3.5)
+  assert.ok(Math.abs(b.leave.y - STREET_Y) < .5)
 })

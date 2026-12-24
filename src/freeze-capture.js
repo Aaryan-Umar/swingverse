@@ -33,7 +33,10 @@ export function freezeReport({city='unknown',hitches=[],frames=[],longTasks=[],
   }
   if(longTasks.length){
     lines.push('',`Long tasks (${longTasks.length}, newest last):`)
-    for(const t of longTasks)lines.push(`- ${round(t.ms)} ms${t.name?` · ${t.name}`:''}`)
+    // Buffered entries can predate Dev mode by minutes, so each carries
+    // when it happened, as seconds since the page began.
+    for(const t of longTasks)lines.push(`- ${round(t.ms)} ms${t.name?` · ${t.name}`:''}`+
+      (Number.isFinite(t.startTime)?` · at +${round(t.startTime/1000)}s`:''))
   }
   if(frames.length){
     const values=frames.map(f=>f.ms).filter(Number.isFinite)
@@ -50,28 +53,36 @@ export function createFreezeCapture({enabled=false,city='unknown',context=()=>nu
   clipboard=globalThis.navigator?.clipboard,now=()=>performance.now()}={}){
   if(!enabled)return null
   const frames=[],hitches=[],longTasks=[]
-  let observer=null,lastFrameAt=null
+  let observer=null,lastFrameAt=null,stopped=false
   const push=(list,item,limit)=>{list.push(item);if(list.length>limit)list.shift()}
   try{
     if(typeof Observer==='function'){
       observer=new Observer(list=>{
+        if(stopped)return
         for(const entry of list.getEntries()){
           if(entry.duration<thresholdMs)continue
-          push(longTasks,{ms:entry.duration,
+          push(longTasks,{ms:entry.duration,startTime:entry.startTime,
             name:entry.attribution?.[0]?.name},40)
         }
       })
-      observer.observe({entryTypes:['longtask']})
+      // Buffered, so long tasks from before Dev mode was switched on —
+      // the load itself, the freeze that prompted switching it on — are
+      // in the report too, not only ones from now on. The entryTypes
+      // form has no buffered flag; it is the fallback where the typed
+      // form is refused, and no longtask support at all (Safari,
+      // Firefox) simply leaves the observer out.
+      try{observer.observe({type:'longtask',buffered:true})}
+      catch{observer.observe({entryTypes:['longtask']})}
     }
   }catch{observer=null}
   const capture={
-    get enabled(){return true},
+    get enabled(){return !stopped},
     get counts(){return {frames:frames.length,hitches:hitches.length,longTasks:longTasks.length}},
     // Called once per drawn frame only while Dev mode is on. Stores
     // numbers in small bounded rings; context is sampled only for a
     // hitch, never for an ordinary frame.
     frame({ms,cpuMs=0,stepMs=0,renderMs=0}={}){
-      if(!Number.isFinite(ms))return false
+      if(stopped||!Number.isFinite(ms))return false
       push(frames,{ms,cpuMs,stepMs,renderMs},180)
       if(ms<thresholdMs)return false
       const at=now()
@@ -105,7 +116,11 @@ export function createFreezeCapture({enabled=false,city='unknown',context=()=>nu
       await clipboard.writeText(text)
       return {ok:true,text}
     },
-    stop(){observer?.disconnect();observer=null}
+    // Stopping disables capture, not just the observer: a held reference
+    // (the console hook, a stale closure) records nothing more, and any
+    // observer callback already queued is ignored. What was captured
+    // stays readable through report()/copy().
+    stop(){stopped=true;observer?.disconnect();observer=null}
   }
   return capture
 }
