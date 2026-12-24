@@ -47,9 +47,12 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
   // --- Mixamo clips (lazy chunk; procedural poses cover until loaded,
   // and remain the fallback for slots with no clip yet) ---
   let clipBones = null, clipData = null
-  const bindWorld = new Map()
+  const bindWorld = new Map(), bindPos = new Map()
   root.updateMatrixWorld(true)
-  for (const b of bones) bindWorld.set(b.name,b.getWorldQuaternion(new T.Quaternion()))
+  for (const b of bones) {
+    bindWorld.set(b.name,b.getWorldQuaternion(new T.Quaternion()))
+    bindPos.set(b.name,b.getWorldPosition(new T.Vector3()))
+  }
   function setClips(mod) {
     clipData = {}
     for (const [name,c] of Object.entries(mod.MIXAMO_CLIPS))
@@ -71,12 +74,18 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
     }
     // Absolute-pose alignment: rotate this rig's bind segment direction
     // onto Mixamo's, so a raised arm in the clip raises this rig's arm
-    // to the same place despite the different bind poses.
+    // to the same place despite the different bind poses. Bind positions
+    // are the ones captured at creation: clips load async, by which
+    // time the solvers have posed the figure (arms down at idle), and
+    // aligning from that pose raised every clip's arms sideways.
     const from = new T.Vector3(), to = new T.Vector3(), dir = new T.Vector3()
     for (const entry of clipBones) {
-      const child = clipBones.find(e => e.parent === entry)
-      entry.bone.getWorldPosition(from)
-      if (child) child.bone.getWorldPosition(to)
+      // Segment child in baked-bone order (hip->spine_01, spine_03->neck),
+      // matching the bake; bone order would pick a leg/shoulder instead.
+      const child = clipBones.filter(e => e.parent === entry)
+        .sort((a,b) => a.idx-b.idx)[0]
+      from.copy(bindPos.get(entry.bone.name))
+      if (child) to.copy(bindPos.get(child.bone.name))
       else to.copy(from).add(dir.set(0,-1,0))
       dir.copy(to).sub(from)
       const mixDir = mod.MIXAMO_BIND_DIRS?.[entry.bone.name]
@@ -176,12 +185,15 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
     else if (clip.name === 'roll' && free?.dodge > 0) clip.time = (1-free.dodge)*c.dur
     else clip.time += dt*clip.rate
     const hipBone = byName.get('hip')
+    // Snapshot solver worlds before overwriting any local, or a child's
+    // "solver pose" already contains its parent's clip pose.
+    for (const entry of clipBones)
+      entry.bone.getWorldQuaternion(entry.solver ??= new T.Quaternion())
     for (const entry of clipBones) {
       const pos = sampleClip(c,clip.time,entry.idx,qDesired)
       qDesired.premultiply(rootQ).multiply(entry.align).multiply(entry.bind)
-      entry.bone.getWorldQuaternion(qSolver)
       const weight = clip.weight*(entry.leg ? clip.leg : 1)
-      entry.blended.copy(qSolver).slerp(qDesired,weight)
+      entry.blended.copy(entry.solver).slerp(qDesired,weight)
       if (entry.parent) {
         invParent.copy(entry.parent.blended).invert()
         entry.bone.quaternion.copy(invParent).multiply(entry.blended)
@@ -217,6 +229,9 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
       vy:action.velocity?.y||0,touchdown:action.touchdown,
       speed:action.speed||0},swing)
     applyClip(dt,action,free)
+    // Procedural poses that duplicate a playing clip fade out, or the
+    // two stack into a contortion (vault/climb/flip especially).
+    const clipOn = (...names) => names.includes(clip.name) ? clip.weight : 0
     const crouch = free?.crouch || 0
     const perch = free?.perch || 0
     const hip = byName.get('hip')
@@ -282,15 +297,15 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
     }
     // Turn in place: shoulders lead, hips and a shuffling step follow.
     if (free?.turn > .02) {
-      const w = free.turn*free.turnSide
+      const w = free.turn*free.turnSide*(1-.8*clipOn('turn'))
       turn('spine_03',Y,w*.34); turn('hip',Y,w*.2)
       turn('head',Y,w*.22)
-      both('upperleg',X,-.3*free.turn,-.12*free.turn)
-      both('upperarm',Z,.22*free.turn,-.22*free.turn)
+      both('upperleg',X,-.3*free.turn*(1-.8*clipOn('turn')),-.12*free.turn*(1-.8*clipOn('turn')))
+      both('upperarm',Z,.22*free.turn*(1-.8*clipOn('turn')),-.22*free.turn*(1-.8*clipOn('turn')))
     }
     // Idle variations: weight shift, neck/shoulder stretch, arm cross.
     if (free && free.idleTier > 0 && action.mode === 'ground') {
-      const tier = free.idleTier, ph = t*.9
+      const tier = free.idleTier*(1-.75*clipOn('talk','idle')), ph = t*.9
       turn('hip',Z,.05*Math.sin(ph)*Math.min(1,tier))
       turn('spine_03',Y,.14*Math.sin(ph*.53)*Math.min(1,tier))
       if (tier >= 2) {
@@ -333,7 +348,7 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
     }
     // Vault: lead hand plants, legs split over the obstacle, chest low.
     if (free?.vaulting) {
-      const u = sat(free.vault), arc = Math.sin(u*Math.PI)
+      const u = sat(free.vault), arc = Math.sin(u*Math.PI)*(1-.88*clipOn('vault'))
       turn('spine_02',X,.5*arc); turn('spine_03',X,.3*arc)
       turn('upperarm_r',X,-1.25*arc); turn('lowerarm_r',X,.55*arc)
       turn('upperarm_l',X,.75*arc)
@@ -343,13 +358,14 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
     }
     // Wall climb / crawl: alternating reaches, body pressed to the wall.
     if (action.mode === 'wall' && free) {
-      const ph = free.climbPhase, reachL = Math.sin(ph), reachR = Math.sin(ph+Math.PI)
+      const ph = free.climbPhase, kw = 1-.85*clipOn('climb','climbup','hang')
+      const reachL = Math.sin(ph)*kw, reachR = Math.sin(ph+Math.PI)*kw
       turn('upperarm_l',X,-.85*Math.max(0,reachL))
       turn('upperarm_r',X,-.85*Math.max(0,reachR))
       turn('upperleg_l',X,-.6*Math.max(0,reachR))
       turn('upperleg_r',X,-.6*Math.max(0,reachL))
-      both('lowerleg',X,.7)
-      turn('spine_02',X,.18)
+      both('lowerleg',X,.7*kw)
+      turn('spine_02',X,.18*kw)
       if (free.crawl) {
         both('upperarm',X,-.7); both('upperleg',X,-.8)
         both('lowerleg',X,1.25); turn('head',X,-.5)
@@ -411,7 +427,7 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
     if (swing.flip > 0) flipAge = .12
     else flipAge += dt
     if (flipAge < .75 && (action.mode === 'air' || action.mode === 'jump')) {
-      const w = Math.sin(Math.min(1,flipAge/.75)*Math.PI)
+      const w = Math.sin(Math.min(1,flipAge/.75)*Math.PI)*(1-.75*clipOn('flip'))
       both('upperleg',X,-.45*w); both('lowerleg',X,.7*w)
       turn('spine_02',X,.22*w); turn('spine_03',Y,.3*w)
       both('upperarm',X,-.5*w); turn('head',X,.16*w)

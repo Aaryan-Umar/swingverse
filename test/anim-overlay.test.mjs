@@ -101,6 +101,57 @@ test('baked Mixamo clips drive idle, walk and wave', async () => {
   assert.ok(arm.quaternion.angleTo(new T.Quaternion()) > .05)
   for (const b of bones) assert.ok(Number.isFinite(b.quaternion.w))
 })
+test('clips loading after the solver poses still hang arms at idle', async () => {
+  // Regression: setClips aligned from live world positions, but clips
+  // load async — by then the solver has posed arms down, so alignment
+  // rotated every clip's arms back out sideways (bent T-pose, claw
+  // hands). Alignment must come from bind positions captured at
+  // creation. A-pose rig, like the game skeleton.
+  const root = new T.Group(), bones = []
+  const make = (name,parent,pos=[0,0,0]) => {
+    const b = new T.Bone(); b.name = name; b.position.set(...pos)
+    parent.add(b); bones.push(b); return b
+  }
+  const hip = make('hip',root,[0,.95,0])
+  const s1 = make('spine_01',hip,[0,.15,0]), s2 = make('spine_02',s1,[0,.15,0])
+  const s3 = make('spine_03',s2,[0,.15,0]), neck = make('neck',s3,[0,.12,0])
+  make('head',neck,[0,.1,0])
+  for (const [side,sgn] of [['_l',1],['_r',-1]]) {
+    const sh = make('shoulder'+side,s3,[sgn*.08,.05,0])
+    const ua = make('upperarm'+side,sh,[sgn*.09,0,0])
+    const la = make('lowerarm'+side,ua,[sgn*.23,-.16,0])
+    make('hand'+side,la,[sgn*.21,-.15,0])
+    const ul = make('upperleg'+side,hip,[sgn*.1,-.05,0])
+    const ll = make('lowerleg'+side,ul,[0,-.42,0])
+    const ft = make('foot'+side,ll,[0,-.42,0])
+    make('ball'+side,ft,[0,-.05,.12])
+  }
+  root.updateMatrixWorld(true)
+  const overlay = createAnimOverlay(bones,root) // clips import async
+  const poseDown = () => {
+    for (const [n,sgn] of [['upperarm_l',1],['upperarm_r',-1]])
+      bones.find(b => b.name === n).quaternion
+        .setFromAxisAngle(new T.Vector3(0,0,1),sgn*-.95)
+  }
+  poseDown(); root.updateMatrixWorld(true)
+  await new Promise(r => setTimeout(r,300)) // import resolves, setClips runs
+  const fm = createFreeMove()
+  const sample = {mode:'ground',speed:0,vy:0,yaw:0,localX:0,localZ:0,
+    narrow:false,anchored:false,tension:0,catchAge:Infinity,
+    releaseAge:Infinity,flip:null,dive:false,touchdown:Infinity,impact:0}
+  for (let i = 0; i < 180; i++) {
+    fm.state.tick = i; hip.position.set(0,.95,0); poseDown()
+    fm.update(1/60,sample,{x:0,y:0})
+    overlay.apply(i/60,1/60,action({free:fm.state}),false)
+    root.updateMatrixWorld(true)
+  }
+  const pos = n => bones.find(b => b.name === n).getWorldPosition(new T.Vector3())
+  for (const side of ['_l','_r']) {
+    const dir = pos('lowerarm'+side).sub(pos('upperarm'+side)).normalize()
+    assert.ok(dir.y < -.8, `upperarm${side} dir y ${dir.y}`)
+    assert.ok(pos('hand'+side).y < 1.1, `hand${side} y ${pos('hand'+side).y}`)
+  }
+})
 test('retargeted clips put limbs where the clip puts them', async () => {
   const clips = await import('../src/player/mixamo-clips.js')
   const {createFreeMove} = await import('../src/player/free-move.js')
