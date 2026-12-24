@@ -52,6 +52,16 @@ export function lotStrips(t) {
           if (to-base < .5) continue
           // A little under the fronts' own pavement, to meet it.
           to = Math.min(to+1.5,base+REACH)
+          // The strip is a rectangle in the street's frame, read at its
+          // middle: at an acute junction its far corners project across
+          // the crossing carriageway. Pull `to` back until both far
+          // corners (and both kerb corners) stand clear of other
+          // streets, or leave the step unpaved.
+          const cornerAt = o => [a,b].some(t =>
+            corner(ax+ux*t+nx*o,az+uz*t+nz*o,s))
+          if (cornerAt(base+.5)) continue
+          while (to > base+.5 && cornerAt(to)) to -= 1
+          if (to-base < .5) continue
           out.push({x0:ax+ux*a,z0:az+uz*a,x1:ax+ux*b,z1:az+uz*b,nx,nz,from:base,to})
         }
       }

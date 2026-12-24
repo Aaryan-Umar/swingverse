@@ -4,7 +4,7 @@
 // result is a handful of geometries, so a tile is three draws however many
 // buildings it holds.
 import {BufferAttribute,BufferGeometry,DataUtils,Float16BufferAttribute,ShapeUtils,Vector2} from 'three'
-import {area,grain,offset,reverse} from './polygon.js'
+import {area,grain,inside,offset,reverse} from './polygon.js'
 import {free,resized} from '../render/free.js'
 import {cover} from './cover.js'
 import {PARTY,TILE} from './format.js'
@@ -167,8 +167,34 @@ export function lid(layer,rings,y,style) {
     x0 = Math.min(x0,points[i]); x1 = Math.max(x1,points[i]); z0 = Math.min(z0,points[i+1]); z1 = Math.max(z1,points[i+1])
   }
   const faces = triangulate(rings)
-  if (!faces.length) return null
-  layer.grow(points.length/2,faces.length*3)
+  // A ring the triangulator cannot cover whole (a self-touching or
+  // degenerate outline in the data) must not leave the building a
+  // hollow shell with only its parapet ring showing: fan the outline
+  // from its middle a hair below, under whatever triangles there are.
+  const want = Math.abs(area(rings[0]))-rings.slice(1).reduce((s,r) => s+Math.abs(area(r)),0)
+  let got = 0
+  for (const [a,b,c] of faces)
+    got += Math.abs((points[2*b]-points[2*a])*(points[2*c+1]-points[2*a+1])-
+      (points[2*b+1]-points[2*a+1])*(points[2*c]-points[2*a]))/2
+  const outline = rings[0], n = outline.length/2
+  let cx = 0, cz = 0
+  for (let i = 0; i < outline.length; i += 2) { cx += outline[i]; cz += outline[i+1] }
+  cx /= n; cz /= n
+  // The middle itself open (a self-crossing outline whose signed area
+  // the triangles can still match) is the hollow case that shows.
+  const middleCovered = faces.some(([a,b,c]) => {
+    const d = (points[2*b+1]-points[2*c+1])*(points[2*a]-points[2*c])+
+      (points[2*c]-points[2*b])*(points[2*a+1]-points[2*c+1])
+    if (!d) return false
+    const l1 = ((points[2*b+1]-points[2*c+1])*(cx-points[2*c])+
+      (points[2*c]-points[2*b])*(cz-points[2*c+1]))/d
+    const l2 = ((points[2*c+1]-points[2*a+1])*(cx-points[2*c])+
+      (points[2*a]-points[2*c])*(cz-points[2*c+1]))/d
+    return l1 >= -.01 && l2 >= -.01 && 1-l1-l2 >= -.01
+  })
+  const fan = want > 1 && (got < want*.9 || inside(rings,cx,cz) && !middleCovered)
+  if (!faces.length && !fan) return null
+  layer.grow(points.length/2+(fan ? n+1 : 0),faces.length*3+(fan ? n*3 : 0))
   const list = []
   for (let i = 0; i < points.length; i += 2)
     list.push(points[i],y,points[i+1],(points[i]-x0)/Math.max(1,x1-x0),(points[i+1]-z0)/Math.max(1,z1-z0))
@@ -179,6 +205,18 @@ export function lid(layer,rings,y,style) {
     const cross = (points[2*b]-ax)*(points[2*c+1]-az)-(points[2*b+1]-az)*(points[2*c]-ax)
     if (cross < 0) layer.tri(base+a,base+b,base+c)
     else layer.tri(base+a,base+c,base+b)
+  }
+  if (fan) {
+    const under = []
+    for (let i = 0; i < outline.length; i += 2) under.push(outline[i],y-.04,outline[i+1],.5,.5)
+    under.push(cx,y-.04,cz,.5,.5)
+    const b0 = layer.points(under,[0,1,0],style)
+    for (let k = 0; k < n; k++) {
+      const a = k, b = (k+1)%n
+      const cross = (outline[2*b]-outline[2*a])*(cz-outline[2*a+1])-(outline[2*b+1]-outline[2*a+1])*(cx-outline[2*a])
+      if (cross < 0) layer.tri(b0+a,b0+b,b0+n)
+      else layer.tri(b0+a,b0+n,b0+b)
+    }
   }
   return {points,faces}
 }
@@ -330,9 +368,6 @@ export class Shell {
   }
 }
 
-// Lids drawn only for their triangles (the wide shadow map's).
-const scratch = {grow() {},points() { return 0 },tri() {}}
-
 // One building into the layers; its collision shapes into shapes.
 function building(L,shapes,b,band,city,engine) {
   const st = style(b,band)
@@ -366,8 +401,11 @@ function building(L,shapes,b,band,city,engine) {
       // the lot's box can overhang a notch in the lot below it.
       solids(shapes,t.rings,k ? y0 : WATER,t.top)
       y0 = t.top
-      // A roof the engine draws keeps the lid only for the wide shadow map.
-      const top = lid(roofs?.[k] ? scratch : L.decks,t.rings,t.top,{color:st.roof,kind:st.roofKind})
+      // A roof the engine fans out still gets the island's lid a hair
+      // below the fan: if the engine's roof section is ever dropped
+      // (facade/blocks.js finish, where sections and masses must line
+      // up), the building keeps a roof instead of a hollow parapet ring.
+      const top = lid(L.decks,t.rings,roofs?.[k] ? t.top-.03 : t.top,{color:st.roof,kind:st.roofKind})
       L.shade?.lid(top,t.top)
       continue
     }

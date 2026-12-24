@@ -426,6 +426,15 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
     // one-tick request, so the overlay times it).
     if (swing.flip > 0) flipAge = .12
     else flipAge += dt
+    // Parkour Space-flip tuck (root somersaults in parkour.frame;
+    // tuck only here, never the flip clip stacked on top).
+    if (free?.flipTuck > .02 && action.mode === 'air') {
+      const w = free.flipTuck
+      both('upperleg',X,-.85*w); both('lowerleg',X,1.15*w)
+      turn('spine_01',X,.3*w); turn('spine_02',X,.34*w)
+      both('upperarm',X,-.7*w); both('lowerarm',X,-.5*w)
+      turn('head',X,.28*w)
+    }
     if (flipAge < .75 && (action.mode === 'air' || action.mode === 'jump')) {
       const w = Math.sin(Math.min(1,flipAge/.75)*Math.PI)*(1-.75*clipOn('flip'))
       both('upperleg',X,-.45*w); both('lowerleg',X,.7*w)

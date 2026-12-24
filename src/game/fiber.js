@@ -17,14 +17,15 @@ export function spool(nib,marks,side,dye) {
   const speed=V(), change=V(), pull=V(), point=V(), drop=V()
   const ink=[0,0,0], hair=[0,0,0]
   const modes=[{p:V(),v:V()},{p:V(),v:V()}]
-  let active=false, reach=0, age=0, free=0, tension=0, seed=0, travel=0, sag=0
+  let active=false, reach=0, age=0, free=0, tension=0, seed=0, travel=0, sag=0, held=null
 
-  function reset(){ active=false; reach=0; sag=0 }
+  function reset(){ active=false; reach=0; sag=0; held=null }
 
   // The line as it hangs once caught, with no cast and no marks: for a
   // line that is first drawn when it has long been held.
   function hold(t,wrist,target,action,yaw) {
     active=true; age=flight+1; free=0; travel=1; reach=1
+    held=target
     tip.copy(target)
     hand.copy(wrist)
     seed=side*1.73+t*7.1
@@ -62,9 +63,16 @@ export function spool(nib,marks,side,dye) {
   // samples drawn: all of them for the player's own line, fewer for a line
   // seen from farther off.
   function step(t,dt,wrist,target,action,yaw,u,glow=0,fine=1) {
-    const cast=target && (!active || tip.distanceToSquared(target)>.0001)
+    // A moving anchor (helicopter ring) is the same target object
+    // travelling: follow it every frame, never recast. The old
+    // distance check drew the tip static until it had moved 1 cm,
+    // then recast (age/reach reset) every frame at cruise speed.
+    const cast=target && (!active || (target!==held &&
+      tip.distanceToSquared(target)>.0001))
+    if(target && target===held && active) tip.copy(target)
     if(cast) {
       active=true; age=free=travel=0
+      held=target
       tip.copy(target)
       hand.copy(wrist)
       seed=side*1.73+t*7.1
@@ -75,7 +83,7 @@ export function spool(nib,marks,side,dye) {
       for(const {p,v} of modes) { p.setScalar(0); v.setScalar(0) }
       marks.flick(wrist,tip,speed,'cast')
     } else if(!target && active) {
-      active=false
+      active=false; held=null
       free=0
       marks.flick(wrist,tip,speed,'release')
     }

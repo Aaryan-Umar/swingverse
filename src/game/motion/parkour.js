@@ -36,6 +36,7 @@ export function parkour(geo,body,p,v,action,wind) {
   // When a wall pins the runner against a low obstacle, judge the
   // approach along the wall. Keep the actual contact for the vault.
   function cornerStep(a,b,intent,press) {
+    if (!a?.s || !b?.s) return null
     const ledge = a.s.maxY < b.s.maxY ? a : b
     if (!lowObstacle(ledge.s)) return null
     const wall = ledge === a ? b : a

@@ -6,19 +6,16 @@ import {
   mainRotorHit, tailRotorHit, bodyHit, helicopterImpact,
   helicopterAudioMix, pickSwingAnchor,
   HELI_BOXES, HELI_FLEET, HELI_ANCHORS, HELI_SCALE_XZ, HELI_SCALE_Y,
-  ROTOR_RADIUS, ROTOR_Y, SKID_Y, ANCHOR_RANGE, MAST_Z_LOCAL,
-  TAIL_ROTOR_LOCAL, cruiseAltitude,
+  ROTOR_RADIUS, ROTOR_Y, ROTOR_LOCAL_RADIUS, ROTOR_Y_LOCAL, SKID_Y, ANCHOR_RANGE, MAST_Z_LOCAL,
+  TAIL_ROTOR_LOCAL, cruiseAltitude, helicopterWorld, rotorSweepHit,
 } from '../src/expansion/helicopter.js'
 
 const ctx = () => ({scene:{add(){}},summit:{position:[0,460,0]},
   u:{night:{value:0}}})
 // World point at helicopter-local (lx,ly,lz) for a state.
 function at(state,lx,ly,lz) {
-  const c = Math.cos(state.yaw), s = Math.sin(state.yaw)
-  const x = lx*HELI_SCALE_XZ, z = lz*HELI_SCALE_XZ
-  return {x:state.position.x+x*c+z*s,
-    y:state.position.y+ly*HELI_SCALE_Y,
-    z:state.position.z-x*s+z*c}
+  const v = helicopterWorld(lx,ly,lz,state,new T.Vector3())
+  return {x:v.x,y:v.y,z:v.z}
 }
 
 test('flight path varies, banks into the turn, and leaves/returns', () => {
@@ -56,11 +53,9 @@ test('main rotor disc is exact about the mast', () => {
   const s = helicopterAt(0,[0,0],272)
   const planeY = s.position.y+ROTOR_Y
   // Just inside / outside the rim, at blade height, lateral of mast.
-  const inside = at(s,(ROTOR_RADIUS-.05)/HELI_SCALE_XZ,0,MAST_Z_LOCAL)
-  inside.y = planeY-.9
+  const inside = at(s,(ROTOR_RADIUS-.05)/HELI_SCALE_XZ,ROTOR_Y_LOCAL-.75,MAST_Z_LOCAL)
   assert.equal(mainRotorHit(inside,s),true)
-  const outside = at(s,(ROTOR_RADIUS+.05)/HELI_SCALE_XZ,0,MAST_Z_LOCAL)
-  outside.y = planeY-.9
+  const outside = at(s,(ROTOR_RADIUS+.05)/HELI_SCALE_XZ,ROTOR_Y_LOCAL-.75,MAST_Z_LOCAL)
   assert.equal(mainRotorHit(outside,s),false)
   // Below the disc (hanging under the belly) and above it: safe.
   const below = at(s,0,0,MAST_Z_LOCAL); below.y = planeY-4
@@ -119,8 +114,10 @@ test('colliders match the model boxes and carry velocity + omega', async () => {
   const skids = byTag('helicopter-skid')
   assert.ok(skids.length >= 4)
   const rail = skids[0]
-  // Rail top is the landable surface, just above SKID_Y.
-  assert.ok(Math.abs(rail.y+rail.h/2-(s.position.y+SKID_Y+.31)) < .05)
+  // Rail centre is the pitched/banked model point, not yaw-only.
+  const railCentre = helicopterWorld(1.6,-2.22,-.75,s,new T.Vector3())
+  assert.ok(Math.abs(rail.y-railCentre.y) < .05 &&
+    Math.hypot(rail.x-railCentre.x,rail.z-railCentre.z) < .05)
   assert.ok(rail.roof && rail.d > 9)
   for (const sh of shapes.filter(sh => sh.heliId === 'news')) {
     assert.equal(sh.yaw,s.yaw)
@@ -132,7 +129,7 @@ test('colliders match the model boxes and carry velocity + omega', async () => {
   assert.ok(heli.shapes(60).every(sh => sh.heliId !== 'news'))
   assert.ok(heli.shapes(60).length > 0)
   // Anchor hangs below the skids and is catchable from a rooftop.
-  assert.ok(Math.abs(heli.anchor.y-(s.position.y+SKID_Y-.1)) < .01)
+  assert.ok(heli.anchor.distanceTo(helicopterWorld(0,-2.43,0,s,new T.Vector3())) < .01)
   const up = new T.Vector3(0,1,0)
   const roof = new T.Vector3(heli.anchor.x,heli.anchor.y-180,heli.anchor.z)
   assert.ok(heli.swingAnchor(roof,up))
@@ -150,8 +147,7 @@ test('impact damage scales with relative speed; rotors kill', () => {
     {x:s.velocity.x+30,y:0,z:s.velocity.z})
   assert.ok(slow.damage >= 8 && fast.damage > slow.damage)
   assert.ok(fast.damage <= 60 && !fast.lethal)
-  const disc = at(s,3,0,MAST_Z_LOCAL)
-  disc.y = s.position.y+ROTOR_Y-.9
+  const disc = at(s,3,ROTOR_Y_LOCAL-.75,MAST_Z_LOCAL)
   assert.deepEqual(helicopterImpact(disc,s),
     {kind:'rotor',damage:100,lethal:true,heliId:'news'})
   assert.equal(helicopterImpact(at(s,9,-4,0),s),null)
@@ -274,7 +270,7 @@ test('designated anchors: belly, skids, tail boom, with markers', async () => {
     assert.ok(unit.anchorMarkers.every(r => r.name.startsWith('anchor-')))
   }
   // Primary belly anchor still hangs below the skids.
-  assert.ok(Math.abs(heli.anchor.y-(s.position.y+SKID_Y-.1)) < .05)
+  assert.ok(heli.anchor.distanceTo(helicopterWorld(0,-2.43,0,s,new T.Vector3())) < .05)
   // A throw aimed at a skid ring or the boom ring catches that ring.
   const unit = heli.fleet[0]
   for (const kind of ['skid-left','tail-boom']) {
@@ -303,12 +299,12 @@ test('fleet collision: scaled discs, per-ship shapes, fleet impact', async () =>
   const police = helicopterAt(60,[0,0],272,'police')
   assert.equal(police.present,true)
   const rim = at(police,(ROTOR_RADIUS*police.scale-1)/HELI_SCALE_XZ/
-    police.scale,0,MAST_Z_LOCAL)
-  rim.y = police.position.y+ROTOR_Y*police.scale-.9
+    police.scale,ROTOR_Y_LOCAL-.75,MAST_Z_LOCAL)
+
   assert.equal(mainRotorHit(rim,police),true)
   const beyond = at(police,(ROTOR_RADIUS*police.scale+1)/HELI_SCALE_XZ/
-    police.scale,0,MAST_Z_LOCAL)
-  beyond.y = rim.y
+    police.scale,ROTOR_Y_LOCAL-.75,MAST_Z_LOCAL)
+
   assert.equal(mainRotorHit(beyond,police),false)
   const shapes = heli.shapes(60).filter(sh => sh.heliId === 'police')
   assert.equal(shapes.length,HELI_BOXES.length)
@@ -320,8 +316,7 @@ test('fleet collision: scaled discs, per-ship shapes, fleet impact', async () =>
   const fleetPolice = heli.state.fleet.find(x => x.id === 'police')
   const fleetRim = at(fleetPolice,
     (ROTOR_RADIUS*fleetPolice.scale-1)/HELI_SCALE_XZ/fleetPolice.scale,
-    0,MAST_Z_LOCAL)
-  fleetRim.y = fleetPolice.position.y+ROTOR_Y*fleetPolice.scale-.9
+    ROTOR_Y_LOCAL-.75,MAST_Z_LOCAL)
   const hit = helicopterImpact(fleetRim,heli.state)
   assert.equal(hit.lethal,true)
   assert.equal(hit.heliId,'police')
@@ -470,4 +465,32 @@ test('pooled spatial audio: nearest two voices, panned, doppler', async () => {
     delete globalThis.AudioContext
     delete globalThis.addEventListener
   }
+})
+
+test('anchors match markers and rotors kill banked/pitched, swept', async () => {
+  const heli = createHelicopter(ctx())
+  await heli.ready
+  for (const t of [0,7,23,41]) {
+    const s = heli.update(t)
+    heli.fleet[0].group.updateMatrixWorld(true)
+    for (const [i,a] of heli.fleet[0].anchors.entries()) {
+      const marker = new T.Vector3()
+      heli.fleet[0].anchorMarkers[i].getWorldPosition(marker)
+      assert.ok(marker.distanceTo(a.point) < .02,
+        `${a.kind} t=${t} off by ${marker.distanceTo(a.point)}`)
+      assert.ok(a.point.velocity.length() > 1,'anchor carries velocity')
+    }
+    // Rim point on the visible tilted disc kills.
+    const rim = helicopterWorld(ROTOR_LOCAL_RADIUS-.3,ROTOR_Y_LOCAL-.75,
+      MAST_Z_LOCAL,s,new T.Vector3())
+    assert.equal(mainRotorHit(rim,s),true,`rim t=${t}`)
+  }
+  // Swept: both frame endpoints outside the band, crossing kills.
+  const s = heli.update(3)
+  const above = helicopterWorld(4,ROTOR_Y_LOCAL+1.2,MAST_Z_LOCAL,s,new T.Vector3())
+  const below = helicopterWorld(4,ROTOR_Y_LOCAL-2.2,MAST_Z_LOCAL,s,new T.Vector3())
+  assert.equal(mainRotorHit(above,s),false)
+  assert.equal(mainRotorHit(below,s),false)
+  assert.equal(rotorSweepHit(above,below,s),true)
+  assert.equal(helicopterImpact(below,s,null,above).lethal,true)
 })

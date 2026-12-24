@@ -27,6 +27,19 @@
 #                (incompatible with the game's side platforms and
 #                centre tracks), so only parts are reused; its PBR
 #                textures dress the procedural station instead.
+#   gates.glb    CGTrader RetroStyleGames "Turnstile Fare Gate"
+#                (Royalty Free) FBX pack: the combined flap-gate
+#                row (5.51 m, four passages, overhead rails) and
+#                one ticket vending machine, centred on the origin
+#                with bases at z=0 for instancing at the fare line.
+#   entrance.glb CGTrader sssb14 "Subway Station Entrance Ramp
+#                Fence Underground Passage" (Royalty Free) GLTF.
+#                The download is a cutaway diorama (white concrete
+#                box, 3 m building wall beside it), so only the
+#                above-ground assembly is kept: green balustrade,
+#                twin globe lamps, sign board and granite kerb
+#                rim, decimated from ~95k tris. Origin at the open
+#                entry end, kerb-rim top at z=0, sign at +y.
 #
 # Run via: node scripts/subway-assets.mjs   (orchestrates everything)
 # or:      blender -b --python scripts/subway-assets.py -- [srcRoot]
@@ -485,6 +498,103 @@ def build_station():
             bpy.data.objects.remove(o, do_unlink=True)
     export_glb('station.glb')
 
+# ---- CGTrader fare gates + ticket machine --------------------------
+def build_gates():
+    reset()
+    path = os.path.join(SRC, 'cgtrader-gates', 'Gates_And_Vending',
+                        'Gates_And_Vending.fbx')
+    bpy.ops.import_scene.fbx(filepath=path)
+    keep = {}
+    for src_name, name in [('Turnstile_Combined', 'fareGate'),
+                           ('Ticket_Vending', 'ticketMachine')]:
+        o = bpy.data.objects[src_name]
+        o.data = o.data.copy()
+        o.data.transform(o.matrix_world)
+        o.matrix_world = Matrix.Identity(4)
+        keep[name] = o
+    for o in list(bpy.data.objects):
+        if o not in keep.values():
+            bpy.data.objects.remove(o, do_unlink=True)
+    for name, o in keep.items():
+        # The FBX wires base-colour alpha into the BSDF; the flap
+        # glass is opaque in the texture, so drop the alpha link
+        # rather than ship a transparent-sorted material. Stainless
+        # cabinets: brushed metal, not the FBX default dielectric.
+        for slot in o.material_slots:
+            m = slot.material
+            if not m or not m.node_tree:
+                continue
+            for link in list(m.node_tree.links):
+                if link.to_socket.name == 'Alpha':
+                    m.node_tree.links.remove(link)
+            bsdf = m.node_tree.nodes.get('Principled BSDF')
+            if bsdf:
+                bsdf.inputs['Roughness'].default_value = .38
+                bsdf.inputs['Metallic'].default_value = .55
+                if 'Emission Strength' in bsdf.inputs:
+                    bsdf.inputs['Emission Strength'].default_value = .7
+        normalize(o, name, 0)
+    export_glb('gates.glb')
+
+# ---- CGTrader entrance railing -------------------------------------
+def build_entrance():
+    reset()
+    path = os.path.join(SRC, 'cgtrader-entrance', 'IN.glb')
+    bpy.ops.import_scene.gltf(filepath=path)
+    o = [x for x in bpy.data.objects if x.type == 'MESH'][0]
+    o.data = o.data.copy()
+    o.data.transform(o.matrix_world)
+    o.matrix_world = Matrix.Identity(4)
+    # Clip the diorama away: the white concrete passage box
+    # (Material.001, everything below the kerb rim) and the 3 m
+    # building wall on +x. What remains is the railed stair head:
+    # balustrade on -x, granite kerb on +x, globe lamps on the
+    # railing corners, sign board across the far (+y) end.
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    kill = []
+    for f in bm.faces:
+        pts = [v.co for v in f.verts]
+        mat = o.data.materials[f.material_index].name
+        if mat == 'Material.001' or min(p.x for p in pts) > 1.16 \
+                or max(p.z for p in pts) < -0.28:
+            kill.append(f)
+    bmesh.ops.delete(bm, geom=kill, context='FACES')
+    bm.to_mesh(o.data)
+    bm.free()
+    print(f'  entrance clipped: {tris(o)} tris')
+    # Balusters ship at ~1k tris each; collapse hard, the texture
+    # and silhouette carry the detail at street distance.
+    decimate(o, .08)
+    print(f'  entrance decimated: {tris(o)} tris')
+    # The blank white sign board becomes a dark station board; the
+    # game draws the station name over it.
+    for slot in o.material_slots:
+        m = slot.material
+        if m and m.name == 'SCREEN' and m.node_tree:
+            bsdf = m.node_tree.nodes.get('Principled BSDF')
+            if bsdf:
+                bsdf.inputs['Base Color'].default_value = \
+                    (.012, .05, .03, 1)
+                bsdf.inputs['Roughness'].default_value = .5
+                bsdf.inputs['Metallic'].default_value = .1
+                # Source ships a full-white emissive screen.
+                if 'Emission Strength' in bsdf.inputs:
+                    bsdf.inputs['Emission Strength'].default_value = 0
+                if 'Emission Color' in bsdf.inputs:
+                    bsdf.inputs['Emission Color'].default_value = \
+                        (0, 0, 0, 1)
+    # Origin at the open entry end (y=-5.31), kerb-rim top (z=.27)
+    # at z=0, centred on x; sign board lands at y=+4.77.
+    mn, mx = bbox(o)
+    o.data.transform(Matrix.Translation(
+        (-(mn[0] + mx[0]) / 2, -mn[1], -0.27)))
+    o.name = 'entrance'
+    mn, mx = bbox(o)
+    print(f'  entrance dims {[round(mx[i]-mn[i],2) for i in range(3)]}')
+    export_glb('entrance.glb')
+
 if __name__ == '__main__':
     which = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
     if not which or 'train' in which:
@@ -493,3 +603,7 @@ if __name__ == '__main__':
         build_tunnel()
     if not which or 'station' in which:
         build_station()
+    if not which or 'gates' in which:
+        build_gates()
+    if not which or 'entrance' in which:
+        build_entrance()

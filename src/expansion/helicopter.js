@@ -277,25 +277,44 @@ export function helicopterAt(t, centre = [0,0], altitude = 272,
 
 // World point -> helicopter local frame (unscaled model metres).
 // Player positions are feet; callers add their own centre offset.
+// Full airframe transform (group rotation order YXZ: yaw, pitch,
+// bank+sway, then the non-uniform local scale). Anchors, markers,
+// colliders and rotor discs must all use this: yaw-only maths put
+// the tail anchor ~2 m from its ring and the lethal disc metres
+// from the visible tilted blades at the rim.
+function rotateLocal(x,y,z,heli,inverse=false) {
+  const yaw = heli.yaw ?? 0, pitch = heli.pitch ?? 0
+  const bank = (heli.bank ?? 0)+(heli.sway ?? 0)
+  const rot = (a,b,ang) => {
+    const c = Math.cos(ang), s = Math.sin(ang)
+    return [a*c-b*s,a*s+b*c]
+  }
+  if (!inverse) {
+    ;[x,y] = rot(x,y,bank)          // Rz
+    ;[y,z] = rot(y,z,pitch)         // Rx
+    ;[x,z] = rot(x,z,-yaw)          // Ry
+  } else {
+    ;[x,z] = rot(x,z,yaw)
+    ;[y,z] = rot(y,z,-pitch)
+    ;[x,y] = rot(x,y,-bank)
+  }
+  return [x,y,z]
+}
 export function helicopterLocal(point, heli) {
   const sc = heli.scale ?? 1
-  const dx = point.x-heli.position.x, dz = point.z-heli.position.z
-  const c = Math.cos(heli.yaw), s = Math.sin(heli.yaw)
-  return {
-    x:(dx*c-dz*s)/(HELI_SCALE_XZ*sc),
-    y:(point.y-heli.position.y)/(HELI_SCALE_Y*sc),
-    z:(dx*s+dz*c)/(HELI_SCALE_XZ*sc),
-  }
+  const [x,y,z] = rotateLocal(point.x-heli.position.x,
+    point.y-heli.position.y,point.z-heli.position.z,heli,true)
+  return {x:x/(HELI_SCALE_XZ*sc),y:y/(HELI_SCALE_Y*sc),
+    z:z/(HELI_SCALE_XZ*sc)}
 }
 function localToWorld(lx,ly,lz,heli,out) {
   const sc = heli.scale ?? 1
-  const c = Math.cos(heli.yaw), s = Math.sin(heli.yaw)
-  const x = lx*HELI_SCALE_XZ*sc, z = lz*HELI_SCALE_XZ*sc
-  out.set(heli.position.x+x*c+z*s,
-    heli.position.y+ly*HELI_SCALE_Y*sc,
-    heli.position.z-x*s+z*c)
+  const [x,y,z] = rotateLocal(lx*HELI_SCALE_XZ*sc,ly*HELI_SCALE_Y*sc,
+    lz*HELI_SCALE_XZ*sc,heli)
+  out.set(heli.position.x+x,heli.position.y+y,heli.position.z+z)
   return out
 }
+export {localToWorld as helicopterWorld}
 
 // Main rotor: lethal inside the exact disc (radius ROTOR_RADIUS about
 // the mast, not the fuselage centre) when the player's body segment
@@ -304,12 +323,28 @@ function localToWorld(lx,ly,lz,heli,out) {
 export function mainRotorHit(player, heli) {
   if (!heli?.present) return false
   const sc = heli.scale ?? 1
+  // In the airframe frame the disc is exact even banked/pitched:
+  // radius about the mast, blade plane at ROTOR_Y_LOCAL, player
+  // body segment feet..feet+1.7 crossing the droop/coning band.
   const l = helicopterLocal(player,heli)
   const dx = l.x*HELI_SCALE_XZ*sc, dz = (l.z-MAST_Z_LOCAL)*HELI_SCALE_XZ*sc
   const r2 = dx*dx+dz*dz, radius = ROTOR_RADIUS*sc
   if (r2 > radius*radius || r2 < .36*sc*sc) return false
-  const plane = heli.position.y+ROTOR_Y*sc
-  return player.y < plane+.35 && player.y+1.7 > plane-.45
+  const band = .45/(HELI_SCALE_Y*sc), head = 1.7/(HELI_SCALE_Y*sc)
+  return l.y < ROTOR_Y_LOCAL+band && l.y+head > ROTOR_Y_LOCAL-band
+}
+// Swept rotor check: at swing speed the body crosses the thin disc
+// band inside one frame, so sample the frame's travel segment.
+export function rotorSweepHit(prev, player, heli) {
+  if (!prev) return rotorHit(player,heli)
+  const steps = 16
+  for (let i=1;i<=steps;i++) {
+    const u = i/steps
+    if (rotorHit({x:prev.x+(player.x-prev.x)*u,
+        y:prev.y+(player.y-prev.y)*u,
+        z:prev.z+(player.z-prev.z)*u},heli)) return true
+  }
+  return false
 }
 // Tail rotor: a vertical disc on the port side of the fin. Lethal in
 // its exact ellipse; the player centre must be in the disc's slab.
@@ -350,24 +385,25 @@ export function bodyHit(player, heli) {
 // Full impact verdict for the health system: rotor discs kill, body
 // impact damage scales with relative speed and penetration. Accepts
 // a single ship state or the fleet state (primary + .fleet).
-export function helicopterImpact(player, heli, playerVelocity = null) {
+export function helicopterImpact(player, heli, playerVelocity = null, prevPlayer = null) {
   // Fleet state (primary state with .fleet attached by the wrapper):
   // verdict is the worst impact across every ship in the sky.
   if (heli?.fleet?.length) {
     let worst = null
     for (const ship of heli.fleet) {
       const hit = helicopterImpact(player,
-        ship === heli ? {...ship,fleet:undefined} : ship,playerVelocity)
+        ship === heli ? {...ship,fleet:undefined} : ship,playerVelocity,prevPlayer)
       if (hit?.lethal) return hit
       if (hit && (!worst || hit.damage > worst.damage)) worst = hit
     }
     return worst
   }
   if (!heli?.present) return null
-  if (mainRotorHit(player,heli))
-    return {kind:'rotor',damage:100,lethal:true,heliId:heli.id ?? 'news'}
-  if (tailRotorHit(player,heli))
-    return {kind:'tail-rotor',damage:100,lethal:true,heliId:heli.id ?? 'news'}
+  if (rotorSweepHit(prevPlayer,player,heli)) {
+    const tail = !mainRotorHit(player,heli) && tailRotorHit(player,heli)
+    return {kind:tail ? 'tail-rotor' : 'rotor',damage:100,lethal:true,
+      heliId:heli.id ?? 'news'}
+  }
   const penetration = bodyHit(player,heli)
   if (!penetration) return null
   const rel = playerVelocity
@@ -1080,6 +1116,7 @@ function createHelicopterUnit(ctx,def,shared = null) {
     details.visible = playerDist === null || playerDist < 780
     group.position.copy(state.position)
     const sway = state.landed ? 0 : .012*Math.sin(t*1.7+def.index*2)
+    state.sway = sway
     group.rotation.set(state.pitch,state.yaw,state.bank+sway)
     // Integrated rotor angle so spool-down on the pad and hover
     // overspeed never snap the blades; blur disc stays exact.
@@ -1091,8 +1128,15 @@ function createHelicopterUnit(ctx,def,shared = null) {
     tailDisc.material.opacity = .45+.4*state.rotorFactor
     cameraBall.rotation.y = .7*Math.sin(t*.43+def.index)
     cameraBall.rotation.x = .25+.18*Math.sin(t*.61+1)
-    for (const a of anchors)
+    for (const a of anchors) {
       localToWorld(a.at[0],a.at[1],a.at[2],state,a.point)
+      // Anchor velocity (ship velocity + yaw-rate at the offset) so
+      // the rope constraint can carry the player with the ship.
+      a.point.velocity ??= new T.Vector3()
+      const ox = a.point.x-state.position.x, oz = a.point.z-state.position.z
+      a.point.velocity.set(state.velocity.x+state.yawRate*oz,
+        state.velocity.y,state.velocity.z-state.yawRate*ox)
+    }
     const markerPulse = (.82+.3*Math.sin(t*4.2+def.index*1.7))*
       clamp((playerDist ?? 160)/160,1,2.4)
     for (const ring of anchorMarkers) {

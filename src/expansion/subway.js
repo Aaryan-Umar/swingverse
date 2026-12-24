@@ -534,8 +534,10 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
   // Sourced-asset placements recorded while building; instanced
   // when the lazy chunk lands. {u,y,v,ry,s,sy}
   const placements = {}
-  const place = (kind,u,y,v,ry=0,s=1,sy=null) =>
-    (placements[kind] ??= []).push({u,y,v,ry,s,sy})
+  // `group` pins the instance to a specific group (surface
+  // entrances, culled per kiosk) instead of an underground zone.
+  const place = (kind,u,y,v,ry=0,s=1,sy=null,group=null) =>
+    (placements[kind] ??= []).push({u,y,v,ry,s,sy,group})
 
   const colliders = []
   let nextId = 930000
@@ -832,32 +834,46 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
     box(mg,su,(CEILING_Y+CEILING_Y+1.9)/2+.4,10.6,46,2.6,.5,0,
       {collide:true,surface:'tile'})
     flight(mg,su,-5.6,MEZZ_Y,su,-9.8,PLATFORM_Y,4.6)
-    // Fare line: a row of stainless turnstile cabinets with tripod
-    // arms, fenced to both walls with one wide gate. Passages are
-    // walkable; cabinets and fences collide.
+    // Fare line: two sourced RetroStyleGames flap-gate rows
+    // (5.51 m each, four passages apiece, mirrored so the end
+    // cabinets meet at the centre), fenced to both walls with one
+    // wide gate. The procedural cabinets below are the fallback
+    // until the asset chunk lands and carry the colliders either
+    // way; passages are walkable, cabinets and fences collide.
     const fareV = 19.5
-    for (let i=0;i<9;i++) {
-      const tu = su-4.4+i*1.1
-      box(mg,tu,MEZZ_Y+.47,fareV,.3,.94,1.7,0xaab2ba,{collide:true,rough:.32,metal:.75})
-      box(mg,tu,MEZZ_Y+.96,fareV,.3,.05,1.7,0x39424d,{rough:.4,metal:.5})
-      box(mg,tu+.16,MEZZ_Y+.72,fareV,.02,.14,1.5,0x1e7a4d,{rough:.5})
-      box(mg,tu,MEZZ_Y+.8,fareV+.87,.2,.16,.04,0x2fbf71,{emissive:0x1d7a4a})
-      if (i<8) {
+    // Rows offset so a passage, not a cabinet, sits on the stair
+    // axis (su): cabinet centres at +-0.605, passage between them.
+    place('fareGate',su-2.155,MEZZ_Y,fareV,Math.PI/2)
+    place('fareGate',su+3.365,MEZZ_Y,fareV,-Math.PI/2)
+    const cabinetU = [-4.745,-3.365,-1.985,-.605,.605,1.985,3.365,4.745,5.955]
+    for (const [i,du] of cabinetU.entries()) {
+      const tu = su+du
+      box(mg,tu,MEZZ_Y+.47,fareV,.38,.94,1.7,0xaab2ba,
+        {collide:true,rough:.32,metal:.75,replace:'fareGate'})
+      box(mg,tu,MEZZ_Y+.96,fareV,.38,.05,1.7,0x39424d,
+        {rough:.4,metal:.5,replace:'fareGate'})
+      box(mg,tu+.2,MEZZ_Y+.72,fareV,.02,.14,1.5,0x1e7a4d,
+        {rough:.5,replace:'fareGate'})
+      box(mg,tu,MEZZ_Y+.8,fareV+.87,.2,.16,.04,0x2fbf71,
+        {emissive:0x1d7a4a,replace:'fareGate'})
+      if (i<cabinetU.length-1) {
+        const pu = tu+(cabinetU[i+1]-du)/2
         const hub = new T.Mesh(unitCyl,mat(0x39424d,.4,.6))
         hub.scale.set(.17,.14,.17); hub.rotation.z = Math.PI/2
-        hub.position.set(tu+.55,MEZZ_Y+.68,fareV+.1)
-        hub.frustumCulled = false; mg.add(hub)
+        hub.position.set(pu,MEZZ_Y+.68,fareV+.1)
+        hub.frustumCulled = false; hub.userData.replace = 'fareGate'
+        mg.add(hub)
         for (let arm=0;arm<3;arm++) {
-          const bar = box(mg,tu+.55,MEZZ_Y+.68,fareV+.1,.045,.045,.85,
-            0xb9c0c8,{rough:.32,metal:.8})
+          const bar = box(mg,pu,MEZZ_Y+.68,fareV+.1,.045,.045,.85,
+            0xb9c0c8,{rough:.32,metal:.8,replace:'fareGate'})
           bar.rotation.x = arm*Math.PI*2/3+.5
         }
+        if (i%2===0)
+          place(index===1&&i===6?'validatorDirty':'validator',
+            pu,MEZZ_Y,fareV+1.25,0)
       }
-      if (i%2===0)
-        place(index===1&&i===6?'validatorDirty':'validator',
-          tu+.55,MEZZ_Y,fareV+1.25,0)
     }
-    for (const [cu,w] of [[su-13.2,16.6],[su+10.6,11.4]]) {
+    for (const [cu,w] of [[su-13.2,16.6],[su+11.2,10.18]]) {
       // Stainless fence: rails and vertical bars, see-through.
       box(mg,cu,MEZZ_Y+1.12,fareV,w,.07,.09,0xc7ccd4,{rough:.3,metal:.8})
       box(mg,cu,MEZZ_Y+.55,fareV,w,.05,.06,0x9aa3ad,{rough:.35,metal:.75})
@@ -914,12 +930,19 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
       sign(mg,su+du-.045,MEZZ_Y+2.85,19.5,2.5,.64,tex,-Math.PI/2)
       box(mg,su+du,CEILING_Y+1.45,19.5,.05,.5,.05,0x3a3f45,{metal:.6,rough:.4})
     }
-    // Ticket machines, map, signs, ads on the mezzanine.
+    // Ticket machines, map, signs, ads on the mezzanine. The
+    // sourced RetroStyleGames vending machines replace the
+    // procedural boxes (which stay as fallback + colliders).
     for (const du of [-18,-15.6,15.6,18]) {
-      box(mg,su+du,MEZZ_Y+.85,23.6,1.15,1.7,.7,0x39424d,{collide:true,rough:.42,metal:.5})
-      box(mg,su+du-.12,MEZZ_Y+1.28,23.22,.62,.55,.05,0x9fd8ff,{emissive:0x2d5e7e,rough:.25})
-      box(mg,su+du+.38,MEZZ_Y+1.05,23.22,.16,.3,.05,0x14181d,{rough:.5})
-      box(mg,su+du,MEZZ_Y+.42,23.22,.7,.08,.05,0x14181d,{rough:.6})
+      place('ticketMachine',su+du,MEZZ_Y,23.55,Math.PI/2)
+      box(mg,su+du,MEZZ_Y+.85,23.6,1.15,1.7,.7,0x39424d,
+        {collide:true,rough:.42,metal:.5,replace:'ticketMachine'})
+      box(mg,su+du-.12,MEZZ_Y+1.28,23.22,.62,.55,.05,0x9fd8ff,
+        {emissive:0x2d5e7e,rough:.25,replace:'ticketMachine'})
+      box(mg,su+du+.38,MEZZ_Y+1.05,23.22,.16,.3,.05,0x14181d,
+        {rough:.5,replace:'ticketMachine'})
+      box(mg,su+du,MEZZ_Y+.42,23.22,.7,.08,.05,0x14181d,
+        {rough:.6,replace:'ticketMachine'})
     }
     sign(mg,su,MEZZ_Y+3.1,23.95,13,2.6,signTexture([name.toUpperCase()+' STATION','K LINE']),Math.PI)
     // Line map on the west wall, canvas ad on the east wall: the
@@ -995,64 +1018,80 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
   })
 
   // Flush NYC entrance: a railed stairwell cut into the pavement
-  // strip, long axis along the street. Granite kerb frame level
-  // with the sidewalk, green balustrade, one globe lamp on a pole
-  // at the head with a perpendicular sign blade — no gantry, no
-  // apron slab, nothing standing in the carriageway.
+  // strip, long axis along the street. The sourced CGTrader
+  // entrance assembly (green balustrade, twin globe lamps, sign
+  // board, granite kerb, scaled x1.59 to the 7.6 m opening)
+  // dresses the -u side and far end; the +u side keeps the
+  // procedural balustrade (the source model is a building-side
+  // entrance with a plain kerb there). Procedural rails/globe/sign
+  // on the sourced side are the fallback until the chunk lands.
+  // No gantry, no apron slab, nothing in the carriageway.
   function buildEntrance(u,vTop,label,color) {
     const g = new T.Group(); surface.add(g)
     entranceGroups.push({group:g,u,v:vTop})
     const Y = SIDEWALK_Y
+    place('entrance',u,Y+.07,vTop+.4,0,1.59,null,g)
     // Flush pavement frame: concrete border strips level with the
     // sidewalk (top +12 mm) with sawn joint grooves, so the cut
-    // reads as part of the pavement panel it sits in.
+    // reads as part of the pavement panel it sits in. Side strips
+    // run from the sourced kerb line out to the frame edge.
     for (const side of [-1,1])
-      box(g,u+side*2.72,Y+.006,vTop-3.4,.62,.024,8.5,0,{surface:'pavement'})
+      box(g,u+side*2.45,Y+.006,vTop-3.4,1.17,.024,8.5,0,{surface:'pavement'})
     box(g,u,Y+.006,vTop+1.05,6.1,.024,.9,0,{surface:'pavement'})
     box(g,u,Y+.006,vTop-7.85,6.1,.024,.9,0,{surface:'pavement'})
     for (const side of [-1,1]) for (let i=0;i<4;i++)
-      box(g,u+side*2.72,Y+.02,vTop-6.6+i*2.1,.62,.008,.035,0x3a3835,{rough:.95})
+      box(g,u+side*2.45,Y+.02,vTop-6.6+i*2.1,1.17,.008,.035,0x3a3835,{rough:.95})
     // Tactile warning strip across the head of the stair.
-    box(g,u,Y+.018,vTop+.38,4.4,.016,.42,0,{surface:'tactile'})
+    box(g,u,Y+.018,vTop+.38,2.9,.016,.42,0,{surface:'tactile'})
     // The opening itself: shallow sloped inset wearing the painted
     // stairwell (stairwellTexture), tiled cheeks closing the wedge.
-    const inset = new T.Mesh(new T.PlaneGeometry(4.35,7.35),
+    const inset = new T.Mesh(new T.PlaneGeometry(2.9,7.35),
       new T.MeshStandardMaterial({map:stairwellTexture(),roughness:.92,
         side:T.DoubleSide,envMap:subwayEnv,envMapIntensity:.12}))
     inset.rotation.x = -Math.PI/2+.026
     inset.position.set(u,Y+.115,vTop-3.52)
     g.add(inset)
     for (const side of [-1,1]) {
-      const cheek = box(g,u+side*2.2,Y+.06,vTop-3.52,.1,.24,7.35,0,
+      const cheek = box(g,u+side*1.5,Y+.06,vTop-3.52,.1,.24,7.35,0,
         {surface:'tileDark'})
       cheek.rotation.x = .026
     }
     // First real tread at the head, worn nosing strip on it.
-    box(g,u,Y-.02,vTop+.12,4.35,.16,.5,0,{surface:'pavement'})
-    box(g,u,Y+.065,vTop-.08,4.35,.02,.07,0xd8d2c2,{rough:.6})
+    box(g,u,Y-.02,vTop+.12,2.9,.16,.5,0,{surface:'pavement'})
+    box(g,u,Y+.065,vTop-.08,2.9,.02,.07,0xd8d2c2,{rough:.6})
+    // Colliders on the sourced lines: balustrade (-u) and granite
+    // kerb (+u), so the opening cannot be entered from the side
+    // whichever version is drawn.
+    solid(u-1.61,Y+.55,vTop-3.4,.5,1.1,7.6,{tag:'prop'})
+    solid(u+1.56,Y+.25,vTop-3.4,.55,.5,7.6,{tag:'prop'})
     // Granite kerb + green balustrade on the shaft line; colliders
     // match. Balusters at NYC spacing, ball-finial corner posts.
-    const rail = (x,z,len,alongV) => {
+    const rail = (x,z,len,alongV,replace=null) => {
       box(g,x,Y+.07,z,alongV?.34:len,.14,alongV?len:.34,0x4b4a48,
-        {collide:true,rough:.82})
+        {collide:true,rough:.82,replace})
       const n = Math.max(2,Math.round(len/.34))
       for (let i=0;i<=n;i++) {
         const t = -len/2+len*i/n
         box(g,x+(alongV?0:t),Y+.55,z+(alongV?t:0),.045,.82,.045,
-          0x24513c,{rough:.48,metal:.5})
+          0x24513c,{rough:.48,metal:.5,replace})
       }
       box(g,x,Y+.99,z,alongV?.09:len,.07,alongV?len:.09,0x2e6b4f,
-        {rough:.42,metal:.55})
+        {rough:.42,metal:.55,replace})
       box(g,x,Y+.16,z,alongV?.06:len,.05,alongV?len:.06,0x24513c,
-        {rough:.48,metal:.5})
+        {rough:.48,metal:.5,replace})
     }
-    for (const side of [-1,1]) rail(u+side*2.35,vTop-3.4,7.6,true)
-    rail(u,vTop-7.2,5.0,false)
+    // -u rail and far-end rail are sourced; +u rail stays.
+    rail(u-2.35,vTop-3.4,7.6,true,'entrance')
+    rail(u+2.35,vTop-3.4,7.6,true)
+    rail(u,vTop-7.2,5.0,false,'entrance')
     for (const [px,pz] of [[-2.35,-7.2],[2.35,-7.2],[-2.35,.4],[2.35,.4]]) {
-      box(g,u+px,Y+.52,vTop+pz,.13,1.04,.13,0x1f4634,{rough:.45,metal:.55})
+      const replace = px<0?'entrance':null
+      box(g,u+px,Y+.52,vTop+pz,.13,1.04,.13,0x1f4634,
+        {rough:.45,metal:.55,replace})
       const ball = new T.Mesh(unitSphere,mat(0x2e6b4f,.42,.55))
       ball.scale.setScalar(.095); ball.position.set(u+px,Y+1.1,vTop+pz)
-      ball.frustumCulled = false; g.add(ball)
+      ball.frustumCulled = false; ball.userData.replace = replace
+      g.add(ball)
     }
     // Centre handrail over the flight, following the inset slope
     // then dropping away where the real stair takes over.
@@ -1061,29 +1100,44 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
     hand.rotation.x = .10
     for (const dz of [-.4,-2.2,-4])
       box(g,u,Y+.42,vTop+dz,.05,.72,.05,0x24513c,{rough:.48,metal:.5})
-    // Globe lamp: green = entrance open around the clock (amber
-    // for the emergency exits), real NYC proportions — 40 cm globe
-    // on a 3.4 m pole at the head corner, sign blade across the
-    // pavement so it reads along the street.
+    // Globe lamp + sign blade: procedural fallback for the sourced
+    // twin globe lamps and sign board. Green = entrance open
+    // around the clock (amber for the emergency exits; the sourced
+    // globes are green either way, the beacon/sign keep amber).
     const poleX = u-2.95, poleZ = vTop+.55
     const pole = new T.Mesh(unitCyl,mat(0x1d2126,.45,.6))
     pole.scale.set(.13,3.4,.13); pole.position.set(poleX,Y+1.7,poleZ)
-    pole.frustumCulled = false; g.add(pole)
+    pole.frustumCulled = false; pole.userData.replace = 'entrance'
+    g.add(pole)
     solid(poleX,Y+1.7,poleZ,.26,3.4,.26,{tag:'prop'})
     const collar = new T.Mesh(unitCyl,mat(0x24513c,.48,.5))
     collar.scale.set(.24,.5,.24); collar.position.set(poleX,Y+.25,poleZ)
-    collar.frustumCulled = false; g.add(collar)
+    collar.frustumCulled = false; collar.userData.replace = 'entrance'
+    g.add(collar)
     const globe = new T.Mesh(unitSphere,
       mat(color===0xf2c230?0xd9a41e:0x1fae5f,.28,0,
         color===0xf2c230?0xb97f0e:0x128a48))
     globe.scale.setScalar(.21); globe.position.set(poleX,Y+3.62,poleZ)
-    globe.frustumCulled = false; g.add(globe)
-    box(g,poleX,Y+3.36,poleZ,.3,.12,.3,0x1d2126,{rough:.45,metal:.6})
+    globe.frustumCulled = false; globe.userData.replace = 'entrance'
+    g.add(globe)
+    box(g,poleX,Y+3.36,poleZ,.3,.12,.3,0x1d2126,
+      {rough:.45,metal:.6,replace:'entrance'})
     const tex = signTexture(['SUBWAY',label],{h:300,
       accent:color===0xf2c230?'#f2c230':'#2fbf71'})
-    box(g,poleX,Y+2.62,poleZ-.98,.07,.62,1.85,0x0a0a0c,{rough:.5})
-    sign(g,poleX+.045,Y+2.62,poleZ-.98,1.78,.55,tex,Math.PI/2)
-    sign(g,poleX-.045,Y+2.62,poleZ-.98,1.78,.55,tex,-Math.PI/2)
+    box(g,poleX,Y+2.62,poleZ-.98,.07,.62,1.85,0x0a0a0c,
+      {rough:.5,replace:'entrance'})
+    for (const s of [1,-1]) {
+      const blade = sign(g,poleX+s*.045,Y+2.62,poleZ-.98,1.78,.55,tex,
+        s*Math.PI/2)
+      if (blade) blade.userData.replace = 'entrance'
+    }
+    // Station name across the sourced sign board at the far end,
+    // facing the street head so it reads on approach. Drawn always:
+    // without the sourced board it floats over the far rail as a
+    // plain station sign.
+    sign(g,u,Y+2.17,vTop-6.94,2.8,1.45,
+      signTexture(['SUBWAY',label],{h:384,
+        accent:color===0xf2c230?'#f2c230':'#2fbf71'}),0)
     // Beacon so entrances read from the air; map markers + HUD do
     // the rest, so it stays faint and narrow.
     const beam = new T.Mesh(new T.CylinderGeometry(.25,.25,30,10,1,true),
@@ -1352,7 +1406,8 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
   // segment and material, with world-scale UVs for the PBR surfaces.
   // Meshes marked `replace` merge into their own group so they can
   // hide when the sourced version loads.
-  const replaceGroups = {column:[],bin:[],tunnelShell:[]}
+  const replaceGroups = {column:[],bin:[],tunnelShell:[],
+    fareGate:[],ticketMachine:[],entrance:[]}
   const mergeStats = {before:0,after:0}
   function mergeStatic(group) {
     const byKey = new Map(), originals = []
@@ -1395,6 +1450,11 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
   }
   for (const seg of segments) mergeStatic(seg.group)
   mergeStatic(surface)
+  // Non-merged replace meshes (sign planes, tripod hubs) hide too.
+  root.traverse(o => {
+    if (o.isMesh && o.userData.replace && replaceGroups[o.userData.replace])
+      replaceGroups[o.userData.replace].push(o)
+  })
 
   // Dust motes + fake volumetric cones under the station lights.
   const dust = (() => {
@@ -1546,6 +1606,18 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
           capMetal(.45); m.roughness = Math.max(m.roughness,.38)
           m.envMapIntensity = .55
           if (m.emissiveIntensity>0) m.emissiveIntensity = .55
+        } else if (/Turnstile|Ticket_Vending/.test(name)) {
+          // RetroStyleGames gates/machines: brushed stainless,
+          // emissive indicators/screens at readable strength.
+          capMetal(.5); m.roughness = Math.max(m.roughness,.34)
+          m.envMapIntensity = .7
+          if (m.emissiveIntensity>0) m.emissiveIntensity = .8
+        } else if (/BaseMaterial/.test(name)) {
+          // Entrance railing/globes/kerb atlas.
+          capMetal(.35); m.roughness = Math.max(m.roughness,.42)
+          m.envMapIntensity = .55
+        } else if (/SCREEN/.test(name)) {
+          m.envMapIntensity = .3; m.emissiveIntensity = 0
         }
         m.needsUpdate = true
       }
@@ -1562,11 +1634,14 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
         for (let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i)
         return (await loader.parseAsync(bytes.buffer,'')).scene
       }
-      const [trainScene,propsScene,tunnelScene,stationScene] =
+      const [trainScene,propsScene,tunnelScene,stationScene,
+        gatesScene,entranceScene] =
         await Promise.all([parse(mod.SUBWAY_GLB.train),
           parse(mod.SUBWAY_GLB.props),parse(mod.SUBWAY_GLB.tunnel),
-          parse(mod.SUBWAY_GLB.station)])
-      for (const scene of [trainScene,propsScene,tunnelScene,stationScene])
+          parse(mod.SUBWAY_GLB.station),parse(mod.SUBWAY_GLB.gates),
+          parse(mod.SUBWAY_GLB.entrance)])
+      const partScenes = [propsScene,stationScene,gatesScene,entranceScene]
+      for (const scene of [trainScene,tunnelScene,...partScenes])
         gradeMaterials(scene)
       // Train: one InstancedMesh per body/door primitive, 8 cars.
       trainInstances = []
@@ -1592,13 +1667,17 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
         return [u,group]
       }))
       for (const [kind,list] of Object.entries(placements)) {
-        const node = propsScene.getObjectByName(kind) ||
-          stationScene.getObjectByName(kind)
-        if (!node) { console.warn('subway prop missing',kind); continue }
-        const templates = templatesOf(
-          propsScene.getObjectByName(kind)?propsScene:stationScene,node)
+        const scene = partScenes.find(s => s.getObjectByName(kind))
+        if (!scene) { console.warn('subway prop missing',kind); continue }
+        const templates = templatesOf(scene,scene.getObjectByName(kind))
         const byZone = new Map()
         for (const p of list) {
+          // Group-pinned placements (surface entrances) instance
+          // into their kiosk group so surface culling applies.
+          if (p.group) {
+            addInstances(templates,[placementMatrix(p)],p.group)
+            continue
+          }
           const z = zoneOf(p.u)
           if (!byZone.has(z)) byZone.set(z,[])
           byZone.get(z).push(p)

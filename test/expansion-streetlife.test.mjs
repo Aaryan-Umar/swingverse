@@ -11,8 +11,9 @@ import {
   createNativeTraffic, STOP_GAP
 } from '../src/island/traffic/react.js'
 import {
-  createHelicopter, helicopterAt, rotorHit, bodyHit, cruiseAltitude,
-  ROTOR_RADIUS, ROTOR_Y, SKID_Y, ANCHOR_RANGE, HELI_SCALE_XZ
+  createHelicopter, helicopterAt, helicopterWorld, rotorHit, bodyHit,
+  cruiseAltitude,
+  ROTOR_RADIUS, ROTOR_Y, ANCHOR_RANGE, HELI_SCALE_XZ
 } from '../src/expansion/helicopter.js'
 
 test('density settings scale people; traffic density is a native scale', () => {
@@ -170,13 +171,16 @@ test('pedestrians are varied people with human proportions and faces', () => {
   const person = makePerson(true)
   assert.ok(person.head && person.legs[0].knee && person.arms[0].elbow,
     'jointed limbs and a head that can look')
-  let meshes = 0
-  person.group.traverse(o => { if (o.isMesh) meshes++ })
-  assert.ok(meshes >= 20 && meshes <= 42,`mesh count ${meshes}`)
+  let meshes = 0, tris = 0
+  person.group.traverse(o => { if (o.isMesh && o.visible) {
+    meshes++; tris += (o.geometry.index?.count ?? 0) / 3 } })
+  // One skinned body + hair + merged accessories, not 20+ primitives.
+  assert.ok(meshes >= 2 && meshes <= 12,`mesh count ${meshes}`)
   const low = makePerson(false)
-  let lowMeshes = 0
-  low.group.traverse(o => { if (o.isMesh) lowMeshes++ })
-  assert.ok(lowMeshes < meshes,'low quality drops detail')
+  let lowTris = 0
+  low.group.traverse(o => { if (o.isMesh && o.visible)
+    lowTris += (o.geometry.index?.count ?? 0) / 3 })
+  assert.ok(lowTris < tris,'low quality drops triangles')
 })
 
 test('live pedestrians react: overhead photo/wave, landing gather', () => {
@@ -383,7 +387,10 @@ test('helicopter is bigger, higher, and still catchable from rooftops', () => {
   assert.equal(state.present,true)
   assert.ok(state.position.y > 260,`cruise y=${state.position.y}`)
   assert.equal(heli.group.scale.x,HELI_SCALE_XZ)
-  assert.ok(Math.abs(heli.anchor.y-(state.position.y+SKID_Y-.1)) < .01)
+  // Belly anchor follows the full pitched/banked airframe transform,
+  // so it stays on its ring marker instead of a yaw-only height.
+  assert.ok(heli.anchor.distanceTo(
+    helicopterWorld(0,-2.43,0,state,new T.Vector3())) < .01)
   const atDisc = {x:state.position.x+ROTOR_RADIUS-1,
     y:state.position.y+ROTOR_Y-.95,z:state.position.z}
   assert.equal(rotorHit(atDisc,state),true)
@@ -396,7 +403,9 @@ test('helicopter is bigger, higher, and still catchable from rooftops', () => {
   const body = shapes[0]
   const skid = shapes.find(s => s.tag === 'helicopter-skid')
   assert.ok(body.d > 12 && body.w > 4.8 && skid.d > 9)
-  assert.ok(Math.abs(skid.y+skid.h/2-(state.position.y+SKID_Y+.31)) < .05)
+  // Skid collider centre is the pitched/banked rail point, landable.
+  const railCentre = helicopterWorld(1.6,-2.22,-.75,state,new T.Vector3())
+  assert.ok(Math.abs(skid.y-railCentre.y) < .05 && skid.roof)
   const up = new T.Vector3(0,1,0)
   const roof = new T.Vector3(heli.anchor.x,heli.anchor.y-180,heli.anchor.z)
   assert.ok(heli.swingAnchor(roof,up))

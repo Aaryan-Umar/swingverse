@@ -152,6 +152,7 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
       flashLevel = bloodLevel = 0
       if (note) note.style.opacity = 0
     }
+    const prevFramePos = prevPos
     prevPos = {x:p.x,y:p.y,z:p.z}
     hurtCooldown -= dt; carCooldown -= dt
     if (settings.health && freeRoam() && !health.dead) {
@@ -186,7 +187,7 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
       }
       // Helicopter rotor is lethal; the body damages and pushes away.
       const heli = helicopter.state
-      const impact = helicopterImpact(p,heli,motor.velocity)
+      const impact = helicopterImpact(p,heli,motor.velocity,prevFramePos)
       if (impact?.lethal) kill(impact.kind)
       else if (impact && hurtCooldown <= 0) {
         if (hurt(impact.damage,'helicopter')) {

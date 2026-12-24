@@ -367,7 +367,11 @@ export function strand(geo,body,p,v,action) {
     const reel = hoisting ? (powered ? 34 : 25)*taut :
       Math.max(takeUp*lift,(36+(powered?Math.max(0,v.length()-42)*1.6:0))*low*low)*smoothstep(ahead,-12,5)*taut
     length = Math.max(3,dist-.75,Math.min(length,dist)-reel*dt)
-    const radial2 = v.dot(axis)
+    // Moving anchor: constraint acts on velocity relative to the
+    // anchor, so the ship carries the player instead of the line
+    // stretching behind it and snapping taut.
+    const anchorVel = action.anchorMoving ? anchor.velocity : null
+    const radial2 = v.dot(axis)-(anchorVel ? anchorVel.dot(axis) : 0)
     const side2 = Math.max(0,v.lengthSq()-radial2*radial2)
     // Solve the sphere at the end of this step. Only the radial component
     // may change. Limit the first catch so a fast dive rounds into the arc.
@@ -427,7 +431,9 @@ export function strand(geo,body,p,v,action) {
     const side = Math.max(0,v.lengthSq()-radial*radial)
     const radius = Math.sqrt(Math.max(0,length*length-side*dt*dt))
     const cap = Math.min(150,84+side/dist)
-    const load = clamp((dist-radius)/dt-radial,0,dt*cap)
+    const anchorVel = action.anchorMoving ? action.anchor.velocity : null
+    const relRadial = radial-(anchorVel ? anchorVel.dot(axis) : 0)
+    const load = clamp((dist-radius)/dt-relRadial,0,dt*cap)
     v.addScaledVector(axis,load)
     action.slack = Math.max(0,length-dist)
     const tension = clamp(load/dt*.022,0,1)

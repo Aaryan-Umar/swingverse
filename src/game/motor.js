@@ -367,6 +367,9 @@ export function createMotor(ctx) {
   }
 
   function walk(dt,input,grip) {
+    // A vault/climb can land in ground mode with no support under
+    // the feet; fall instead of dereferencing it.
+    if (!support) { mode('air'); return }
     const driver = support.s?.dynamic && support.s.tag === 'car' ? support : null
     if (driver) follow(dt)
     delta.copy(intent).multiplyScalar(pace(input))
@@ -449,7 +452,7 @@ export function createMotor(ctx) {
     const facing = hit && hit.nx*intent.x+hit.nz*intent.z < -.54
     // In a tight corner the larger impulse can come from a glancing
     // blow. The other wall may be the one the player is pressing into.
-    const other = corner?.s.tag === 'building' && (hit.s.tag === 'building' || hit.s.tag === 'prop') &&
+    const other = corner?.s.tag === 'building' && hit && (hit.s.tag === 'building' || hit.s.tag === 'prop') &&
       corner.nx*intent.x+corner.nz*intent.z < -.42
     if (hit && (facing || other || ledge === hit || ledge?.s.tag === 'freight') && !grip && !dropping) {
       // A normal wall responds in .1 s. Wait for the landing to finish

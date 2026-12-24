@@ -13,6 +13,19 @@ export const shouldRoll = ({mode,speed,divePressed}) =>
 export const shouldFlip = ({mode,speed,clearance,jumpPressed,anchored,releaseAge=Infinity,vy=0}) =>
   jumpPressed && mode === 'air' && !anchored && releaseAge > .45 && vy < 2 &&
   speed > 11 && clearance > 11
+// Root offset that keeps the body centre (0,h,0) fixed while the
+// root rotates by angle about the feet: offset = centre - R*centre,
+// in the pre-yaw body frame. Y-only lift left the centre orbiting
+// the feet +-h horizontally -- the off-centre 360 Nathan filmed.
+export function pivotOffset(angle,axis='x',h=.85) {
+  const c = Math.cos(angle), s = Math.sin(angle)
+  return axis === 'z'
+    ? {x:h*s,y:h*(1-c),z:0}
+    : {x:0,y:h*(1-c),z:-h*s}
+}
+// Flip easing: near-constant angular velocity, faster through the
+// tucked middle, never the smoothstep stall at both ends.
+export const flipEase = t => t-.22*Math.sin(t*Math.PI*2)/(Math.PI*2)
 export const crawlSpeed = input => 3.4*Math.min(1,Math.hypot(input.x||0,input.y||0))
 // Ceiling crawl is a slow, deliberate move. It must never trigger on a
 // swing-speed pass under an overhang: entry eats the grip input (so the
@@ -50,11 +63,11 @@ export function createParkour(ctx,{motor}) {
   // behind. A step rewrites root.position from the motor, clearing the
   // offset; a second render without a step (paused, refresh) does not,
   // and must not stack another offset on top.
-  let appliedY = 0, appliedAtY = null
+  let applied = {x:0,y:0,z:0}, appliedAt = null
   function reset() {
     roll = flip = 0; crawl = null; bankNow = leanNow = 0
     vault = null; strafeYaw = null; slide = 0; freeMove.reset()
-    appliedY = 0; appliedAtY = null
+    applied = {x:0,y:0,z:0}; appliedAt = null
     const root = ctx.actor?.root
     if (root) { root.rotation.x = 0; root.rotation.z = 0 }
   }
@@ -141,6 +154,7 @@ export function createParkour(ctx,{motor}) {
     free.tick = ++tick
     free.crawl = !!crawl
     free.dodge = roll
+    free.flipTuck = flip > 0 ? Math.sin((1-flip)*Math.PI) : 0
     action.free = free
     // Strafe facing: hold Alt and the chest keeps the camera's heading
     // while WASD strafes/backpedals (GTA-style). Camera heading is
@@ -276,43 +290,55 @@ export function createParkour(ctx,{motor}) {
     const actor = ctx.actor
     if (!actor) return
     const root = actor.root
-    // Undo last frame's offset if no step has rewritten the root since
-    // (see appliedY above), then apply this frame's exactly once.
-    if (appliedY && appliedAtY !== null &&
-        Math.abs(root.position.y-appliedAtY) < 1e-9) root.position.y -= appliedY
-    appliedY = 0; appliedAtY = null
-    const lift = dy => {
-      root.position.y += dy
-      appliedY = dy; appliedAtY = root.position.y
+    // Undo last frame's offset if no step has rewritten the root since,
+    // then apply this frame's exactly once.
+    if (appliedAt &&
+        Math.abs(root.position.x-appliedAt.x) < 1e-9 &&
+        Math.abs(root.position.y-appliedAt.y) < 1e-9 &&
+        Math.abs(root.position.z-appliedAt.z) < 1e-9) {
+      root.position.x -= applied.x
+      root.position.y -= applied.y
+      root.position.z -= applied.z
+    }
+    applied = {x:0,y:0,z:0}; appliedAt = null
+    // Yaw first, then flip/roll about the body's own axes. Default
+    // XYZ order flipped about the world X axis whatever the heading.
+    root.rotation.order = 'YXZ'
+    const offset = (ox,oy,oz) => {
+      // Body-frame offset -> world (rotate by heading yaw).
+      const c = Math.cos(motor.yaw), sn = Math.sin(motor.yaw)
+      applied = {x:ox*c+oz*sn,y:oy,z:-ox*sn+oz*c}
+      root.position.x += applied.x
+      root.position.y += applied.y
+      root.position.z += applied.z
+      appliedAt = {x:root.position.x,y:root.position.y,z:root.position.z}
     }
     if (crawl) {
       root.rotation.x = Math.PI
       root.rotation.z = 0
-      lift(1.72)
+      offset(0,1.72,0)
       return
     }
     if (roll > 0) {
-      // About the body's centre, like the flip: the old dip lowered the
-      // root while the body rotated about the feet, sweeping it through
-      // the floor for half the roll.
       const angle = -rollSign*(1-roll)*Math.PI*2
       root.rotation.x = rollAxis === 'x' ? angle : 0
       root.rotation.z = rollAxis === 'z' ? angle : 0
-      lift(.85*(1-Math.cos(angle)))
+      const o = pivotOffset(angle,rollAxis)
+      offset(o.x,o.y,o.z)
       return
     }
     if (flip > 0) {
-      // Rotate about the body's centre, not the root at the feet:
-      // lift by h(1-cos) so the somersault turns in place.
-      const t = 1-flip, eased = t*t*(3-2*t), angle = -eased*Math.PI*2
+      // Somersault about the body centre on the trajectory the motor
+      // is already flying: centre stays on the arc, limbs tuck via
+      // free.flipTuck in the pose overlay.
+      const angle = -flipEase(1-flip)*Math.PI*2
       root.rotation.x = angle
       root.rotation.z = 0
-      lift(.85*(1-Math.cos(angle)))
+      const o = pivotOffset(angle,'x')
+      offset(o.x,o.y,o.z)
       return
     }
     const action = motor.action
-    // Smoothed, gentler bank/lean: snapping the whole root to the raw
-    // values read as pivoting over a fixed point while swinging.
     let bank = 0, lean = 0
     if (action.anchor && action.mode === 'swing')
       ({bank,lean} = swingBank(action.anchor,motor.position,motor.velocity,action.tension))
