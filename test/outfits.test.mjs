@@ -21,7 +21,7 @@ test('every outfit defines every garment, under a unique id and a name',()=>{
   assert.ok(outfits.length>=13,'the jackets, Miles and six suits')
   assert.equal(new Set(outfits.map(o=>o.id)).size,outfits.length)
   for(const o of outfits){
-    assert.match(o.name,/^([A-Z][a-z]+|FFH)( [A-Z][a-z]*)?( [A-Z][a-z]+)*( V2)?$/)
+    assert.match(o.name,/^([A-Z][a-z]+|FFH)( [A-Z][a-z]*)?( [A-Z][a-z]+)*( V2)?$|^Ghost-Spider$/)
     for(const slot of slots)assert.ok(Number.isInteger(o[slot])&&o[slot]>=0&&o[slot]<=0xffffff,o.id+' '+slot)
     assert.ok(o.unlock===undefined||o.unlock in asks)
     assert.equal(outfit(o.id),o)
@@ -175,7 +175,7 @@ test('storage: a round trip, garbage, blocked, and a stored set that is locked o
 })
 
 test('the Outfit swatches: suits then jackets in one grid, each labelled, locks showing their requirement, the worn set pressed',()=>{
-  const c=closet({store:storage()})
+  const c=closet({store:storage(),devMode:()=>true})
   const html=markup(c.list,c.worn.id)
   const buttons=html.match(/<button[^>]*>/g)
   assert.equal(buttons.length,outfits.length)
@@ -363,13 +363,14 @@ function dressed(set,verts,withPos=true){
 const near=(rgb,hex,what)=>unit(hex).forEach((v,i)=>
   assert.ok(Math.abs(rgb[i]-v)<.03,what+' channel '+i+': '+rgb+' vs '+hex.toString(16)))
 
-test('the six suits are open like Miles, distinct, and fully specified',()=>{
+test('the six original suits are dev-only, distinct, and fully specified',()=>{
   assert.deepEqual(suits.map(o=>o.id),
     ['homecoming','upgraded','across','iron','classic','symbiote'])
-  const c=closet({store:storage()})
+  const c=closet({store:storage(),devMode:()=>true})
   for(const o of suits){
     assert.equal(o.unlock,undefined,o.id+' is open')
-    assert.deepEqual(c.choose(o.id),{set:o},o.id+' can be worn at once')
+    assert.equal(o.dev,true,o.id+' hidden unless Dev Mode (V2 is the visible set)')
+    assert.deepEqual(c.choose(o.id),{set:o},o.id+' can be worn in Dev Mode')
     for(const field of ['arms','side','emblem','back','gloves','hood','mask'])
       assert.ok(Number.isInteger(o.suit[field]),o.id+' '+field)
     assert.ok(['dark','red','gold','white'].includes(o.suit.trim),o.id+' trim')
@@ -482,7 +483,7 @@ test('customizer tabs wrap with Q/E and bumpers, Outfits first, no separate Suit
 })
 
 test('suit and jacket are mutually exclusive, and the hood is jacket-only',()=>{
-  const c=closet({store:storage()})
+  const c=closet({store:storage(),devMode:()=>true})
   const suit=outfits.find(o=>o.suit),jacket=outfits.find(o=>!o.suit&&!o.unlock)
   // Equipping either replaces the other: one worn outfit, one check.
   c.choose(suit.id)
@@ -509,7 +510,7 @@ test('customizer cards carry suit colours and a spider, jackets a zip',()=>{
   assert.match(torso(tide),/class="torso jacket"/)
   assert.match(torso(tide),/class="zip"/)
   // The worn card, and only it, carries the equipped check.
-  const c=closet({store:storage()})
+  const c=closet({store:storage(),devMode:()=>true})
   const html=markup(c.list,c.worn.id)
   assert.equal((html.match(/class="check"/g)||[]).length,1)
 })
@@ -685,9 +686,61 @@ test('suit shell is fitted skin-tight, not a slimmed jacket',()=>{
 test('FFH method variants are selectable suits for comparison',()=>{
   assert.deepEqual(variants.map(o=>o.id),['ffha','ffhb','ffhc','ffhd','ffhe','ffhf','ffhg','ffhh','ffhi','ffhj','ffhk','ffhl','ffhm','ffhn','ffho','ffhp','ffhq'])
   assert.deepEqual(variants.map(o=>o.suit.baked),['a','b','c','d','e','f','g','h','i','j','k','l','m','n','o','p','q'])
-  const c=closet({store:storage()})
+  const c=closet({store:storage(),devMode:()=>true})
   for(const o of variants){
     assert.equal(o.unlock,undefined,o.id+' is open')
     assert.deepEqual(c.choose(o.id),{set:o},o.id+' can be worn at once')
   }
+})
+
+
+test('Dev mode hides FFH A-Q and the original suits; V2 is visible and worn migrates',()=>{
+  const v2=['ffhv2','homecomingv2','classicv2','acrossv2','ironv2','symbiotev2']
+  for(const id of v2)assert.equal(outfit(id).dev,undefined,id+' is a visible default suit')
+  let dev=false
+  const store=storage({[closetKey]:JSON.stringify({outfit:'ffhq'})})
+  const c=closet({store,devMode:()=>dev})
+  assert.equal(c.worn.id,'ffhv2')
+  assert(!c.list.some(o=>o.set.dev))
+  for(const id of v2)assert(c.list.some(o=>o.set.id===id),id+' listed without Dev Mode')
+  assert(c.list.some(o=>o.set.id==='black-symbiote'))
+  assert.equal(c.choose('ffhq').locked,'Turn on Dev Mode')
+  assert.equal(c.choose('iron').locked,'Turn on Dev Mode','originals locked without Dev Mode')
+  dev=true
+  assert.deepEqual(c.list.filter(o=>o.set.dev).map(o=>o.set.id),
+    [...suits.map(o=>o.id),...variants.map(o=>o.id)])
+  assert.equal(c.choose('ffhq').set.id,'ffhq')
+  assert.equal(c.choose('iron').set.id,'iron','originals wearable in Dev Mode')
+  // A stored worn original migrates to the visible V2 set on load.
+  const migrated=closet({store:storage({[closetKey]:JSON.stringify({outfit:'iron'})})})
+  assert.equal(migrated.worn.id,'ffhv2')
+  assert(!migrated.worn.dev)
+})
+
+test('Black Symbiote reference spider/rim/lenses and Iron Spider V2 gold',()=>{
+  const black=outfit('black-symbiote'),ironV2=outfit('ironv2'),ghost=outfit('ghost-spider')
+  assert.ok(black.suit.scale>1.6,'routes to EMBLEMBLACK')
+  assert.equal(black.suit.web,null,'no webbing')
+  assert.equal(ironV2.suit.trim,'gold','gold mask trim, not dark')
+  assert.ok(ironV2.suit.emblem>0xe00000,'bright gold emblem spec')
+  const [torso,face]=dressed(black,[
+    [COAT,PRINT,0x21213f,[0,1290,140]],
+    [NONE,FACE,0xf2c9a4,[20,1600,95]],
+  ])
+  assert.equal(torso.kind,44,'EMBLEMBLACK torso')
+  assert.equal(face.kind,MASKWHITE,'plain black mask, white lenses')
+  const [ghostTorso]=dressed(ghost,[[COAT,PRINT,0x21213f,[0,1290,140]]])
+  assert.equal(ghostTorso.kind,42,'EMBLEMPINK preserved')
+  const layers=readFileSync(new URL('../src/player/layers.js',import.meta.url),'utf8')
+  // Solid long body, chevron legs wrapping to arc ~228mm, blue rim,
+  // large angular lenses, and no webbing/seams on the black suit.
+  assert.match(layers,/float blackSpiderD/)
+  assert.match(layers,/vec2\(228\.,34\.\)/)
+  assert.match(layers,/vec3\(\.10,\.34,\.62\)/)
+  assert.match(layers,/blackMask\?length\(vec2\(q\.x\*taper\/32\.,q\.y\/\(54\./)
+  assert.match(layers,/kind==MASKWHITE\?0\./)
+  // Iron V2 (ffhMethod 27): gold lift plus drawn spider/piping/bands.
+  assert.match(layers,/ffhMethod>26\.5&&ffhMethod<27\.5/)
+  assert.match(layers,/vec3 gold=vec3\(1\.02,\.70,\.20\)/)
+  assert.match(layers,/spiderD\(vec2\(arcC,rest\.y-\(rest\.z>0\.\?1300\.:1258\.\)\)/)
 })

@@ -59,48 +59,55 @@ export const outfits = [
   {id:'gold', name:'Gold', jacket:0xc7861a, lining:0x3a1838, trousers:0x1f2038, shoes:0xe9a52a, unlock:'gold'},
   {id:'miles', name:'Miles', jacket:0x14141c, lining:0xd90429, trousers:0x101016, shoes:0xd90429,
     backEmblem:0xd90429},
+  // The six original suits below are dev-only now: the V2 rebuilds
+  // further down are the visible set. Plainly, V2's panel shapes and
+  // emblems sit closer to the references and its colours are less
+  // flat-saturated; the originals are brighter and bolder at a glance
+  // (Iron's gold especially, Across's webbing clearer), which is why
+  // they are kept for Dev Mode comparison rather than deleted. A
+  // stored worn original migrates on load (closet.js) like A-Q did.
   // Homecoming-style: red torso and arms, blue sides and legs, black webbing.
-  {id:'homecoming', name:'Homecoming', jacket:0xb5121b, lining:0x14141c, trousers:0x1d3f8f, shoes:0xb5121b,
+  {id:'homecoming', dev:true, name:'Homecoming', jacket:0xb5121b, lining:0x14141c, trousers:0x1d3f8f, shoes:0xb5121b,
     suit:{mask:0xb5121b, trim:'dark', arms:0xb5121b, side:0x1d3f8f, web:0x101014, emblem:0x101014, back:0x101014,
       gloves:0xb5121b, hood:0xb5121b, legWeb:false, stripe:null, material:'fabric', webStyle:'fine', baked:'homecoming'}},
   // Far From Home suit: baked reference-projection texture set
   // (scripts/suit-bake/ffh.py, ffh-suit.js), procedural spec as the
   // fallback until its textures load. Red chest, black arms/sides/legs,
   // white back spider, red boots.
-  {id:'upgraded', name:'Far From Home', jacket:0xc01622, lining:0x101014, trousers:0x17171f, shoes:0xb5121b,
+  {id:'upgraded', dev:true, name:'Far From Home', jacket:0xc01622, lining:0x101014, trousers:0x17171f, shoes:0xb5121b,
     suit:{mask:0xc01622, trim:'dark', arms:0x14141a, side:0x14141a, web:0x0c0c10, emblem:0x0c0c10, back:0xf4f4f6,
       gloves:0x14141a, hood:0x14141a, legWeb:false, stripe:null, material:'fabric', webStyle:'fine', baked:'ffh'}},
   // Across the Spider-Verse Miles: black, red webbing, red spider and stripe.
-  {id:'across', name:'Across', jacket:0x101014, lining:0xd90429, trousers:0x0d0d12, shoes:0xb30d24,
+  {id:'across', dev:true, name:'Across', jacket:0x101014, lining:0xd90429, trousers:0x0d0d12, shoes:0xb30d24,
     suit:{mask:0x101014, trim:'red', arms:0x101014, side:0x101014, web:0xc8102e, emblem:0xd90429, back:0xd90429,
       gloves:0x14141a, hood:0x101014, legWeb:true, stripe:0xd90429, material:'fabric', webStyle:'spray', baked:'across'}},
   // Iron Spider-style: metallic red and gold, a gold spider. No waldoes:
   // geometry cannot follow the outfit from here (see the report).
-  {id:'iron', name:'Iron', jacket:0xa8121c, lining:0xd9a441, trousers:0x8f1018, shoes:0xb8862e,
+  {id:'iron', dev:true, name:'Iron', jacket:0xa8121c, lining:0xd9a441, trousers:0x8f1018, shoes:0xb8862e,
     suit:{mask:0xa8121c, trim:'gold', arms:0xa8121c, side:0x8f1018, web:0xd9a441, emblem:0xe3b34e, back:0xe3b34e,
       gloves:0xc9973f, hood:0xa8121c, legWeb:true, stripe:0xd9a441, metallic:true, scale:1.1, material:'metal', webStyle:'etched', baked:'iron'}},
   // Classic: red torso and arms, blue sides and legs, black chest spider,
   // a red one on the back.
-  {id:'classic', name:'Classic', jacket:0xc1272d, lining:0x24408e, trousers:0x1e3678, shoes:0xc1272d,
+  {id:'classic', dev:true, name:'Classic', jacket:0xc1272d, lining:0x24408e, trousers:0x1e3678, shoes:0xc1272d,
     suit:{mask:0xc1272d, trim:'dark', arms:0xc1272d, side:0x24408e, web:0x14141c, emblem:0x14141c, back:0xc1272d,
       gloves:0xc1272d, hood:0xc1272d, legWeb:false, stripe:null, material:'fabric', webStyle:'bold', baked:'classic'}},
   // Black symbiote-style: plain black, one large white spider, no webbing.
-  {id:'symbiote', name:'Symbiote', jacket:0x0a0a0e, lining:0xf2f2f2, trousers:0x08080c, shoes:0x0c0c10,
+  {id:'symbiote', dev:true, name:'Symbiote', jacket:0x0a0a0e, lining:0xf2f2f2, trousers:0x08080c, shoes:0x0c0c10,
     suit:{mask:0x0a0a0e, trim:'white', arms:0x0a0a0e, side:0x0a0a0e, web:null, emblem:0xf4f4f6, back:0xf4f4f6,
       gloves:0x0a0a0e, hood:0x0a0a0e, legWeb:false, stripe:null, scale:1.45, material:'gloss', webStyle:'none', baked:'symbiote'}},
   // FFH method variants (overnight multi-method rebuild, compare in
   // the customizer): A sajiiid-style shader panels on untouched
   // MakeHuman mesh, B fresh anatomical shell + baked atlas, C Blender
   // projection/bake, D sculpt/bake. suit.baked names the method.
-  ...['a','b','c','d','e','f','g','h','i','j','k','l','m','n','o','p','q'].map((m,i)=>({id:'ffh'+m,
+  ...['a','b','c','d','e','f','g','h','i','j','k','l','m','n','o','p','q'].map((m,i)=>({id:'ffh'+m, dev:true,
     name:'FFH '+m.toUpperCase()+' '+['Silk','Anatomy','Blender','Sculpt','Shader','Import','Sourced','Cloth','Scan','Gentex','Decal','Hybrid','Lens Geo','Super','Rim Fill','Decal Lens','Lens Final'][i],
     jacket:0xc01622, lining:0x101014, trousers:0x171720+i, shoes:0xb5121b,
     suit:{mask:0xc01622, trim:'dark', arms:0x14141a, side:0x14141a, web:0x0c0c10,
       emblem:0x0c0c10, back:0xf4f4f6, gloves:0x14141a, hood:0x14141a,
       legWeb:false, stripe:null, material:'fabric', webStyle:'fine', baked:m}})),
   // V2 suits: reference-measured rebuilds (scripts/suit-bake/v2-*.py,
-  // method-v2-suits.py) on the same Q geometry, selectable beside the
-  // current suits and A-Q variants for comparison.
+  // method-v2-suits.py) on the same Q geometry. These are the visible
+  // suits; the originals above and A-Q show only in Dev Mode.
   {id:'ffhv2', name:'Far From Home V2', jacket:0xc01622, lining:0x101014, trousers:0x171748, shoes:0xb5121b,
     suit:{mask:0xc01622, trim:'dark', arms:0x14141a, side:0x14141a, web:0x0c0c10, emblem:0xd8d8de, back:0xf4f4f6,
       gloves:0x14141a, hood:0x14141a, legWeb:false, stripe:null, material:'fabric', webStyle:'fine', baked:'ffhv2'}},
@@ -113,15 +120,33 @@ export const outfits = [
   {id:'acrossv2', name:'Across V2', jacket:0x0c0e18, lining:0xd90429, trousers:0x0d0f1a, shoes:0x0c0e18,
     suit:{mask:0x0c0e18, trim:'red', arms:0x0c0e18, side:0x0c0e18, web:0x1a1c26, emblem:0xe8112d, back:0xe8112d,
       gloves:0x0c0e18, hood:0x0c0e18, legWeb:false, stripe:0xe8112d, material:'fabric', webStyle:'spray', baked:'acrossv2'}},
-  {id:'ironv2', name:'Iron Spider V2', jacket:0xa8121c, lining:0xd9a441, trousers:0x14213d, shoes:0xa8121c,
-    suit:{mask:0xa8121c, trim:'dark', arms:0x14213d, side:0x14213d, web:0xd9a441, emblem:0xd9a441, back:0xd9a441,
-      gloves:0xa8121c, hood:0xa8121c, legWeb:false, stripe:0xd9a441, metallic:true, scale:1.1, material:'metal', webStyle:'etched', baked:'ironv2'}},
+  {id:'ironv2', name:'Iron Spider V2', jacket:0xa8121c, lining:0xe8b34b, trousers:0x14213d, shoes:0xa8121c,
+    suit:{mask:0xa8121c, trim:'gold', arms:0x14213d, side:0x14213d, web:0xe8b34b, emblem:0xf0b84a, back:0xf0b84a,
+      gloves:0xa8121c, hood:0xa8121c, legWeb:false, stripe:0xe8b34b, metallic:true, scale:1.1, material:'metal', webStyle:'etched', baked:'ironv2'}},
   {id:'symbiotev2', name:'Symbiote V2', jacket:0x0a0a0e, lining:0xf2f2f2, trousers:0x090a10, shoes:0x0c0c10,
     suit:{mask:0x0a0a0e, trim:'white', arms:0x0a0a0e, side:0x0a0a0e, web:null, emblem:0xf4f4f6, back:0xf4f4f6,
       gloves:0x0a0a0e, hood:0x0a0a0e, legWeb:false, stripe:null, scale:1.45, material:'gloss', webStyle:'none', baked:'symbiotev2'}},
+  // Black Symbiote: glossier and plainer than Symbiote/V2, no webbing
+  // anywhere. EMBLEMBLACK (scale>1.6 below) draws the reference spider
+  // in layers.js: solid white body collarbone-to-waist, thick chevron
+  // legs wrapping the shoulders, steel-blue rim light, large angular
+  // white lenses. Existing suits are retained.
+  {id:'black-symbiote', name:'Black Symbiote', jacket:0x050507, lining:0xffffff, trousers:0x060608, shoes:0x08080a,
+    suit:{mask:0x050507, trim:'white', arms:0x050507, side:0x050507, web:null, emblem:0xffffff, back:0xffffff,
+      gloves:0x050507, hood:0x050507, legWeb:false, stripe:null, scale:1.65, material:'gloss', webStyle:'none'}},
+  // Ghost-Spider: white hooded suit, pink lining/webbing/emblem. The
+  // hood is part of the outfit (kept, not GONE, where the figure has
+  // raised-hood geometry); the mask stays on underneath.
+  {id:'ghost-spider', name:'Ghost-Spider', jacket:0xf4f1f6, lining:0xff4fa3, trousers:0xe9e4ef, shoes:0xff4fa3,
+    suit:{mask:0xf7f4fa, trim:'pink', arms:0xf4f1f6, side:0xffd7ea, web:0xff4fa3, emblem:0xff4fa3, back:0xff4fa3,
+      gloves:0xf4f1f6, hood:0xf7f4fa, hoodLining:0xff4fa3, hooded:true,
+      legWeb:true, stripe:0xff4fa3, material:'fabric', webStyle:'fine'}},
 ]
 export const dusk = outfits[0]
 export const outfit = id => outfits.find(o=>o.id === id)
+// Dev-only sets (FFH A-Q variants and the six original suits): kept in
+// the wardrobe, shown only in Dev Mode; the V2 suits are the default set.
+export const visibleOutfits = (list,devMode=false) => list.filter(o=>devMode || !o.dev)
 export const css = hex => '#'+hex.toString(16).padStart(6,'0')
 
 // The part of the figure a vertex was cut for. Within a part, the colour
@@ -136,11 +161,13 @@ export const TRIM = 4, UNDER = 5
 
 // Paint groups, as atelier.js numbers them.
 const CLOTH = 0, INK = 1, METAL = 2, RIB = 3, COIL = 4, STROKE = 5
-const FACE = 6, HAND = 7, DENIM = 8, JACKET = 9, HOOD = 10, PRINT = 11
+const FACE = 6, HAND = 7, DENIM = 8, PRINT = 11
+export const JACKET = 9, HOOD = 10
 const LEATHER = 12
 // Paint groups only a suit wears (layers.js numbers them the same).
 export const SUIT = 13, SUITMETAL = 14, MASK = 15, MASKRED = 16,
-  MASKGOLD = 17, MASKWHITE = 18, GONE = 19, GLOVE = 20
+  MASKGOLD = 17, MASKWHITE = 18, GONE = 19, GLOVE = 20, MASKPINK = 41,
+  EMBLEMPINK = 42, SUITLEGPINK = 43, EMBLEMBLACK = 44
 // Suit realism groups: gloss (symbiote), legs (suit cloth, not denim),
 // and torso groups naming the emblem family the fragment shader draws
 // crisply in anatomical space (layers.js suitDetail): dark, red, gold
@@ -160,7 +187,7 @@ export const BAKEDTORSO = 29, BAKEDARM = 30, BAKEDLEG = 31,
 export const SHELLTORSO = 35, SHELLARM = 36, SHELLLEG = 37,
   SHELLGLOVE = 38, SHELLBOOT = 39, SHELLMASK = 40
 const maskKind = trim => trim === 'red' ? MASKRED : trim === 'gold' ? MASKGOLD :
-  trim === 'white' ? MASKWHITE : MASK
+  trim === 'white' ? MASKWHITE : trim === 'pink' ? MASKPINK : MASK
 
 // The hood's dye is lit through a crimson filter (layers.js). A lining is
 // matched as it is seen, so its dye is worked out behind that filter.
@@ -439,7 +466,8 @@ function paintFor(set) {
   const baked = !!S.baked
   const torsoKind = baked ? BAKEDTORSO :
     S.material === 'metal' ? EMBLEMGOLD :
-    S.material === 'gloss' ? EMBLEMWHITE :
+    S.material === 'gloss' ? ((S.scale??0)>1.6?EMBLEMBLACK:EMBLEMWHITE) :
+    S.trim === 'pink' ? EMBLEMPINK :
     S.webStyle === 'spray' ? EMBLEMRED :
     S.webStyle === 'bold' ? EMBLEMBOLD : EMBLEMDARK
   return (part,kind,colour,pos) => {
@@ -458,9 +486,9 @@ function paintFor(set) {
         baked ? (kind === RIB ? BAKEDLEG : BAKEDBOOT) : kind]
     if (part === CUFF)
       return [kind === INK || kind === STROKE ? split(seam) : tone(dusk.trousers,legs,colour),
-        baked ? BAKEDLEG : S.legWeb?SUITLEGWEB:SUITLEG]
+        baked ? BAKEDLEG : S.legWeb?(S.trim==='pink'?SUITLEGPINK:SUITLEGWEB):SUITLEG]
     if (kind === DENIM) return [tone(0x312e54,legs,colour),
-      baked ? BAKEDLEG : S.legWeb?SUITLEGWEB:SUITLEG]
+      baked ? BAKEDLEG : S.legWeb?(S.trim==='pink'?SUITLEGPINK:SUITLEGWEB):SUITLEG]
     // Gloves, not hands: no nails or skin shading on a suit.
     if (kind === HAND) return [tone(0xb95841,S.gloves,colour),baked ? BAKEDGLOVE : GLOVE]
     if (kind === PRINT) {
@@ -491,7 +519,9 @@ function paintFor(set) {
       return [colour,GONE]
     }
     if (part === NONE) {
-      if (kind === JACKET || kind === HOOD) return [colour,GONE]
+      if (kind === JACKET || kind === HOOD)
+        return S.hooded ? [split(kind === HOOD ? (S.hoodLining ?? S.hood) : S.hood),kind]
+          : [colour,GONE]
       // Hair, headwear, headphones and rings come off under the mask.
       if (kind === COIL || kind === LEATHER || kind === INK || kind === METAL)
         return [colour,GONE]

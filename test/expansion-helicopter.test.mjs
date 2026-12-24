@@ -99,7 +99,7 @@ test('body impact is exact: fuselage/tail hit, riding and hanging safe', () => {
 })
 
 test('colliders match the model boxes and carry velocity + omega', async () => {
-  const heli = createHelicopter(ctx())
+  const heli = await createHelicopter(ctx())
   const s = heli.update(0)
   const shapes = heli.shapes(0)
   // Fleet: every present ship contributes its exact box set.
@@ -154,7 +154,7 @@ test('impact damage scales with relative speed; rotors kill', () => {
 })
 
 test('sourced model loads and matches the local frame', async () => {
-  const heli = createHelicopter(ctx())
+  const heli = await createHelicopter(ctx())
   assert.equal(await heli.ready,true)
   assert.equal(heli.modelLoaded,true)
   const s = heli.update(0)
@@ -185,10 +185,10 @@ test('sourced model loads and matches the local frame', async () => {
   assert.ok(min.x < -7.2 && min.x > -7.95,`rotor -x ${min.x}`)
 })
 
-test('night searchlight and rotor wash state', () => {
+test('night searchlight and rotor wash state', async () => {
   const nightCtx = ctx(); nightCtx.u.night.value = 1
   nightCtx.groundHeight = () => 0
-  const heli = createHelicopter(nightCtx)
+  const heli = await createHelicopter(nightCtx)
   const s = heli.update(9)
   assert.equal(s.searchlight.on,true)
   assert.equal(s.searchlight.target.y,0)
@@ -204,7 +204,7 @@ test('night searchlight and rotor wash state', () => {
      distanceTo:() => 18})
   assert.ok(hanging.wash.strength > .4)
   // Daylight: searchlight off.
-  const day = createHelicopter(ctx())
+  const day = await createHelicopter(ctx())
   assert.equal(day.update(9).searchlight.on,false)
 })
 
@@ -260,7 +260,7 @@ test('fleet: three liveries, distinct paths, capped presence', () => {
 test('designated anchors: belly, skids, tail boom, with markers', async () => {
   assert.deepEqual(HELI_ANCHORS.map(a => a.kind),
     ['belly','skid-left','skid-right','tail-boom'])
-  const heli = createHelicopter(ctx())
+  const heli = await createHelicopter(ctx())
   await heli.ready
   const s = heli.update(0)
   assert.equal(heli.fleet.length,3)
@@ -293,7 +293,7 @@ test('designated anchors: belly, skids, tail boom, with markers', async () => {
 })
 
 test('fleet collision: scaled discs, per-ship shapes, fleet impact', async () => {
-  const heli = createHelicopter(ctx())
+  const heli = await createHelicopter(ctx())
   await heli.ready
   // Police ship is 7% larger: its rotor disc and boxes scale too.
   const police = helicopterAt(60,[0,0],272,'police')
@@ -327,7 +327,7 @@ test('one shared spotlight, landing lights, shadow, LOD cull', async () => {
   const nightCtx = {scene:{add:o => added.push(o)},
     summit:{position:[0,460,0]},u:{night:{value:1}},
     groundHeight:() => 0}
-  const heli = createHelicopter(nightCtx)
+  const heli = await createHelicopter(nightCtx)
   await heli.ready
   let spots = 0
   for (const root of added) root.traverse?.(o => {
@@ -345,7 +345,7 @@ test('one shared spotlight, landing lights, shadow, LOD cull', async () => {
   heli.group.traverse(o => { if (o.isMesh && o.castShadow) casters++ })
   assert.ok(casters > 5)
   const dayCtx = ctx(); dayCtx.groundHeight = () => 240
-  const day = createHelicopter(dayCtx)
+  const day = await createHelicopter(dayCtx)
   const ds = day.update(0)
   assert.ok(ds.shadow.opacity > .05,`shadow ${ds.shadow.opacity}`)
   assert.ok(day.fleet[0].blob.visible)
@@ -389,7 +389,7 @@ test('ships never meet: altitude bands keep the fleet separated', () => {
 })
 
 test('liveries regrade the sourced model; rotors animate', async () => {
-  const heli = createHelicopter(ctx())
+  const heli = await createHelicopter(ctx())
   await heli.ready
   const fractions = unit => {
     let n=0,bright=0,orange=0,navy=0
@@ -449,7 +449,7 @@ test('pooled spatial audio: nearest two voices, panned, doppler', async () => {
   const handlers = {}
   globalThis.addEventListener = (name,fn) => { handlers[name] = fn }
   try {
-    const heli = createHelicopter(ctx())
+    const heli = await createHelicopter(ctx())
     await heli.ready
     handlers.pointerdown()
     assert.ok(FakeAudioContext.instance,'audio rig created on gesture')
@@ -468,7 +468,7 @@ test('pooled spatial audio: nearest two voices, panned, doppler', async () => {
 })
 
 test('anchors match markers and rotors kill banked/pitched, swept', async () => {
-  const heli = createHelicopter(ctx())
+  const heli = await createHelicopter(ctx())
   await heli.ready
   for (const t of [0,7,23,41]) {
     const s = heli.update(t)

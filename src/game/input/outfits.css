@@ -9,7 +9,16 @@
   height:100%;padding:0;transform:none;background:none;box-shadow:none;
 }
 .ink-controls dialog>article.panel:has(>.customizer)::before {display:none}
-body:has(.ink-controls .customizer)::after {background:#020a14b8}
+/* The pause menu dims and blurs the whole frame under its card
+   (controls.css body::after); over the customizer that same sheet sat
+   on the preview window, leaving the figure blurred and dark. The
+   customizer paints its own backdrop (.cz-backdrop), so the sheet
+   goes entirely while it is open. The selector carries the dialog and
+   its open state to outrank the pause rule, which a plainer
+   body:has(.customizer) loses to on specificity. */
+body:has(.ink-controls dialog[open] .customizer)::after {
+  background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;
+}
 
 .ink-controls .customizer {
   --cz-cyan:#19e3e0;--cz-teal:#0b5560;--cz-red:#e8102e;--cz-panel:#071a2ae8;
@@ -22,14 +31,17 @@ body:has(.ink-controls .customizer)::after {background:#020a14b8}
 }
 .ink-controls .cz-backdrop {
   position:absolute;inset:0;z-index:-1;pointer-events:none;
-  /* Opaque smoke over the menus; over the preview window only a whisper
-     of it, because the scene behind is already the studio's clean dark
-     backdrop (main.js framePreview hides the city) and the figure is
-     studio-lit -- no city, hour or weather shows through. */
+  /* Opaque smoke over the menus; over the preview window none of it,
+     because the scene behind is already the studio's clean backdrop
+     (main.js framePreview hides the city) and the figure is studio-lit
+     -- no city, hour or weather shows through. A soft light pool
+     behind the figure instead of smoke over it: the window is the one
+     bright, sharp part of the screen. */
   background:
+    radial-gradient(ellipse 30% 52% at 63% 44%,#bfe9f52e,transparent 72%),
     radial-gradient(ellipse 55% 40% at 12% 8%,#1b5a6b66,transparent 70%),
     radial-gradient(ellipse 40% 55% at 94% 90%,#5a0f1e55,transparent 70%),
-    linear-gradient(90deg,#03101df5 0 49%,#03101d99 54%,#03101d14 60%,#03101d14 70%,#03101d99 76%,#03101df5 82% 100%),
+    linear-gradient(90deg,#03101df5 0 49%,#03101d59 54%,transparent 59%,transparent 71%,#03101d59 76%,#03101df5 82% 100%),
     linear-gradient(180deg,#06202ee8,#020a14e8 12%,transparent 22% 84%,#020a14e8 96%);
 }
 /* ---- Top tab bar ---- */
@@ -205,9 +217,9 @@ body:has(.ink-controls .customizer)::after {background:#020a14b8}
 /* ---- Preview window: the live figure shows through here ---- */
 .ink-controls .cz-preview {
   grid-area:preview;position:relative;cursor:grab;touch-action:none;user-select:none;
-  /* A studio vignette and floor glow at the window's edges only, so the
-     figure stands in a pool of light on the dark backdrop. */
-  box-shadow:inset 0 0 90px 30px #020a14cc,inset 0 -70px 60px -30px #19e3e033;
+  /* A floor glow at the window's foot only, so the figure stands in a
+     pool of light; no dark vignette over it. */
+  box-shadow:inset 0 -70px 60px -30px #19e3e04d;
 }
 .ink-controls .cz-preview:active {cursor:grabbing}
 .ink-controls .cz-preview-name {

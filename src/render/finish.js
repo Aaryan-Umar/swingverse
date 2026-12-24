@@ -167,6 +167,30 @@ export function film(ctx){
     }
     r.setRenderTarget(target)
   }
+  // Loading-screen prime: same programs, compiled a few scene roots at
+  // a time with a paint yield between groups, so shader linking cannot
+  // turn the last loading percent into one unresponsive task.
+  ctx.primeAsync=async(tick=async()=>{})=>{
+    const target=r.getRenderTarget()
+    passes(hdr)
+    await tick('prime:passes')
+    const fresh=scene.children.filter(o=>!seen.has(o))
+    for(let i=0;i<fresh.length;i+=3){
+      batch.children.length=0
+      for(const o of fresh.slice(i,i+3)){
+        o.traverse(adopt)
+        batch.children.push(o)
+        seen.add(o)
+      }
+      r.setRenderTarget(hdr)
+      if(r.compileAsync)await r.compileAsync(batch,camera,scene)
+      else r.compile(batch,camera,scene)
+      r.getContext().flush()
+      batch.children.length=0
+      await tick('prime:'+Math.min(fresh.length,i+3)+'/'+fresh.length)
+    }
+    r.setRenderTarget(target)
+  }
   // Live quality: the scene buffer's sample count and the light-shaft
   // buffer's size can change during play. Both reallocate like a resize.
   let shaft=low?5:3,width=1,height=1

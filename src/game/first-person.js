@@ -18,12 +18,34 @@ export const FP_SENSITIVITY = {min:.4,max:2,fallback:1}
 export const FP_TRANSITION = .45
 // The near plane in first person: far enough that the head and mask the
 // eye sits inside are clipped away, near enough that the arms, the web
-// and the body below stay in the picture.
+// and the body below stay in the picture. Looking down, though, that
+// plane only slices the near side of the torso shell open and leaves
+// the hollow inside of its far side filling the frame (the waist's
+// inside is some .8 m under the eye, deeper than the hands beside it),
+// so the plane reaches out as the view tips down until the whole torso
+// is clipped and only the legs below it remain. Turned away from the
+// body's facing it reaches further and sooner: looking back over a
+// shoulder, the shell's inside is deeper still, and there is no belly
+// or thigh in the way worth keeping. Level or looking up it stays at
+// FP_NEAR, so walls, arms and the web keep their close detail.
 export const FP_NEAR = .24
 export const TP_NEAR = .097
 
 const clamp = (v,lo,hi) => Math.min(hi,Math.max(lo,v))
 const smooth = (v,lo,hi) => { const t = clamp((v-lo)/(hi-lo),0,1); return t*t*(3-2*t) }
+
+// The near plane for a first-person look: `pitch` positive looking
+// down, `turn` the view's yaw away from the body's facing (0 ahead,
+// PI over a shoulder), `eyeHeight` the eye's height over the body's
+// base, so a crouch -- waist nearer the eye -- clips no more leg than
+// it must. Smooth in both angles, so tipping or turning the head
+// never pops the plane.
+export function fpNear(pitch, turn = 0, eyeHeight = 1.62) {
+  const back = smooth(Math.abs(turn),.7,2.4)
+  const down = smooth(pitch,.25-.05*back,1.3-.45*back)
+  const ceiling = clamp(eyeHeight-.8+.12*back,.5,.94)
+  return FP_NEAR+(ceiling-FP_NEAR)*down
+}
 const approach = (a,b,rate,dt) => b+(a-b)*Math.exp(-rate*dt)
 const wrap = a => Math.atan2(Math.sin(a),Math.cos(a))
 

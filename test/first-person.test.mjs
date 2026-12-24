@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {PerspectiveCamera,Vector3} from 'three'
-import {createFirstPerson,eyeAt,fpFovOf,fpSensitivityOf,FP_TRANSITION} from '../src/game/first-person.js'
+import {createFirstPerson,eyeAt,fpFovOf,fpSensitivityOf,fpNear,FP_NEAR,FP_TRANSITION} from '../src/game/first-person.js'
 import {createLens} from '../src/game/camera.js'
 import {createExpansionSettings} from '../src/expansion/settings.js'
 
@@ -93,6 +93,29 @@ test('the eye trusts the rig within a band and no further',()=>{
   assert.equal(out.y,51.62)
   eyeAt(out,base,{x:NaN,y:0,z:0})
   assert.equal(out.y,51.62)
+})
+
+test('the near plane clips the whole torso looking down, and only then',()=>{
+  // Level or looking up, ahead or over a shoulder: the close plane, so
+  // walls, arms and the web keep their detail.
+  for(const pitch of [-1.35,0,.2]) for(const turn of [0,Math.PI/2,Math.PI])
+    assert.equal(fpNear(pitch,turn),FP_NEAR)
+  // Steeply down at the feet: past the waist's hollow inside (~.8 m
+  // under the eye), short of the thighs and feet below it.
+  assert(fpNear(1.45,0)>.8&&fpNear(1.45,0)<.95,'down ahead: '+fpNear(1.45,0))
+  // Turned from the body's facing it reaches further, and sooner: at a
+  // moderate tip over a shoulder the shell's inside is already deep.
+  assert(fpNear(1.45,Math.PI)>fpNear(1.45,0))
+  assert(fpNear(.8,Math.PI)>.85,'down over a shoulder: '+fpNear(.8,Math.PI))
+  assert(fpNear(.8,0)<fpNear(.8,Math.PI))
+  // A crouch brings the waist nearer the eye, so less leg is clipped.
+  assert(fpNear(1.45,0,1.1)<fpNear(1.45,0,1.62))
+  assert(fpNear(1.45,0,.6)>=.5)
+  // Smooth in both angles: no pop as the head tips or turns.
+  for(let pitch=.2;pitch<1.45;pitch+=.05)
+    assert(Math.abs(fpNear(pitch+.05,1)-fpNear(pitch,1))<.06)
+  for(let turn=0;turn<Math.PI;turn+=.1)
+    assert(Math.abs(fpNear(1,turn+.1)-fpNear(1,turn))<.06)
 })
 
 test('first-person settings are kept, clamped and cycled',()=>{
@@ -187,4 +210,28 @@ test('first person looks further, at its own sensitivity, and the aim is the pla
   // Back on the boom the pitch is the boom's again.
   r.lens.look({dy:9,locked:true});r.lens.setView('third')
   assert(r.lens.pitch<=1.275)
+})
+
+test('the lens reaches the near plane out looking down, further over a shoulder',()=>{
+  const settings=createExpansionSettings({v:{},getItem(){return null},setItem(){}})
+  const r=rig(settings)
+  r.lens.setView('first',{instant:true})
+  step(r,.5)
+  assert(Math.abs(r.camera.near-FP_NEAR)<1e-9,'level ahead: the close plane')
+  // Down at the feet, body facing the view (the rig's motor.yaw is PI):
+  // the torso shell is clipped whole, not sliced open.
+  r.lens.look({dy:1.35,locked:true})
+  step(r,.5)
+  assert(r.camera.near>.8,'down ahead: '+r.camera.near)
+  // The same moderate tip turned over a shoulder reaches further.
+  r.lens.look({dy:-.65,locked:true})
+  step(r,.5)
+  const ahead=r.camera.near
+  r.lens.look({dx:Math.PI,locked:true})
+  step(r,.5)
+  assert(r.camera.near>ahead+.2,'over a shoulder: '+ahead+' -> '+r.camera.near)
+  // Level again, the close plane returns.
+  r.lens.look({dy:-.8,locked:true})
+  step(r,.5)
+  assert(Math.abs(r.camera.near-FP_NEAR)<1e-9)
 })

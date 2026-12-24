@@ -24,7 +24,7 @@ try {
   const errors = []
   page.on('pageerror',e=>errors.push(e.message))
   page.on('console',m=>{ if (m.type()==='error'||m.type()==='warning') {
-    if (/GL Driver Message.*Performance|Failed to load resource|texSubImage2D: no pixels/.test(m.text())) { console.log('ignored warning',m.text().slice(0,120)); return }
+    if (/GL Driver Message.*Performance|Failed to load resource|texSubImage2D: no pixels|KHR_parallel_shader_compile/.test(m.text())) { console.log('ignored warning',m.text().slice(0,120)); return }
     errors.push(m.text()); console.log('console',m.type(),m.text().slice(0,500))} })
   page.on('requestfailed',r=>console.log('requestfailed',r.url(),r.failure()?.errorText))
   await page.route('**/*',route=>{
@@ -45,6 +45,22 @@ try {
     return {net:s.net,stations:s.stations,entrances:s.entrances,placement:s.placement}
   })
   console.log('network',JSON.stringify(info,null,1))
+  // Dense placement audit: every entrance's whole built extent
+  // sampled at 0.25 m against the real colliders, plus the width
+  // and centre of the pavement strip it sits in. road/blocked must
+  // be 0 for all five — anything else is a stairwell in the
+  // carriageway or inside a building.
+  const audit = await page.evaluate(()=>{
+    const s = window.study.game.expansion.subway
+    const t = performance.now()
+    const rows = s.auditEntrances(.25)
+    return {ms:Math.round(performance.now()-t),rows}
+  })
+  console.log('entrance audit',JSON.stringify(audit,null,1))
+  if (audit.rows.some(r=>!r.valid))
+    console.log('AUDIT FAIL: entrance on carriageway/blocked:',
+      audit.rows.filter(r=>!r.valid).map(r=>r.name).join(', '))
+  else console.log('AUDIT PASS: all 5 entrances flush on pavement')
   const assetInfo = await page.evaluate(async ()=>{
     const s = window.study.game.expansion.subway
     s.loadAssets()
@@ -74,6 +90,13 @@ try {
   const faceU = Math.atan2(-c,s), faceMinusV = Math.atan2(s,c)
   const view = yaw => ({yaw,pitch:.05,zoom:4.5})
   const mid = stations[1]
+  // Every entrance from the street, head-on along the pavement:
+  // frame, rails and pole must sit inside the pavement strip with
+  // carriageway clear on the kerb side.
+  for (const [i,e] of info.entrances.entries())
+    await shot(`entrance-${i}-${e.kind}`,{reset:true,
+      warp:at(e.u,e.v+13,-19.05),heading:0,
+      view:view(faceMinusV),steps:25})
   // Entrance from the street.
   await shot('entrance',{reset:true,warp:at(-16,50,-19.05),heading:0,
     view:view(faceMinusV),steps:25})

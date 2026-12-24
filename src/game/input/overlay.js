@@ -172,7 +172,7 @@ export function overlay(on, state, invoke, canPulse=false) {
   function arrange() {
     leaders.hidden = !state.board
     actions.dataset.n = [...actions.children].filter(b=>!b.hidden).length
-    for (const [entry,button] of switches) button.hidden = !offered(entry,mode,device)
+    for (const [entry,button] of switches) button.hidden = !offered(entry,mode,device,state)
     const shown = switches.filter(([,button])=>!button.hidden).length
     settings.dataset.n = shown
     settings.style.setProperty('--n',shown)
@@ -249,7 +249,7 @@ export function overlay(on, state, invoke, canPulse=false) {
         place()
       }
     }
-    if (leaders.hidden === state.board) arrange()
+    if (leaders.hidden === state.board || state.paused) arrange()
     if (state.paused) signup?.paint()
     const {sound} = state, score = lastMusic
     lastMusic = state.music

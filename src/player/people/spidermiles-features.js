@@ -33,8 +33,8 @@ vec3 portrait(vec3 c,vec2 p,float lamp,float sky){
   // effort/speed (look.w, motion.w) narrows it, recognition opens it.
   float blink=sat(look.z);
   float narrow=sat(.45*look.w+.55*ss(1.4,3.2,motion.w));
-  float open=(1.-.92*blink)*(1.-.38*narrow)+.10*recognition.y;
-  vec2 centre=vec2(35.+look.x*2.2,1619.+look.y*2.5);
+  float open=(1.-.92*blink)*(1.-.38*narrow*(1.+.55*expressiveLenses))+.10*recognition.y*(1.+.8*expressiveLenses);
+  vec2 centre=vec2(35.+look.x*(2.2+2.4*expressiveLenses),1619.+look.y*(2.5+2.2*expressiveLenses));
   vec2 q=vec2(x-centre.x,y-centre.y);
   float tilt=-.16;
   q=mat2(cos(tilt),-sin(tilt),sin(tilt),cos(tilt))*q;

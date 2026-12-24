@@ -49,10 +49,16 @@ export const PLATFORM_Y = -30.4
 export const TRACK_Y = -31.55
 export const CEILING_Y = -25.65
 export const MEZZ_Y = -27.3
-export const STATION_U = [-230,0,230]
+// Station pitch is 164 m with emergency exits midway, so the five
+// surface entrances repeat every 82 m — Sunset City's avenue pitch.
+// That is what lets every entrance land on the same-side pavement
+// of successive avenues (stair axis along the avenue, 3.44 m wide
+// frame inside the 4 m pavement) instead of straddling carriageway
+// wherever a 115 m pitch happened to fall.
+export const STATION_U = [-164,0,164]
 export const STATION_NAMES = ['Harbor','Summit Central','Foundry']
-export const EMERGENCY_U = [-115,115]
-const LINE_END = 315
+export const EMERGENCY_U = [-82,82]
+const LINE_END = 243
 
 // Local (u,v) -> world for a placed network.
 export function localToWorld(net,u,v) {
@@ -81,35 +87,61 @@ export function entrancesLocal() {
 // ground). An entrance is a railed stairwell cut into the pavement:
 // its whole footprint must land on sidewalk, aligned with the street
 // so the long axis runs along the kerb/building line like a real NYC
-// entrance, never as a block sitting in the road. Road and blocked
-// samples are therefore penalised so heavily that any all-pavement
-// placement beats any road placement (a hard reject whenever the
-// city offers one); the search then refines the best coarse basins
-// at 2 m and 0.5 m so the stairwell can settle flush inside the
-// pavement strip instead of straddling the kerb.
-export const ENTRANCE_FOOTPRINT = [-2.4,0,2.4].flatMap(du =>
-  [-7.2,-4.8,-2.4,0,1.4].map(dv => [du,dv]))
+// entrance, never as a block sitting in the road. Each road or
+// blocked sample costs more than every sidewalk, alignment and
+// centrality gain the search can offer combined, so any
+// all-pavement placement beats any placement touching carriageway
+// (a hard reject whenever the city offers one); the search then
+// refines the best coarse basins at 2 m and the best candidates at
+// 0.25 m so the stairwell can settle flush inside a 4 m pavement
+// strip instead of straddling the kerb.
+// True ground extent of the built entrance (frame, rails, sourced
+// balustrade, lamp pole) relative to the stair head: nothing at
+// ground level reaches past these bounds, so sampling them is
+// sampling the whole structure, not just the railed opening.
+export const ENTRANCE_EXTENT = {halfU:1.72,vMin:-8.3,vMax:1.5}
+export const ENTRANCE_FOOTPRINT =
+  [-1.72,-.86,0,.86,1.72].flatMap(du =>
+    [-8.3,-6.2,-4.1,-2,.1,1.5].map(dv => [du,dv]))
+const ENTRANCE_FOOTPRINT_COARSE =
+  [-1.72,1.72].flatMap(du => [-8.3,-3.4,1.5].map(dv => [du,dv]))
 // Kerb-alignment probes from the stairwell centre: pavement should
 // run on along the stair axis (v, parallel to the street) and end
 // within a few metres across it (u, kerb one side, building line
 // the other).
 const ALIGN_V = [9,13,17], ALIGN_U = [6,9,13]
-export function entrancePlacement(sample,net,full=true) {
+const ENTRANCE_WEIGHTS = [1,1,1,.6,.6]
+function remainingMax(done,full) {
+  const per = (full?ENTRANCE_FOOTPRINT:ENTRANCE_FOOTPRINT_COARSE).length*26
+    +(full?96:0)
+  let sum = 0
+  for (let i=done;i<ENTRANCE_WEIGHTS.length;i++)
+    sum += ENTRANCE_WEIGHTS[i]*per
+  return sum
+}
+export function entrancePlacement(sample,net,full=true,cutoff=-Infinity) {
   let road = 0, blocked = 0, sidewalk = 0, align = 0, score = 0
+  const perEntrance = []
   const c = Math.cos(net.yaw), s = Math.sin(net.yaw)
   for (const e of entrancesLocal()) {
     const weight = e.kind === 'station' ? 1 : .6
     const at = (du,dv) => sample(
       net.x+c*(e.u+du)+s*(e.v+dv), net.z-s*(e.u+du)+c*(e.v+dv))
-    const footprint = full ? ENTRANCE_FOOTPRINT
-      : ENTRANCE_FOOTPRINT.filter(([,dv]) => dv === -7.2 || dv === -2.4 || dv === 1.4)
+    const tally = {name:e.name,kind:e.kind,road:0,blocked:0,sidewalk:0}
+    const footprint = full ? ENTRANCE_FOOTPRINT : ENTRANCE_FOOTPRINT_COARSE
     for (const [du,dv] of footprint) {
       const s = at(du,dv)
-      if (s.blocked) { blocked++; score -= weight*1600 }
-      else if (s.sidewalk) { sidewalk++; score += weight*26 }
-      else { road++; score -= weight*420 }
+      // 10000 a sample: more than the ~4900 of sidewalk, alignment
+      // and centrality score on offer, so one carriageway sample
+      // can never be bought back. Blocked counts the same: a
+      // stairwell inside a building or a tree is not flush either.
+      if (s.blocked) { blocked++; tally.blocked++; score -= weight*10000 }
+      else if (s.sidewalk) { sidewalk++; tally.sidewalk++; score += weight*26 }
+      else { road++; tally.road++; score -= weight*10000 }
     }
-    if (full) {
+    // Alignment only breaks ties among all-pavement placements;
+    // probing it under a carriageway footprint is wasted sampling.
+    if (full && tally.road === 0 && tally.blocked === 0) {
       const run = (step,offsets) => {
         let n = 0
         for (const d of offsets) {
@@ -124,36 +156,96 @@ export function entrancePlacement(sample,net,full=true) {
       align += weight*(along-across)
       score += weight*(along-across)*16
     }
+    tally.valid = tally.road === 0 && tally.blocked === 0
+    perEntrance.push(tally)
+    // Branch and bound for the search: if even a perfect score on
+    // the remaining entrances cannot reach the cutoff, stop
+    // sampling. Most of the city is carriageway under some
+    // entrance, and sampling all five everywhere is the load cost.
+    if (score+remainingMax(perEntrance.length,full) <= cutoff)
+      return {road,blocked,sidewalk,align,score:-Infinity,perEntrance,
+        valid:false}
   }
-  return {road,blocked,sidewalk,align,score,
+  return {road,blocked,sidewalk,align,score,perEntrance,
     valid:road === 0 && blocked === 0}
+}
+// Dense audit of a placed network: sample the whole built extent of
+// every entrance on a fine grid (not just the search footprint) and
+// measure the pavement strip it sits in — contiguous sidewalk span
+// across the stair at head, middle and far end. This is the number
+// that says whether an entrance is flush in the pavement or
+// blocking the carriageway.
+export function auditEntrances(sample,net,step=.25) {
+  const c = Math.cos(net.yaw), s = Math.sin(net.yaw)
+  const {halfU,vMin,vMax} = ENTRANCE_EXTENT
+  return entrancesLocal().map(e => {
+    const at = (du,dv) => sample(
+      net.x+c*(e.u+du)+s*(e.v+dv), net.z-s*(e.u+du)+c*(e.v+dv))
+    const tally = {name:e.name,kind:e.kind,
+      ...localToWorld(net,e.u,e.v),road:0,blocked:0,sidewalk:0,samples:0}
+    for (let du=-halfU;du<=halfU+1e-9;du+=step)
+      for (let dv=vMin;dv<=vMax+1e-9;dv+=step) {
+        const r = at(du,dv); tally.samples++
+        if (r.blocked) tally.blocked++
+        else if (r.sidewalk) tally.sidewalk++
+        else tally.road++
+      }
+    tally.valid = tally.road === 0 && tally.blocked === 0
+    tally.pavement = [-6.5,-3.4,0].map(dv => {
+      // Walk out from the centreline until the pavement ends.
+      const edge = dir => {
+        let last = null
+        for (let d=0;d<=8;d+=.1) {
+          const r = at(dir*d,dv)
+          if (!r.sidewalk || r.blocked) break
+          last = dir*d
+        }
+        return last
+      }
+      const lo = edge(-1), hi = edge(1)
+      return lo === null || hi === null ? {dv,span:null}
+        : {dv,lo:+lo.toFixed(1),hi:+hi.toFixed(1),
+           width:+(hi-lo).toFixed(1),centre:+((hi+lo)/2).toFixed(2)}
+    })
+    return tally
+  })
 }
 export function chooseNetwork(sample,summit) {
   const sx = summit?.[0] ?? 0, sz = summit?.[2] ?? 0
-  // Half-metre sample cache: refinement grids revisit the same
-  // pavement points thousands of times.
+  // Sample cache keyed to 5 cm: refinement grids revisit the same
+  // pavement points thousands of times, but a coarser key would
+  // alias points across a kerb line and call carriageway pavement.
   const cache = new Map()
   const cached = (x,z) => {
-    const key = Math.round(x*2)*2097152+Math.round(z*2)+1048576
+    const key = (Math.round(x*20)+40000)*100000+Math.round(z*20)+40000
     if (!cache.has(key)) cache.set(key,sample(x,z))
     return cache.get(key)
   }
-  const score = (net,full) =>
-    entrancePlacement(cached,net,full).score -
-    Math.hypot(net.x-sx,net.z-sz)*.18
+  // margin: how far below the current best a candidate may score
+  // before sampling stops. Coarse/basin phases keep a wide margin
+  // for basin diversity; the finalist phase only wants improvements.
+  let best = null, bestScore = -Infinity
+  const score = (net,full,margin=0) => {
+    const centrality = Math.hypot(net.x-sx,net.z-sz)*.18
+    return entrancePlacement(cached,net,full,
+      bestScore-margin+centrality).score-centrality
+  }
   // Coarse sweep keeps the best few separated basins (a single best
   // coarse cell can sit 14 m from the pavement strip that fits),
-  // then each basin refines at 2 m and the winner at 0.5 m.
-  let best = null, bestScore = -Infinity
-  const sweep = (radius,exclude=0) => {
+  // each basin refines at 2 m, and the best separated candidates
+  // refine at 0.25 m — a 3.44 m frame in a 4 m pavement only fits
+  // within ±0.28 m of the strip centre, so one winner refined from
+  // a 2 m grid can step straight over the flush position, and the
+  // best 2 m candidate is not always in the basin that fits.
+  const sweep = (radius,exclude=0,step=14) => {
     const coarse = []
     for (let yawIndex=0;yawIndex<4;yawIndex++) {
       const yaw = yawIndex*Math.PI/2
-      for (let dx=-radius;dx<=radius;dx+=14)
-        for (let dz=-radius;dz<=radius;dz+=14) {
+      for (let dx=-radius;dx<=radius;dx+=step)
+        for (let dz=-radius;dz<=radius;dz+=step) {
           if (Math.max(Math.abs(dx),Math.abs(dz)) <= exclude) continue
           const net = {x:sx+dx,z:sz+dz,yaw}
-          coarse.push({net,value:score(net,false)})
+          coarse.push({net,value:score(net,false,Infinity)})
         }
     }
     coarse.sort((a,b) => b.value-a.value)
@@ -164,22 +256,39 @@ export function chooseNetwork(sample,summit) {
           Math.hypot(b.net.x-c.net.x,b.net.z-c.net.z) < 42)) continue
       basins.push(c)
     }
-    const refine = (cx,cz,yaw,r,step) => {
-      for (let dx=-r;dx<=r;dx+=step)
-        for (let dz=-r;dz<=r;dz+=step) {
+    const candidates = []
+    const refine = (cx,cz,yaw,r,step,collect=false) => {
+      for (let dx=-r;dx<=r+1e-9;dx+=step)
+        for (let dz=-r;dz<=r+1e-9;dz+=step) {
           const net = {x:cx+dx,z:cz+dz,yaw}
-          const value = score(net,true)
+          const value = score(net,true,collect?20000:0)
+          if (collect) candidates.push({net,value})
           if (value > bestScore) { bestScore = value; best = net }
         }
     }
-    for (const b of basins) refine(b.net.x,b.net.z,b.net.yaw,14,2)
-    if (best) refine(best.x,best.z,best.yaw,2,.5)
+    for (const b of basins)
+      refine(b.net.x,b.net.z,b.net.yaw,step,Math.max(2,step/7),true)
+    candidates.sort((a,b) => b.value-a.value)
+    const finalists = []
+    for (const cand of candidates) {
+      if (finalists.length >= 5) break
+      if (finalists.some(f => f.net.yaw === cand.net.yaw &&
+          Math.hypot(f.net.x-cand.net.x,f.net.z-cand.net.z) < 6)) continue
+      finalists.push(cand)
+    }
+    for (const f of finalists)
+      refine(f.net.x,f.net.z,f.net.yaw,Math.max(1.5,step*.11),.25)
   }
-  sweep(280)
+  // Near the summit the coarse grid is 7 m: a 14 m grid can step
+  // clean over the one alignment where all five entrances sit in
+  // their pavement strips (every coarse cell scoring all-road),
+  // and basin selection then never sees the flush placement.
+  sweep(98,0,7)
   // No all-pavement placement near the summit: widen the search
   // rather than leave a stairwell in the carriageway. Centrality
   // loses to pavement every time.
-  if (!best || !entrancePlacement(cached,best).valid) sweep(560,280)
+  if (!best || !entrancePlacement(cached,best).valid) sweep(280,98)
+  if (!best || !entrancePlacement(cached,best).valid) sweep(420,280,28)
   return best || {x:sx,z:sz,yaw:0}
 }
 
@@ -210,12 +319,73 @@ export function trainState(time,dir=1) {
   return {u:stops[2]+dir*55,speed:0,doors:false,at:-1}
 }
 export const TRAIN_CARS = 4, TRAIN_CAR_LEN = 16.4 // Dekogon car is 15.1 m
-export const BUFFER_U = 307, END_WALL_U = 314.5
+export const BUFFER_U = 235, END_WALL_U = 242.5
 // Signal aspect: red while the train on that track is approaching
 // or passing the signal, green once it has cleared.
 export function signalRed(trainU,dir,signalU) {
   const gap = (signalU-trainU)*dir
   return gap > -70 && gap < 95
+}
+// Rideable trains: the stopped train beside a platform can be boarded
+// with Jump; the rider keeps a fixed offset in one car through the
+// tunnel and can Jump out only while doors are open at a stop. Pure
+// geometry here so the route is unit-testable without a renderer.
+export const TRAIN_RIDE_Y = PLATFORM_Y + .05
+export function trainCarSpan(state,dir){
+  const front=state.u+dir*(TRAIN_CAR_LEN/2)
+  const back=state.u-dir*((TRAIN_CARS-1)*TRAIN_CAR_LEN+TRAIN_CAR_LEN/2)
+  return {min:Math.min(front,back),max:Math.max(front,back),front,back}
+}
+export function boardingTrain(local,y,trains){
+  if(Math.abs(y-PLATFORM_Y)>2.2)return null
+  for(const train of trains){
+    const state=train.state??train,dir=train.dir
+    if(!state.doors)continue
+    const trackV=dir>0?-3.2:3.2
+    // On that train's platform, close enough to its open doors.
+    if(Math.sign(local.v)!==Math.sign(trackV)||Math.abs(local.v)<4.4||Math.abs(local.v)>11.5)continue
+    const span=trainCarSpan(state,dir)
+    if(local.u<span.min||local.u>span.max)continue
+    return {dir,station:state.at,offset:(local.u-state.u)*dir,
+      trackV,platformV:Math.sign(trackV)*6.4}
+  }
+  return null
+}
+export function rideLocal(ride,state){
+  return {u:state.u+ride.dir*ride.offset,v:ride.trackV,y:TRAIN_RIDE_Y,
+    doors:!!state.doors,station:state.at,speed:state.speed}
+}
+// The one-line prompt over the platform: what Jump does right now, and
+// where the train goes next. Pure text so the wording is unit-tested;
+// the HUD in step() is its only caller. `state` is the ridden train's
+// trainState, `boardable` a boardingTrain() result, `nearest` the
+// closest station's name.
+export function trainPrompt({ride=null,state=null,boardable=null,nearest=''}={}){
+  const toward=dir=>dir>0?STATION_NAMES.at(-1):STATION_NAMES[0]
+  // Stops in travel order for a direction, and the next one still
+  // ahead of u (past the terminus the train turns and comes back, so
+  // the first stop is next again).
+  const order=dir=>dir>0?[0,1,2]:[2,1,0]
+  const nextStop=(dir,u)=>{
+    for(const i of order(dir)) if((STATION_U[i]-u)*dir>2) return STATION_NAMES[i]
+    return STATION_NAMES[order(dir)[0]]
+  }
+  if(ride&&state){
+    if(state.doors){
+      const here=STATION_NAMES[order(ride.dir)[state.at]]??nearest
+      const last=state.at>=2
+      return `K LINE · Doors open at ${here} · Press Jump (Space) to EXIT`+
+        (last?` · Terminus — train turns around for ${toward(-ride.dir)}`
+          :` · Stay on for ${nextStop(ride.dir,state.u)}`)
+    }
+    return `K LINE · Riding toward ${toward(ride.dir)} · Next stop: `+
+      `${nextStop(ride.dir,state.u)} · Press Jump (Space) at a station to EXIT`
+  }
+  if(boardable)
+    return `K LINE · Train stopped at ${nearest} · Press Jump (Space) to BOARD`+
+      ` · toward ${toward(boardable.dir)}`
+  return `K LINE · ${STATION_NAMES.join(' — ')} · near ${nearest}`+
+    ` · Board a stopped train with Jump (Space) · EXIT signs to street`
 }
 // How far the surface light rig is faded out at a depth (0 street,
 // 1 platform), only inside the subway footprint.
@@ -400,20 +570,27 @@ function adTexture(i) {
   return signTexture([a,b],{bg:hues[i%hues.length],accent:'#ffffff',h:384})
 }
 
-export function createSubway(ctx,{motor,settings,hurt,kill}) {
+export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=async()=>{}}) {
   const summit = ctx.summit?.position ?? [94,460,294]
   const nearby = []
+  // Ground truth at a point. Sidewalk means the point itself is on
+  // a pavement slab — dilating the slab (the old 0.45 m overlap
+  // radius) called points well into the carriageway pavement and
+  // let the frame overhang the kerb. Blockers keep a small 0.15 m
+  // clearance so a wall or trunk hard against the frame rejects.
   const sample = (x,z) => {
     let blocked = false, sidewalk = false
-    for (const s of motor.geo.query(x-1,z-1,x+1,z+1,nearby,STREET_Y-1,STREET_Y+6)) {
+    for (const s of motor.geo.query(x-.4,z-.4,x+.4,z+.4,nearby,STREET_Y-1,STREET_Y+6)) {
       const kind = classifyGroundShape(s)
-      if (!kind || !motor.geo.overlap(s,x,z,.45)) continue
-      if (kind === 'blocker') blocked = true
-      else sidewalk = true
+      if (!kind) continue
+      if (kind === 'blocker') {
+        if (motor.geo.overlap(s,x,z,.15)) blocked = true
+      } else if (motor.geo.overlap(s,x,z,0)) sidewalk = true
     }
     return {blocked,sidewalk}
   }
   const net = chooseNetwork(sample,summit)
+  await tick('subway:network')
   setUndergroundZones([
     {x:net.x,z:net.z,yaw:net.yaw,hu:LINE_END+24,hv:46,y0:-34,y1:STREET_Y+2},
     ...STATION_U.map(u => { const p = localToWorld(net,u,34.8)
@@ -633,7 +810,7 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
   const commuters = [], rats = [], drips = [], puddles = [], signals = []
 
   // ---- Stations -------------------------------------------------
-  STATION_U.forEach((su,index) => {
+  for (const [index,su] of STATION_U.entries()) {
     const name = STATION_NAMES[index]
     const seg = segment(su,0)
     const g = seg.group
@@ -1015,12 +1192,15 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
       puddle.position.set(su+rand(-38,38),PLATFORM_Y+.035,side*rand(6.2,9.2))
       puddle.frustumCulled = false; g.add(puddle); puddles.push(puddle)
     }
-  })
+    await tick('subway:station:'+name)
+  }
 
   // Flush NYC entrance: a railed stairwell cut into the pavement
-  // strip, long axis along the street. The sourced CGTrader
-  // entrance assembly (green balustrade, twin globe lamps, sign
-  // board, granite kerb, scaled x1.59 to the 7.6 m opening)
+  // strip, long axis along the street, 3.44 m wide overall so it
+  // sits inside a 4 m pavement with kerb and building line clear
+  // (ENTRANCE_EXTENT is the sampled ground truth). The sourced
+  // CGTrader entrance assembly (green balustrade, twin globe
+  // lamps, sign board, granite kerb, scaled x1.47)
   // dresses the -u side and far end; the +u side keeps the
   // procedural balustrade (the source model is a building-side
   // entrance with a plain kerb there). Procedural rails/globe/sign
@@ -1030,17 +1210,19 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
     const g = new T.Group(); surface.add(g)
     entranceGroups.push({group:g,u,v:vTop})
     const Y = SIDEWALK_Y
-    place('entrance',u,Y+.07,vTop+.4,0,1.59,null,g)
+    // Sourced span at x1.47: u ±1.72, vTop-7.2..vTop-.15 (far
+    // sign board on the far rail line, globes inset from the head).
+    place('entrance',u,Y+.07,vTop-.15,0,1.47,null,g)
     // Flush pavement frame: concrete border strips level with the
     // sidewalk (top +12 mm) with sawn joint grooves, so the cut
     // reads as part of the pavement panel it sits in. Side strips
     // run from the sourced kerb line out to the frame edge.
     for (const side of [-1,1])
-      box(g,u+side*2.45,Y+.006,vTop-3.4,1.17,.024,8.5,0,{surface:'pavement'})
-    box(g,u,Y+.006,vTop+1.05,6.1,.024,.9,0,{surface:'pavement'})
-    box(g,u,Y+.006,vTop-7.85,6.1,.024,.9,0,{surface:'pavement'})
+      box(g,u+side*1.5,Y+.006,vTop-3.4,.44,.024,8.5,0,{surface:'pavement'})
+    box(g,u,Y+.006,vTop+1.05,3.44,.024,.9,0,{surface:'pavement'})
+    box(g,u,Y+.006,vTop-7.85,3.44,.024,.9,0,{surface:'pavement'})
     for (const side of [-1,1]) for (let i=0;i<4;i++)
-      box(g,u+side*2.45,Y+.02,vTop-6.6+i*2.1,1.17,.008,.035,0x3a3835,{rough:.95})
+      box(g,u+side*1.5,Y+.02,vTop-6.6+i*2.1,.44,.008,.035,0x3a3835,{rough:.95})
     // Tactile warning strip across the head of the stair.
     box(g,u,Y+.018,vTop+.38,2.9,.016,.42,0,{surface:'tactile'})
     // The opening itself: shallow sloped inset wearing the painted
@@ -1062,8 +1244,8 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
     // Colliders on the sourced lines: balustrade (-u) and granite
     // kerb (+u), so the opening cannot be entered from the side
     // whichever version is drawn.
-    solid(u-1.61,Y+.55,vTop-3.4,.5,1.1,7.6,{tag:'prop'})
-    solid(u+1.56,Y+.25,vTop-3.4,.55,.5,7.6,{tag:'prop'})
+    solid(u-1.55,Y+.55,vTop-3.4,.34,1.1,7.6,{tag:'prop'})
+    solid(u+1.5,Y+.25,vTop-3.4,.44,.5,7.6,{tag:'prop'})
     // Granite kerb + green balustrade on the shaft line; colliders
     // match. Balusters at NYC spacing, ball-finial corner posts.
     const rail = (x,z,len,alongV,replace=null) => {
@@ -1081,10 +1263,10 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
         {rough:.48,metal:.5,replace})
     }
     // -u rail and far-end rail are sourced; +u rail stays.
-    rail(u-2.35,vTop-3.4,7.6,true,'entrance')
-    rail(u+2.35,vTop-3.4,7.6,true)
-    rail(u,vTop-7.2,5.0,false,'entrance')
-    for (const [px,pz] of [[-2.35,-7.2],[2.35,-7.2],[-2.35,.4],[2.35,.4]]) {
+    rail(u-1.55,vTop-3.4,7.6,true,'entrance')
+    rail(u+1.55,vTop-3.4,7.6,true)
+    rail(u,vTop-7.2,3.44,false,'entrance')
+    for (const [px,pz] of [[-1.55,-7.2],[1.55,-7.2],[-1.55,.4],[1.55,.4]]) {
       const replace = px<0?'entrance':null
       box(g,u+px,Y+.52,vTop+pz,.13,1.04,.13,0x1f4634,
         {rough:.45,metal:.55,replace})
@@ -1104,7 +1286,7 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
     // twin globe lamps and sign board. Green = entrance open
     // around the clock (amber for the emergency exits; the sourced
     // globes are green either way, the beacon/sign keep amber).
-    const poleX = u-2.95, poleZ = vTop+.55
+    const poleX = u-1.55, poleZ = vTop+1.05
     const pole = new T.Mesh(unitCyl,mat(0x1d2126,.45,.6))
     pole.scale.set(.13,3.4,.13); pole.position.set(poleX,Y+1.7,poleZ)
     pole.frustumCulled = false; pole.userData.replace = 'entrance'
@@ -1147,8 +1329,11 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
     g.add(beam)
   }
 
+  await tick('subway:stations')
   // ---- Tunnels between stations + stubs + emergency exits -------
-  const tunnelSpans = [[-LINE_END,-278],[-182,-48],[48,182],[278,LINE_END]]
+  // Tunnel between the 96 m station boxes and the end stubs.
+  const tunnelSpans = [[-LINE_END,STATION_U[0]-48],[STATION_U[0]+48,-48],
+    [48,STATION_U[2]-48],[STATION_U[2]+48,LINE_END]]
   for (const [u0,u1] of tunnelSpans) {
     const seg = segment((u0+u1)/2,0), g = seg.group
     const len = u1-u0, cu = (u0+u1)/2
@@ -1247,13 +1432,13 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
   // End of the line: buffer stops on both tracks and a solid end
   // wall closing the bore (the safety shell sits behind it).
   for (const end of [-1,1]) {
-    const seg = segment(end*310,0), g = seg.group
+    const seg = segment(end*(LINE_END-5),0), g = seg.group
     wallRun(g,end*END_WALL_U,(CEILING_Y+TRACK_Y)/2,0,1.4,CEILING_Y-TRACK_Y+1,15.4,
       0x565b60,'brick')
-    box(g,end*313.7,CEILING_Y-.5,0,.5,1,14.6,0x2e343a,{rough:.6,metal:.5})
+    box(g,end*(LINE_END-.3),CEILING_Y-.5,0,.5,1,14.6,0x2e343a,{rough:.6,metal:.5})
     const endTex = signTexture(['END OF LINE','K LINE terminus'],
       {bg:'#8f1020',accent:'#ffffff'})
-    sign(g,end*313.75,PLATFORM_Y+2.6,0,6.4,1.6,endTex,end>0?-Math.PI/2:Math.PI/2)
+    sign(g,end*(LINE_END-.25),PLATFORM_Y+2.6,0,6.4,1.6,endTex,end>0?-Math.PI/2:Math.PI/2)
     for (const trackV of [-3.2,3.2]) {
       const bu = end*BUFFER_U
       for (const leg of [-.85,.85]) {
@@ -1276,10 +1461,10 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
     }
     for (const side of [-1,1]) {
       // Locked gate across each walkway at the buffer line.
-      box(g,end*308.5,-30.1,side*5.9,.08,1.25,1.9,0x4a5058,
+      box(g,end*(LINE_END-6.5),-30.1,side*5.9,.08,1.25,1.9,0x4a5058,
         {collide:true,rough:.5,metal:.6})
       for (let bar=-.75;bar<=.76;bar+=.25)
-        box(g,end*308.5,-30.1,side*5.9+bar,.05,1.25,.05,0x8b939c,
+        box(g,end*(LINE_END-6.5),-30.1,side*5.9+bar,.05,1.25,.05,0x8b939c,
           {rough:.4,metal:.7})
       sign(g,end*308.42,-29.55,side*5.9,1.5,.5,
         signTexture(['NO ENTRY'],{bg:'#8f1020',accent:'#ffffff',h:160}),
@@ -1317,6 +1502,7 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
     buildEntrance(eu,34.5,'EMERGENCY EXIT',0xf2c230)
   }
 
+  await tick('subway:tunnels')
   // ---- Trains ----------------------------------------------------
   const trains = [1,-1].map(dir => {
     const group = new T.Group(); root.add(group)
@@ -1448,8 +1634,8 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
       if (replace && replaceGroups[replace]) replaceGroups[replace].push(mesh)
     }
   }
-  for (const seg of segments) mergeStatic(seg.group)
-  mergeStatic(surface)
+  for (const seg of segments) { mergeStatic(seg.group); await tick('subway:merge') }
+  mergeStatic(surface); await tick('subway:merged')
   // Non-merged replace meshes (sign planes, tripod hubs) hide too.
   root.traverse(o => {
     if (o.isMesh && o.userData.replace && replaceGroups[o.userData.replace])
@@ -1658,7 +1844,7 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
       // Props + station parts, instanced per kind and split into
       // zones along the line, so one station's columns/validators
       // (~232k tris whole-line) do not submit from the other end.
-      const zoneUs = [-230,-115,0,115,230]
+      const zoneUs = entrancesLocal().map(e => e.u)
       const zoneOf = u => zoneUs.reduce((best,z) =>
         Math.abs(u-z) < Math.abs(u-best) ? z : best,zoneUs[0])
       const zoneGroups = new Map(zoneUs.map(u => {
@@ -1777,7 +1963,7 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
     root.add(light)
     return {light,...e}
   })
-  let elapsed = 0, hurtCooldown = 0
+  let elapsed = 0, hurtCooldown = 0, ride = null, lastBoardable = null
   const entrances = entrancesLocal().map(e => ({...e,...localToWorld(net,e.u,e.v)}))
   const stations = STATION_U.map((u,i) => ({name:STATION_NAMES[i],u,
     ...localToWorld(net,u,0),entrance:entrances[i]}))
@@ -1790,6 +1976,7 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
     }
     // Train cars as dynamic colliders with their velocity.
     for (const train of trains) {
+      if (ride && train.dir === ride.dir) continue // rider is inside, not colliding with own car
       const st = train.state
       for (let i=0;i<TRAIN_CARS;i++) {
         const u = st.u-train.dir*i*TRAIN_CAR_LEN
@@ -1808,7 +1995,7 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
     return out
   }
 
-  function step(dt,player,action) {
+  function step(dt,player,action,input={}) {
     elapsed += dt; hurtCooldown -= dt
     const local = worldToLocal(net,player.x,player.z)
     const underground = player.y < STREET_Y-1.2 &&
@@ -1895,6 +2082,40 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
       }
     })
     if (assetState === 'ready') updateTrainInstances(detailed)
+    // Boarding / riding / alighting. Jump is the one-button verb the
+    // interiors' lift already taught. While riding, position is pinned
+    // to the car (O(1), no extra colliders or draws); map places and
+    // Go-here are untouched, and a teleport/respawn clears the ride.
+    if (ride) {
+      const train0 = trains.find(t=>t.dir===ride.dir)
+      const expected = rideLocal(ride,train0.state)
+      if (player.y > STREET_Y-1.2 ||
+          Math.hypot(local.u-expected.u,local.v-expected.v) > 24) ride = null
+    }
+    const boardable = lastBoardable = !ride && underground ? boardingTrain(local,player.y,trains) : null
+    if (boardable && input?.jumpDown) {
+      ride = boardable
+      hurtCooldown = Math.max(hurtCooldown,1)
+    } else if (ride) {
+      const train = trains.find(t=>t.dir===ride.dir)
+      const at = rideLocal(ride,train.state)
+      if (input?.jumpDown && at.doors) {
+        const exit = localToWorld(net,at.u,ride.platformV)
+        ride = null
+        if (motor?.position) motor.position.set(exit.x,PLATFORM_Y+.1,exit.z)
+        if (motor?.velocity) motor.velocity.set(0,0,0)
+        player.x = exit.x; player.y = PLATFORM_Y+.1; player.z = exit.z
+      } else {
+        const world = localToWorld(net,at.u,at.v)
+        if (motor?.position) motor.position.set(world.x,at.y,world.z)
+        if (motor?.velocity) {
+          const vel = localToWorld({x:0,z:0,yaw:net.yaw},at.speed,0)
+          motor.velocity.set(vel.x,0,vel.z)
+        }
+        player.x = world.x; player.y = at.y; player.z = world.z
+        local.u = at.u; local.v = at.v
+      }
+    }
     // Signals: red while a train on that side's track is within
     // braking distance of the signal, green otherwise.
     if (underground) for (const sig of signals) {
@@ -1906,7 +2127,7 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
     }
     // Train danger: standing in its path at speed is lethal; a slow
     // nudge at the platform hurts and shoves.
-    if (underground && hurtCooldown <= 0 && Math.abs(local.v) < 5.2 &&
+    if (!ride && underground && hurtCooldown <= 0 && Math.abs(local.v) < 5.2 &&
         player.y < PLATFORM_Y+.4) {
       for (const train of trains) {
         const st = train.state
@@ -1985,7 +2206,8 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
         const nearest = STATION_NAMES[STATION_U.reduce((best,u,i) =>
           Math.abs(local.u-u)<Math.abs(local.u-STATION_U[best])?i:best,0)]
         hud.style.display = ''
-        hud.textContent = `K LINE · Harbor — Summit Central — Foundry · near ${nearest} · EXIT signs to street`
+        hud.textContent = trainPrompt({ride,boardable,nearest,
+          state:ride?trains.find(t=>t.dir===ride.dir)?.state:null})
       } else {
         let best = null, bestDist = Infinity
         for (const e of entrances) {
@@ -2003,8 +2225,10 @@ export function createSubway(ctx,{motor,settings,hurt,kill}) {
 
   return {step,shapes,net,stations,entrances,trains,loadAssets,
     placement:entrancePlacement(sample,net),
+    auditEntrances:(step=.25) => auditEntrances(sample,net,step),
     mergeStats,assetStats,placements,
     get assetState() { return assetState },
     get assetsReady() { return assetPromise },
-    get elapsed() { return elapsed }}
+    get elapsed() { return elapsed },
+    get ride() { return ride }, get boardable() { return lastBoardable }}
 }

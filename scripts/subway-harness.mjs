@@ -37,7 +37,7 @@ scene.add(hemi,sun)
 const camera = new T.PerspectiveCamera(62,800/450,.08,900)
 const ctx = {scene,renderer,camera,summit:{position:[0,0,0]},low:false}
 const motor = {geo:{query:()=>[],overlap:()=>false}}
-const subway = createSubway(ctx,{motor,settings:{},hurt:()=>{},kill:()=>{}})
+const subway = await createSubway(ctx,{motor,settings:{},hurt:()=>{},kill:()=>{},respawn:()=>{}})
 const net = subway.net
 const W = (u,v,y) => { const p = localToWorld(net,u,v); return [p.x,y,p.z] }
 let player = {x:0,y:PLATFORM_Y,z:0}
@@ -57,21 +57,24 @@ function advance(seconds) {
       new T.MeshStandardMaterial({color,roughness:.94}))
     m.position.set(x,y,z); scene.add(m); return m
   }
-  ground(7.6,80,0,40,0x9aa0a4)           // sidewalk
-  ground(11,80,9.3,40,0x33363a,-19.2)    // carriageway
-  ground(1.2,80,4.2,40,0x8b9096)         // kerb band
+  // Real Sunset widths: 4 m pavement, kerb, carriageway one side,
+  // building line the other. The 3.44 m entrance frame must sit
+  // flush between kerb and facade, nothing in the road.
+  ground(4,80,0,40,0x9aa0a4)             // sidewalk
+  ground(11,80,7.7,40,0x33363a,-19.2)    // carriageway
+  ground(.4,80,2.2,40,0x8b9096)          // kerb band
   for (let i=-4;i<=4;i++)                // lane dashes
-    ground(.28,3,9.3,40+i*9,0xd8d8d2,-19.13)
+    ground(.28,3,7.7,40+i*9,0xd8d8d2,-19.13)
   for (let i=0;i<8;i++)                  // pavement joints
-    ground(7.6,.06,0,12+i*8,0x7d838a,-19.0)
+    ground(4,.06,0,12+i*8,0x7d838a,-19.0)
   const facade = new T.Mesh(new T.BoxGeometry(2,26,80),
     new T.MeshStandardMaterial({color:0x7a6652,roughness:.95}))
-  facade.position.set(-4.9,-6,40); scene.add(facade)
+  facade.position.set(-3.1,-6,40); scene.add(facade)
   for (let i=0;i<12;i++) for (let j=0;j<4;j++) {
     const win = new T.Mesh(new T.BoxGeometry(.15,3,2.4),
       new T.MeshStandardMaterial({color:(i+j)%3?0x2c3844:0xd8c9a0,
         roughness:.4}))
-    win.position.set(-3.85,-14.5+j*5.5,8+i*6); scene.add(win)
+    win.position.set(-2.05,-14.5+j*5.5,8+i*6); scene.add(win)
   }
 }
 window.harness = {subway,net,renderer,scene,
@@ -160,10 +163,10 @@ try {
     playerAt:[-16,side,P]})
   await shot('h-train-front',{cam:[26,side,P+1.65],
     look:[0,dir>0?-3.2:3.2,P+1.4],playerAt:[24,side,P]})
-  await shot('h-surface',{cam:[-14,52,-17.4],look:[0,40,-18.6],
-    playerAt:[-12,50,-19.05]})
-  await shot('h-surface-close',{cam:[-7.5,47,-17.35],look:[0,38.5,-19.3],
-    playerAt:[-7,47,-19.05]})
+  await shot('h-surface',{cam:[7,53,-16.6],look:[0,38,-19],
+    playerAt:[1,50,-19.05]})
+  await shot('h-surface-close',{cam:[4.5,46.5,-17.2],look:[0,37,-19.2],
+    playerAt:[1,45,-19.05]})
   await shot('h-surface-head',{cam:[3.2,45.5,-17.5],look:[-.5,36,-19.6],
     playerAt:[3,45,-19.05]})
   await shot('h-street-context',{cam:[13,28,-15.8],look:[-1,39,-19.2],

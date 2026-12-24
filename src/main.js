@@ -19,6 +19,7 @@ import {raceAttempts} from './game/attempts.js'
 import {course as chosen} from './game/routes/chosen.js'
 import {lookOf,looks} from './game/look.js'
 import {perf} from './perf.js'
+import {createFreezeCapture} from './freeze-capture.js'
 import {firstView,atBottom,picked,probe} from './probe.js'
 import {figureShadows} from './player/shade.js'
 import {graphics,returns} from './graphics.js'
@@ -84,7 +85,10 @@ let opening=false,lived=false,started=false,ending=()=>({})
 // What the GPU holds, once there is a renderer: told on the performance
 // timeline as the graphics are lost (gfx:lost), with what the crowd drew.
 let holding=()=>null
-const later=()=>new Promise(resolve=>requestAnimationFrame(()=>resolve()))
+// A paint yield: resolving inside rAF continues before the browser paints,
+// so progress set just before a chunk would never be seen. Two frames (or
+// scheduler.yield where present) let the loading screen actually update.
+const later=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))
 // How long the way to a spot picked on the big map waits at most for the
 // city there to arrive, in seconds, as the way to a course's start does.
 const TRIP=14
@@ -254,20 +258,65 @@ function realtime(ctx,game,wardrobe){
   // G dances on whoever plays, and Left and Right switch the dance (dances.js).
   // Its name shows a moment in the note at the foot of the screen.
   const dancing=dancer({actor:()=>game.actor,say:text=>ui.say(text,1800)})
+  // Freeze capture exists only in Dev mode. Off: freezeCapture stays null,
+  // no observer/ring/DOM is created and paint does no capture work.
+  let freezeCapture=null,freezeCopied=false
+  const freezeContext=()=>{
+    const p=game.motor.position,nearby=[]
+    const places=[...(game.expansion?.places??[])]
+      .map(place=>({place,d:Math.hypot(place.x-p.x,place.z-p.z)}))
+      .sort((a,b)=>a.d-b.d).slice(0,4)
+    for(const {place,d} of places)nearby.push(`${place.kind}:${place.name} ${Math.round(d)}m`)
+    const sub=game.expansion?.subway
+    if(sub?.ride)nearby.push(`subway:riding dir ${sub.ride.dir}`)
+    else if(sub?.boardable)nearby.push('subway:boardable train')
+    const heli=game.expansion?.helicopter?.state
+    if(heli?.present)nearby.push(`helicopter:${Math.round(Math.hypot(heli.position.x-p.x,heli.position.z-p.z))}m`)
+    return {position:{x:p.x,y:p.y,z:p.z},mode:game.motor.action.mode,
+      speed:game.motor.velocity.length(),yaw:game.motor.yaw,nearby,
+      systems:{city:mapName,quality:quality.mode,view:game.lens.view,
+        weather:expansionSettings.weather,sky:expansionSettings.sky,
+        traffic:expansionSettings.traffic,people:expansionSettings.people,
+        outfit:wardrobe.worn.id,person:game.playing}}
+  }
+  const setFreezeCapture=()=>{
+    if(expansionSettings.devMode&&!freezeCapture){
+      freezeCapture=createFreezeCapture({enabled:true,city:mapName,
+        context:freezeContext,stats:()=>perf.hitchStats()})
+      window.__swingFreezeCapture=freezeCapture
+    }else if(!expansionSettings.devMode&&freezeCapture){
+      freezeCapture.stop();freezeCapture=null;freezeCopied=false
+      delete window.__swingFreezeCapture
+    }
+  }
   const actions={
     sound,
     toggleNight(){state.night=!state.night;sync()},
     toggleHealth(){expansionSettings.toggleHealth();sync()},
+    toggleDevMode(){
+      expansionSettings.toggleDevMode()
+      setFreezeCapture()
+      game.actor.setExpressiveLenses?.(expansionSettings.devMode)
+      if(!expansionSettings.devMode&&wardrobe.worn.dev){wardrobe.choose('ffhv2');game.actor.wear(wardrobe.worn);refresh=true}
+      character.paint();sync()
+    },
+    async copyFreezeReport(){
+      if(!expansionSettings.devMode||!freezeCapture)return
+      try{freezeCopied=(await freezeCapture.copy()).ok}catch{freezeCopied=false}
+      sync()
+    },
     cycleWeather(){expansionSettings.cycle('weather');sync()},
     cycleSky(){expansionSettings.cycle('sky');sync()},
     cycleTraffic(){expansionSettings.cycle('traffic');sync()},
     cyclePeople(){expansionSettings.cycle('people');sync()},
     cycleStyle(){expansionSettings.cycle('style');sync()},
-    // The raised hood is baked into Spidermiles' figure when cut, so
-    // toggling saves the choice and reloads to re-cut him with it. The
-    // hood belongs to a jacket: over a suit it cannot be raised, and the
-    // stored jacket preference is left as it was for the next jacket.
-    toggleHood(){if(wardrobe.worn.suit)return;expansionSettings.toggleHood();sync();location.reload()},
+    // The raised hood is always cut and shown/hidden live by a pigment
+    // repaint (player/hood.js): toggling saves the choice and applies
+    // it to the figure at once, with no reload. The hood belongs to a
+    // jacket: over a suit it cannot be raised, and the stored jacket
+    // preference is left as it was for the next jacket.
+    toggleHood(){if(wardrobe.worn.suit)return;expansionSettings.toggleHood();
+      game.actor.setHood?.(expansionSettings.hoodUp);refresh=true;sync()},
     togglePause(){
       // The course maker and a course's own cards hold the game until done.
       if(courses?.holds)return
@@ -436,6 +485,7 @@ function realtime(ctx,game,wardrobe){
       previewPersonId=id
       const prev=game.actor,next=game.swap(who.id,joined?.asset,joined?.look)
       if(previewFrame){prev.studio?.(false);next.studio?.(true)}
+      next.setExpressiveLenses?.(expansionSettings.devMode)
       next.wear(previewSet||wardrobe.worn)
       release(ctx,next.root)
       standPose()
@@ -456,6 +506,7 @@ function realtime(ctx,game,wardrobe){
         const joined=who.look?await join(who):null
         const prev=game.actor,next=game.swap(who.id,joined?.asset,joined?.look)
         if(previewFrame){prev.studio?.(false);next.studio?.(true)}
+        next.setExpressiveLenses?.(expansionSettings.devMode)
         next.wear(wardrobe.worn)
         release(ctx,next.root)
       }
@@ -513,6 +564,7 @@ function realtime(ctx,game,wardrobe){
       previewPersonId=null
       const prev=game.actor,next=game.swap(who.id,joined?.asset,joined?.look)
       if(previewFrame){prev.studio?.(false);next.studio?.(true)}
+      next.setExpressiveLenses?.(expansionSettings.devMode)
       // Their own outfit, unless the player has picked one.
       next.wear(previewSet||wardrobe.worn)
       standPose()
@@ -737,7 +789,8 @@ function realtime(ctx,game,wardrobe){
       boundary:game.motor.action.boundary,quality:quality.mode,board:board.available,
       health:expansionSettings.health,weather:expansionSettings.weather,sky:expansionSettings.sky,
       traffic:expansionSettings.traffic,people:expansionSettings.people,style:expansionSettings.style,
-      hood:expansionSettings.hoodUp&&!wardrobe.worn.suit,view:game.lens.view})
+      hood:expansionSettings.hoodUp&&!wardrobe.worn.suit,view:game.lens.view,devMode:expansionSettings.devMode,
+      freezeHitches:freezeCapture?.counts.hitches??0,freezeCopied})
     sound.update(game.listen())
     radio?.sync()
     pending=0;lastStep=prev=performance.now()
@@ -750,6 +803,8 @@ function realtime(ctx,game,wardrobe){
     pending=0
     pace.reset()
   })
+  setFreezeCapture()
+  game.actor.setExpressiveLenses?.(expansionSettings.devMode)
   fit()
   sync()
   function paint(now){
@@ -856,6 +911,8 @@ function realtime(ctx,game,wardrobe){
       // The governor sees the wall time between drawn frames and how much
       // of it the main thread used. A new scale applies from the next frame.
       pace.frame(span,frame.step+frame.render,now)
+      freezeCapture?.frame({ms:span*1000,cpuMs:frame.step+frame.render,
+        stepMs:frame.step,renderMs:frame.render})
       report?.played(span,performance.now()-called)
     }
   }
@@ -935,7 +992,7 @@ async function start(){
     longest:Math.max(innerWidth,innerHeight,window.screen.width,window.screen.height)*devicePixelRatio})
   // Who this browser plays, their outfit and rope color, read before loading:
   // anyone but Rook brings a model of their own.
-  const wardrobe=closet({best:fastest})
+  const wardrobe=closet({best:fastest,devMode:()=>expansionSettings.devMode})
   const joining=join(wardrobe.person)
   let downloaded=0,built=0,loadError
   const loading=load(n=>{
@@ -1079,12 +1136,26 @@ async function start(){
   report?.phase('download')
   const {asset}=await loading
   report?.phase('rest')
-  stage('Warming up…')
+  stage('Loading character…')
   progress(.87);await later()
   mark=perf.now()
   const first=await joining
   if(!first&&wardrobe.person.look)wardrobe.cast('rook')
-  const game=play(ctx,asset,first)
+  // Staged construction: every system yields to paint and advances the
+  // bar, instead of player+expansion+prime running as one task at 87%.
+  let loadStep=0
+  const loadTick=async name=>{
+    loadStep++
+    progress(Math.min(.945,.87+loadStep*.0032))
+    stage(name.startsWith('interior:')?`Building explorable interiors · ${name.slice(9)}…`:
+      name.startsWith('subway:station:')?`Building subway · ${name.slice(15)} station…`:
+      name.startsWith('subway')?'Building subway…':
+      name.startsWith('helicopter')?'Launching helicopters…':
+      name.startsWith('prime')?'Compiling shaders…':'Warming up…')
+    await later()
+  }
+  const game=await play(ctx,asset,first,loadTick)
+  progress(.932);stage('Dressing character…');await later()
   // The outfit and rope color this browser chose, on before the first frame.
   game.actor.wear(wardrobe.worn)
   game.web(wardrobe.web)
@@ -1092,7 +1163,10 @@ async function start(){
   if(!proof)game.summit()
   report?.phase('draws')
   await ctx.step('programs')
-  ctx.prime()
+  progress(.94);stage('Compiling shaders…');await later()
+  if(ctx.primeAsync)await ctx.primeAsync(loadTick)
+  else ctx.prime()
+  progress(.945);stage('Preparing first frame…');await later()
   release(ctx,game.actor.root)
   mark=perf.span('player',mark)
   // A linked shader can still stall the first turn when its geometry and
@@ -1105,13 +1179,14 @@ async function start(){
     const scale=Math.min(factor,320/Math.max(1,w,h))
     await ctx.step('drawn',()=>ctx.resize(w*scale,h*scale))
     for(const turn of [1,2,3]){
+      progress(.947+.01*turn);stage('Warming up…');await later()
       const yaw=turn*Math.PI/2
       camera.position.copy(spot).sub(pivot).applyAxisAngle(yAxis,yaw).add(pivot)
       camera.quaternion.copy(q)
       camera.rotateOnWorldAxis(yAxis,yaw)
       game.render(0,true)
       if(turn===1)await ctx.step('turned')
-      progress(.93+.017*turn)
+      progress(.95+.01*turn)
       await later()
     }
     camera.position.copy(spot)
@@ -1119,8 +1194,9 @@ async function start(){
     await ctx.step('picture',()=>ctx.resize(w*factor,h*factor))
     ctx.cut?.()
   }
-  progress(.985);await later()
+  progress(.982);stage('First frame…');await later()
   game.render(0,proof)
+  progress(.986);await later()
   // On some pages in Manhattan, how the first view's frame splits between work of a fixed
   // size and work that goes with pixels (probe.js), for the frame-rate tally.
   if(!proof&&mapName==='manhattan'&&picked({coarse:matchMedia('(pointer:coarse)').matches,
@@ -1139,7 +1215,7 @@ async function start(){
   }
   // An arm of the comparison starts at the plainest the tier draws.
   if(!proof&&means.bare)gfx.barest(w,h)
-  else if(!proof)gfx.measure(()=>game.render(0),ctx.renderer.getContext(),w,h)
+  else if(!proof){progress(.99);stage('Checking graphics…');await later();gfx.measure(()=>game.render(0),ctx.renderer.getContext(),w,h)}
   report?.started(gfx.started)
   if(lost)return
   started=true
@@ -1153,8 +1229,8 @@ async function start(){
   perf.span('first frames',mark)
   perf.span('ready')
   report?.stage('frame')
-  stage('')
-  progress(1)
+  stage('Starting…')
+  progress(.995)
   await later()
   if(proof){
     screen.hidden=true
@@ -1164,11 +1240,12 @@ async function start(){
       realtime(ctx,game,wardrobe)
     }
   }else{
-    screen.classList.add('ready')
-    // "Made with RenderBoy" reads in full through loading, then folds to
-    // its logo as the count of players does (game/live.js).
-    setTimeout(()=>document.getElementById('made-with')?.classList.add('folded'),hold)
+    // Controls/panels are built under the loading screen, not after 100%.
     realtime(ctx,game,wardrobe)
+    progress(1);stage('')
+    await later()
+    screen.classList.add('ready')
+    setTimeout(()=>document.getElementById('made-with')?.classList.add('folded'),hold)
   }
 }
 

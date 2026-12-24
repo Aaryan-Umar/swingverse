@@ -55,6 +55,7 @@ import {Bone,BufferAttribute,BufferGeometry,Float32BufferAttribute,Group,Matrix4
   Vector2,Vector3,Vector4,WebGLRenderTarget} from 'three'
 import {looks} from '../game/look.js'
 import {outfit as outfitOf,dress} from '../player/wardrobe.js'
+import {applyRaisedHood} from '../player/hood.js'
 import {cloth} from '../player/denim.js'
 import {movement} from '../player/movement.js'
 import {hairSpring} from '../player/hair.js'
@@ -342,6 +343,9 @@ export function actors({scene,cast,size=12,renderer=null,camera=null,webs=null,s
     const array=Float32Array.from(P.cut)
     const set=outfitOf(looks.outfit[o])
     dress(array,P.cut,P.parts,set,P.mesh.geometry.getAttribute('position').array)
+    // The raised shell is always cut now (player/hood.js); others in
+    // the city wear it down, except a hooded suit, which keeps its own.
+    applyRaisedHood(array,P.cut,P.parts,set,false)
     if(P.accent && !set?.suit)for(const i of P.accent.at)array.set(P.accent.own,i)
     return array
   }

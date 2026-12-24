@@ -37,6 +37,8 @@ export function propCounts(settings,low=false) {
     // Sourced NYC street dressing (Polyfork kit, lazy chunk).
     carts:cap(3*people),
     newsstands:cap(2*people),
+    // Decimated Sketchfab LOD slices (lazy chunk, fallbacks retained).
+    dumpsters:cap(2),hydrants:cap(3),trashcans:cap(3),
     scaffolds:cap(3),
     steamVents:cap(3),
     crosswalks:6
@@ -729,14 +731,16 @@ export function birdReaction({dist,threatHeight=0,landed=false}) {
 // download is unchanged; pools fill in when it arrives.
 let nycGeos = null, nycLoading = null
 function loadNycProps() {
-  nycLoading ??= import('./nyc-props-data.js').then(({NYC_PROPS}) => {
+  nycLoading ??= Promise.all([import('./nyc-props-data.js'),
+    import('./sketchfab-lod-data.js').catch(()=>({SKETCHFAB_LOD:{}}))])
+    .then(([{NYC_PROPS},{SKETCHFAB_LOD}]) => {
     const dec = (s,Type) => {
       const bin = atob(s), bytes = new Uint8Array(bin.length)
       for (let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i)
       return new Type(bytes.buffer)
     }
     nycGeos = {}
-    for (const [name,d] of Object.entries(NYC_PROPS)) {
+    for (const [name,d] of Object.entries({...NYC_PROPS,...SKETCHFAB_LOD})) {
       const q = dec(d.pos,Int16Array)
       const pos = new Float32Array(q.length)
       q.forEach((v,i) => pos[i] = v*d.scale)
@@ -801,13 +805,15 @@ export function makeSteamVent() {
 export function createStreetProps(ctx,{settings,makePerson,place}) {
   const pools = {busStops:[],parked:[],coneClusters:[],lamps:[],
     pigeonFlocks:[],crosswalks:[],carts:[],newsstands:[],scaffolds:[],
-    steamVents:[]}
+    steamVents:[],dumpsters:[],hydrants:[],trashcans:[]}
   loadNycProps()
   const birds = []
   let elapsed = 0, placeBudget = 0
   const night = () => clamp(ctx.u?.night?.value ?? .55,0,1)
 
+  let ensureBudget = Infinity
   function addItem(kind,group,extra={}) {
+    ensureBudget--
     group.visible = false
     // Static props frustum-cull normally (people/pigeons do not: their
     // parts move around the group origin).
@@ -817,8 +823,18 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
     pools[kind].push(item)
     return item
   }
+  // Lazy sourced props: a failed/partial chunk must fall back to no
+  // prop, never crash pool creation or spin the ensure loop.
+  function addNyc(kind,name) {
+    const g = makeNycProp(name)
+    if (!g) { ensureBudget = 0; return null }
+    return addItem(kind,g)
+  }
   function ensure(counts) {
-    while (pools.busStops.length < counts.busStops) {
+    // Ramp pool creation over the first second instead of building
+    // every prop (and bus-stop waiter) in the first frame.
+    ensureBudget = 3
+    while (ensureBudget > 0 && pools.busStops.length < counts.busStops) {
       const item = addItem('busStops',makeBusStop(),{waiters:[]})
       const n = 1+Math.floor(Math.random()*3)
       for (let i=0;i<n;i++) {
@@ -830,15 +846,23 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
           slotX:-1.3+i*1.25})
       }
     }
-    while (pools.parked.length < counts.parked)
+    while (ensureBudget > 0 && pools.parked.length < counts.parked)
       addItem('parked',makeParkedCar().group,{})
-    while (pools.coneClusters.length < counts.coneClusters)
+    if (nycGeos?.lodCompact)
+      pools.parked.slice(0,4).forEach(item=>{
+        if (item.lodSwapped) return
+        item.lodSwapped = true
+        const lod = makeNycProp('lodCompact')
+        lod.scale.set(1.15,1,1.35)
+        item.group.clear(); item.group.add(lod)
+      })
+    while (ensureBudget > 0 && pools.coneClusters.length < counts.coneClusters)
       addItem('coneClusters',makeConeCluster(3+Math.floor(Math.random()*3)))
-    while (pools.lamps.length < counts.lamps) {
+    while (ensureBudget > 0 && pools.lamps.length < counts.lamps) {
       const lamp = makeStreetlight()
       addItem('lamps',lamp.group,{lamp})
     }
-    while (pools.pigeonFlocks.length < counts.pigeonFlocks) {
+    while (ensureBudget > 0 && pools.pigeonFlocks.length < counts.pigeonFlocks) {
       const flock = {birds:[],centre:null,scatter:0}
       const n = ctx.low ? 5 : 8
       for (let i=0;i<n;i++) {
@@ -852,30 +876,37 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
       pools.pigeonFlocks.push({kind:'pigeonFlocks',flock,placed:false,
         retry:rand(0,2),group:{visible:false,position:new T.Vector3()}})
     }
-    while (pools.crosswalks.length < counts.crosswalks)
+    while (ensureBudget > 0 && pools.crosswalks.length < counts.crosswalks)
       addItem('crosswalks',makeCrosswalk())
     // Sourced NYC props fill in once their lazy chunk lands.
     if (nycGeos) {
-      while (pools.carts.length < counts.carts)
-        addItem('carts',makeNycProp('cart'))
-      while (pools.newsstands.length < counts.newsstands)
-        addItem('newsstands',makeNycProp('newsstand'))
-      while (pools.scaffolds.length < counts.scaffolds) {
+      while (ensureBudget > 0 && pools.carts.length < counts.carts)
+        addNyc('carts','cart')
+      while (ensureBudget > 0 && pools.newsstands.length < counts.newsstands)
+        addNyc('newsstands','newsstand')
+      while (ensureBudget > 0 && pools.dumpsters.length < (counts.dumpsters??0))
+        addNyc('dumpsters','lodDumpster')
+      while (ensureBudget > 0 && pools.hydrants.length < (counts.hydrants??0))
+        addNyc('hydrants','lodHydrant')
+      while (ensureBudget > 0 && pools.trashcans.length < (counts.trashcans??0))
+        addNyc('trashcans','lodTrash')
+      while (ensureBudget > 0 && pools.scaffolds.length < counts.scaffolds) {
         // Chain three 4 m sections into a sidewalk shed run.
         const g = new T.Group()
         for (let i=-1;i<=1;i++) {
           const s = makeNycProp('scaffold')
+          if (!s) break
           s.position.x = i*4
           g.add(s)
         }
         addItem('scaffolds',g)
       }
     }
-    while (pools.steamVents.length < counts.steamVents) {
+    while (ensureBudget > 0 && pools.steamVents.length < counts.steamVents) {
       const vent = makeSteamVent()
       addItem('steamVents',vent.group,{steam:vent.steam})
     }
-    while (birds.length < counts.birds) {
+    while (ensureBudget > 0 && birds.length < counts.birds) { ensureBudget--
       const p = makePigeon()
       p.group.scale.setScalar(1.7); p.group.visible = false
       ctx.scene.add(p.group)
@@ -900,7 +931,9 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
     // NYC props are solid and landable (cart roof, newsstand roof,
     // scaffold deck you can run along).
     const solid = {carts:[1.9,2.33,2.03],newsstands:[2.5,2.3,1.65],
-      scaffolds:[12,3,2],steamVents:[.7,1.5,.7]}
+      scaffolds:[12,3,2],steamVents:[.7,1.5,.7],
+      dumpsters:[1.45,1.48,2.13],hydrants:[.48,1.1,.48],
+      trashcans:[.86,.96,.86]}
     let n = 0
     for (const [kind,[w,h,d]] of Object.entries(solid))
       for (const item of pools[kind]) {
@@ -935,14 +968,15 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
     const kind = {busStops:'busstop',parked:'parked',
       coneClusters:'cones',lamps:'lamp',pigeonFlocks:'pigeons',
       carts:'cart',newsstands:'newsstand',scaffolds:'scaffold',
-      steamVents:'steam'}[item.kind]
+      steamVents:'steam',dumpsters:'cart',hydrants:'cart',
+      trashcans:'cart'}[item.kind]
     const spot = place(kind,player)
     if (!spot) { item.retry = rand(.8,2.2); return }
     // Props keep their distance from their own kind: placement only
     // validates the pavement, so without this pools cluster on the
     // nearest kerbs (lamps doubled the native rows this way).
     const minDist = {lamps:30,carts:55,newsstands:70,scaffolds:60,
-      steamVents:45}[item.kind]
+      steamVents:45,dumpsters:70,hydrants:55,trashcans:45}[item.kind]
     if (minDist && pools[item.kind].some(o => o !== item && o.placed &&
         Math.hypot(o.group.position.x-spot.x,o.group.position.z-spot.z) < minDist)) {
       item.retry = rand(.8,2.2); return

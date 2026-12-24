@@ -13,7 +13,7 @@ import {createExpansion} from '../expansion/index.js'
 export const beat=1/60
 
 // `first` is who plays from the start, {id,asset,look}, when it is not Rook.
-export function play(ctx,asset,first){
+export async function play(ctx,asset,first,tick=async()=>{}){
   const {scene,u,camera}=ctx
   // Each person is built once, when first chosen, and kept for a change back.
   const cast=new Map()
@@ -75,6 +75,7 @@ export function play(ctx,asset,first){
   let playing=first?.id||'rook'
   let actor=build(playing,first?.asset,first?.look)
   scene.add(actor.root)
+  await tick('player')
   const motor=createMotor(ctx)
   ctx.actor=actor
   ctx.action=motor.action
@@ -83,8 +84,9 @@ export function play(ctx,asset,first){
   // The city's race, or a course a player made in its place (course below).
   const own=createRoutes(ctx)
   let routes=own
-  const expansion=createExpansion(ctx,{motor,routes:{get state(){return routes.state}},
-    respawn:(position,heading)=>reset({position,heading,start:t}),summit:()=>summit()})
+  await tick('routes')
+  const expansion=await createExpansion(ctx,{motor,routes:{get state(){return routes.state}},
+    respawn:(position,heading)=>reset({position,heading,start:t}),summit:()=>summit(),tick})
   const shade=canyon(ctx.towers??ctx.shapes,ctx.canyon)
   const standoff=onSigns(ctx)
   const state={paused:false,paint:true,night:false,summit:false}
@@ -195,6 +197,7 @@ export function play(ctx,asset,first){
     if(actor.dancing)actor.toggleDance()
     next.root.position.copy(actor.root.position)
     next.root.rotation.copy(actor.root.rotation)
+    next.setHood?.(actor.hoodUp)
     next.wear(actor.outfit)
     scene.remove(actor.root)
     scene.add(next.root)
@@ -215,6 +218,7 @@ export function play(ctx,asset,first){
   }
 
   reset()
+  await tick('ready')
   // A person built as the player is, without playing them: for others
   // drawn as the game's own character. The same one when they do play.
   const castOf=(id,model,look)=>build(id,model,look)

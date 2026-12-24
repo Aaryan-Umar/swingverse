@@ -54,18 +54,22 @@ export function entryPrompt(state) {
     ? ` · ${Math.round(state.dist / 5) * 5} m` : ''
   switch (state.kind) {
     case 'streetDoor':
-      return `Enter via the glowing door — ${name} lift lobby, then jump inside to ride up${away}`
+      return `Enter via the glowing door — ${name} ground floor, lobby and lift inside${away}`
+    case 'ground':
+      return `${name} ground floor — explore the lobby and room; stairs and lift are at the south-west core`
+    case 'groundLift':
+      return `${name} lift — jump to ride up to the upper floor`
     case 'pavilion':
-      return `${name} lift lobby — jump to ride up to the rooftop`
+      return `${name} ground floor — stairs and lift are at the south-west core`
     case 'door':
       return `Enter via the glowing door — ${name} (or drop through the roof hatch)${away}`
     case 'hatch':
       return `Roof hatch — drop in to enter ${name}; the stairs inside lead back up`
     case 'lift':
-      return `${name} lift — jump to ride down to the street`
+      return `${name} lift — jump to ride down to the ground floor`
     case 'inside':
       return `Inside ${name} — exit via the glowing south door, the lift cab ` +
-        '(SW corner, jump to ride down), or the east stairs to the roof hatch'
+        '(SW corner, jump to ride down to the ground floor), or the east stairs to the roof hatch'
     case 'near':
       return `${name} is explorable — follow the glowing door / roof hatch${away}`
     default: return null
@@ -73,7 +77,7 @@ export function entryPrompt(state) {
 }
 export const ENTRY_TOAST =
   'Explorable buildings: follow the glowing door. At street level, walk ' +
-  'into the lift lobby and jump to ride up; on the roof, use the glowing ' +
+  'into its ground floor, explore the lobby, then jump at the lift/stairs to ride up; on the roof, use the glowing ' +
   'door, drop through the roof hatch, or swing through a window fast ' +
   'enough to break it. Inside, jump in the lift cab to leave.'
 const TOAST_KEY = 'swing-entry-guide-seen'

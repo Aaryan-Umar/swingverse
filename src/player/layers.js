@@ -38,6 +38,7 @@ const common = /* glsl */`
 uniform float wind, time, paint, lit, night, studio;
 varying float pocket;
 uniform vec3 sun, flow, curlLag, recognition;
+uniform float expressiveLenses;
 uniform vec4 motion, look;
 varying vec4 swatch;
 varying vec2 mark, tex, polish;
@@ -50,7 +51,8 @@ const int SUIT = 13, SUITMETAL = 14, MASK = 15, MASKRED = 16, MASKGOLD = 17,
   SUITLEGWEB = 27, EMBLEMBOLD = 28, BAKEDTORSO = 29, BAKEDARM = 30,
   BAKEDLEG = 31, BAKEDGLOVE = 32, BAKEDBOOT = 33, BAKEDMASK = 34,
   SHELLTORSO = 35, SHELLARM = 36, SHELLLEG = 37, SHELLGLOVE = 38,
-  SHELLBOOT = 39, SHELLMASK = 40;
+  SHELLBOOT = 39, SHELLMASK = 40, MASKPINK = 41,
+  EMBLEMPINK = 42, SUITLEGPINK = 43, EMBLEMBLACK = 44;
 `
 
 const vertex = common + /* glsl */`
@@ -132,10 +134,10 @@ void main(){
   vec3 objectNormal=normal;
   vec3 transformed=position;
   if(kind==SUIT||kind==SUITMETAL||kind==SUITGLOSS||kind==BAKEDTORSO||
-     kind==BAKEDARM||(kind>=EMBLEMDARK&&kind<=EMBLEMWHITE)||kind==EMBLEMBOLD){
+     kind==BAKEDARM||(kind>=EMBLEMDARK&&kind<=EMBLEMWHITE)||kind==EMBLEMBOLD||kind==EMBLEMPINK||kind==EMBLEMBLACK){
     transformed=suitShape(rest)*.001;
     objectNormal=normalize(objectNormal*vec3(1.18,1.,1.18));
-  }else if(kind==SUITLEG||kind==SUITLEGWEB||kind==BAKEDLEG){
+  }else if(kind==SUITLEG||kind==SUITLEGWEB||kind==SUITLEGPINK||kind==BAKEDLEG){
     transformed=legShape(rest)*.001;
     objectNormal=normalize(objectNormal*vec3(1.12,1.,1.12));
   }else if(kind==BAKEDBOOT){
@@ -249,6 +251,29 @@ float spiderD(vec2 p,float scale){
   d=min(d,segD(q,vec2(10.,-24.),vec2(48.,-52.))-5.);
   d=min(d,segD(q,vec2(48.,-52.),vec2(74.,-92.))-2.8);
   return d*scale;
+}
+// Black Symbiote spider (Nathan's reference): one solid white body,
+// collarbone to waist, with four thick chevron leg pairs whose tips
+// wrap round the shoulders and sides (arc ~225mm is ~70 degrees round
+// the torso). Not spiderD scaled up: that spider's thin legs and
+// narrow body read as a small emblem however large it is drawn.
+// p is (arc, y-centre) in millimetres; the body is ~68mm wide and
+// ~380mm tall, the legs ~450mm tip to tip.
+float blackSpiderD(vec2 p){
+  vec2 q=vec2(abs(p.x),p.y);
+  float d=min((length(vec2(p.x/33.,(p.y-95.)/78.))-1.)*33.,
+              (length(vec2(p.x/27.,p.y/88.))-1.)*27.);
+  d=min(d,(length(vec2(p.x/20.,(p.y+100.)/88.))-1.)*20.);
+  d=min(d,(length(vec2(p.x/20.,(p.y-158.)/24.))-1.)*20.);
+  d=min(d,segD(q,vec2(18.,120.),vec2(98.,166.))-12.5);
+  d=min(d,segD(q,vec2(98.,166.),vec2(218.,104.))-10.);
+  d=min(d,segD(q,vec2(24.,84.),vec2(112.,116.))-12.5);
+  d=min(d,segD(q,vec2(112.,116.),vec2(228.,34.))-10.);
+  d=min(d,segD(q,vec2(24.,44.),vec2(116.,58.))-12.5);
+  d=min(d,segD(q,vec2(116.,58.),vec2(216.,-36.))-10.);
+  d=min(d,segD(q,vec2(20.,0.),vec2(102.,-16.))-12.);
+  d=min(d,segD(q,vec2(102.,-16.),vec2(186.,-108.))-9.5);
+  return d;
 }
 vec3 perturbN(vec3 N,vec3 V,vec2 uv,vec3 mapN,float amt){
   vec3 q0=dFdx(-V), q1=dFdy(-V);
@@ -576,6 +601,48 @@ vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
       baked=clamp(bl+(baked-bl)*1.22,0.,1.);
       baked=clamp(.14+(baked-.14)*1.10,0.,1.);
     }
+    if(ffhMethod>26.5&&ffhMethod<27.5){ // Iron Spider V2 (method 27)
+      // Its baked gold pinstripes vanish in game (Nathan's screenshot):
+      // lift every gold-ish texel, then draw a bold gold spider and
+      // panel piping over the atlas in anatomical space, so the gold
+      // reads at distance whatever the atlas resolution.
+      float goldish=ss(.30,.48,baked.r)*ss(.10,.20,baked.g)*
+        ss(.30,.16,baked.b)*ss(1.6,2.4,baked.r/max(baked.b,.01));
+      baked=mix(baked,vec3(1.,.68,.18),goldish*.55);
+      int region=kind>=SHELLTORSO?kind-6:kind;
+      float arcB=atan(rest.x,rest.z)*185.;
+      float arcC=rest.z>0.?arcB:arcB-sign(arcB)*581.;
+      float aaB=clamp(.6*max(fwidth(rest.x),fwidth(rest.y)),.5,4.);
+      vec3 gold=vec3(1.02,.70,.20);
+      float trim=0.;
+      if(region==BAKEDTORSO){
+        float sdB=spiderD(vec2(arcC,rest.y-(rest.z>0.?1300.:1258.)),
+          rest.z>0.?1.12:1.32);
+        trim=max(trim,ss(aaB,-aaB,sdB));
+        if(rest.z>30.){ // piping round the red chest/ab panel
+          float pipe=min(abs(abs(arcB)-104.),
+            min(abs(rest.y-1412.),abs(rest.y-1002.)));
+          trim=max(trim,ss(5.+aaB,5.-aaB,pipe)*
+            ss(112.,100.,abs(arcB))*ss(972.,1002.,rest.y)*
+            ss(1442.,1412.,rest.y));
+        }
+      }else if(region==BAKEDARM){
+        float band=min(abs(abs(rest.x)-292.),abs(abs(rest.x)-462.));
+        trim=max(trim,ss(6.+aaB,6.-aaB,band));
+      }else if(region==BAKEDLEG){
+        float stripe=abs(abs(rest.x)-170.);
+        trim=max(trim,ss(5.+aaB,5.-aaB,stripe)*ss(-30.,10.,rest.z)*
+          ss(260.,320.,rest.y)*ss(980.,920.,rest.y));
+        trim=max(trim,ss(5.+aaB,5.-aaB,abs(rest.y-512.))*
+          ss(30.,60.,abs(rest.x))*ss(190.,160.,abs(rest.x)));
+      }else if(region==BAKEDBOOT){
+        trim=max(trim,ss(5.+aaB,5.-aaB,abs(rest.y-268.)));
+      }else if(region==BAKEDGLOVE){
+        trim=max(trim,ss(6.+aaB,6.-aaB,abs(abs(rest.x)-502.)));
+      }
+      baked=mix(baked,gold,trim);
+      suitMat=vec2(.34,.72); // armour, not cloth
+    }
     return baked;
   }
   if(bakedKind(kind)){
@@ -585,8 +652,8 @@ vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
       kind==BAKEDGLOVE?GLOVE:SUIT;
   }
   float arc=atan(rest.x,rest.z)*185.;
-  bool torso=kind>=EMBLEMDARK&&kind<=EMBLEMWHITE||kind==EMBLEMBOLD;
-  bool leg=kind==SUITLEG||kind==SUITLEGWEB;
+  bool torso=kind>=EMBLEMDARK&&kind<=EMBLEMWHITE||kind==EMBLEMBOLD||kind==EMBLEMPINK||kind==EMBLEMBLACK;
+  bool leg=kind==SUITLEG||kind==SUITLEGWEB||kind==SUITLEGPINK;
   vec2 coord=torso?vec2(arc,rest.y):
     leg?vec2(rest.x*1.35,rest.y):
     kind==GLOVE?vec2(abs(rest.x)*1.2,rest.y):
@@ -594,7 +661,7 @@ vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
   vec2 tile=coord/85.;
   vec4 texel=texture2D(suitFabric,tile);
   if(kind==SUITMETAL||kind==EMBLEMGOLD) texel=texture2D(suitMetal,tile);
-  else if(kind==SUITGLOSS||kind==EMBLEMWHITE||kind==GLOVE)
+  else if(kind==SUITGLOSS||kind==EMBLEMWHITE||kind==EMBLEMBLACK||kind==GLOVE)
     texel=texture2D(suitLeather,tile);
   float rough=texel.a;
   float microFade=ss(14.,3.,length(toEye));
@@ -620,10 +687,12 @@ vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
   dye*=1.-.16*bend*ss(.55,.9,folds);
   dye+=vec3(.05)*bend*ss(.45,.1,folds);
   float aa=clamp(.6*max(fwidth(coord.x),fwidth(coord.y)),.35,4.);
-  vec3 webCol=kind==EMBLEMRED||kind==SUITLEGWEB?vec3(.72,.02,.09):
+  vec3 webCol=kind==EMBLEMPINK||kind==SUITLEGPINK?vec3(.98,.30,.60):
+    kind==EMBLEMRED||kind==SUITLEGWEB?vec3(.72,.02,.09):
     kind==EMBLEMGOLD?vec3(.80,.56,.16):vec3(.015,.015,.02);
-  float webAmt=kind==EMBLEMWHITE||kind==SUITGLOSS?0.:
+  float webAmt=kind==EMBLEMWHITE||kind==EMBLEMBLACK||kind==SUITGLOSS?0.:
     kind==EMBLEMBOLD?1.:.92;
+  float emblemCover=0.;
   if(torso){
     // Classic: blue back panel, red spider. Others keep their dye.
     if(kind==EMBLEMBOLD&&rest.z<-30.) dye=vec3(.075,.14,.40);
@@ -637,21 +706,31 @@ vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
     float chestSeam=abs(rest.y-(1408.-.0016*arc*arc));
     float waistSeam=abs(rest.y-1018.);
     float seam=min(sideSeam,min(chestSeam,waistSeam));
-    dye*=1.-.38*ss(2.2+aa,.8-aa,seam);
+    // Black Symbiote is plain: no seams or stitching over the black.
+    float plain=kind==EMBLEMBLACK?0.:1.;
+    dye*=1.-.38*plain*ss(2.2+aa,.8-aa,seam);
     float stitch=ss(4.6+aa,3.4-aa,seam)*ss(2.4-aa,3.6+aa,seam)*
       step(.45,fract((arc+rest.y)/13.));
-    dye+=vec3(.16)*stitch;
-    // The spider, crisp, front and back.
-    float scale=kind==EMBLEMWHITE?1.5:kind==EMBLEMRED?1.08:
+    dye+=vec3(.16)*plain*stitch;
+    // The spider, crisp, front and back. Arc wraps at the back
+    // (+-581mm), so centre it there for the procedural suits.
+    float scale=kind==EMBLEMBLACK?1.65:kind==EMBLEMPINK?.95:kind==EMBLEMWHITE?1.5:kind==EMBLEMRED?1.08:
       kind==EMBLEMGOLD?.98:kind==EMBLEMBOLD?.88:.64;
-    float sd=rest.z>0.?spiderD(vec2(arc,rest.y-1292.),scale):
+    float arcC=rest.z>0.?arc:arc-sign(arc)*581.;
+    float sd=kind==EMBLEMBLACK?
+      blackSpiderD(vec2(arcC,rest.y-(rest.z>0.?1275.:1255.))*
+        (rest.z>0.?1.:.93)):
+      kind==EMBLEMPINK?spiderD(vec2(arcC,rest.y-(rest.z>0.?1292.:1252.)),
+        scale*(rest.z>0.?1.:1.25)):
+      rest.z>0.?spiderD(vec2(arc,rest.y-1292.),scale):
       spiderD(vec2(arc,rest.y-1252.),scale*1.25);
     if(kind==EMBLEMRED) sd+=(noise(coord*.09)-.5)*9.; // spray edge
-    vec3 emblem=kind==EMBLEMWHITE?vec3(.94,.94,.96):
+    vec3 emblem=kind==EMBLEMPINK?vec3(.98,.30,.60):kind==EMBLEMWHITE||kind==EMBLEMBLACK?vec3(.94,.94,.96):
       kind==EMBLEMRED?vec3(.80,.02,.10):
       kind==EMBLEMGOLD?vec3(.88,.62,.20):
       kind==EMBLEMBOLD&&rest.z<-30.?vec3(.72,.05,.07):vec3(.02,.02,.03);
     float cover=ss(aa,-aa,sd);
+    emblemCover=cover;
     dye=mix(dye,emblem,cover);
     dye+=vec3(.08)*ss(3.+aa,1.-aa,abs(sd)); // raised emblem lip
     // Iron waldoes, folded: four armoured ridges down the back.
@@ -662,7 +741,7 @@ vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
     }
   }else if(leg){
     float d=lattice(coord,52.);
-    float groove=ss(2.4+aa,1.1-aa,d)*(kind==SUITLEGWEB?.95:.55);
+    float groove=ss(2.4+aa,1.1-aa,d)*(kind==SUITLEGWEB||kind==SUITLEGPINK?.95:.55);
     dye=mix(dye,webCol,groove*.85);
     float outer=ss(9.,3.,abs(abs(rest.x)-118.));
     dye*=1.-.30*outer; // outer seam
@@ -674,15 +753,24 @@ vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
     float groove=ss(2.3+aa,1.-aa,d)*webAmt;
     dye=mix(dye,webCol,groove*.82);
     dye+=vec3(.07)*ss(5.+aa,3.-aa,d)*ss(2.-aa,3.5+aa,d)*webAmt;
-    // Web-shooter bracelet at the wrist.
+    // Web-shooter bracelet at the wrist (not on the plain black suit).
     float wrist=length(vec3(abs(rest.x)-505.,rest.y-1015.,rest.z-25.));
-    float band=ss(46.,34.,wrist)*ss(16.,26.,wrist);
+    float band=ss(46.,34.,wrist)*ss(16.,26.,wrist)*(kind==SUITGLOSS?0.:1.);
     dye=mix(dye,vec3(.10,.10,.12),band*.9);
     dye=mix(dye,vec3(.75,.05,.06),ss(9.,5.,wrist)*.9);
   }
-  float gloss=kind==SUITGLOSS||kind==EMBLEMWHITE?1.:
+  float gloss=kind==EMBLEMBLACK?1.15:kind==SUITGLOSS||kind==EMBLEMWHITE?1.:
     kind==SUITMETAL||kind==EMBLEMGOLD?.85:kind==GLOVE?.45:.22;
   suitMat=vec2(mix(rough,.18,gloss*.75),mix(.10,.85,gloss));
+  // Black Symbiote blue rim light (the reference's steel-blue edge):
+  // a fresnel edge on the black cloth, never over the white spider.
+  // EMBLEMBLACK/SUITGLOSS are its torso/arms; its legs and gloves are
+  // the shared kinds, gated on the near-black dye.
+  if(kind==EMBLEMBLACK||kind==SUITGLOSS||
+     ((kind==SUITLEG||kind==GLOVE)&&luma(dye)<.05)){
+    float rimB=pow(ss(.35,.98,1.-sat(dot(N,V))),1.6);
+    dye=mix(dye,vec3(.10,.34,.62),rimB*.82*(1.-emblemCover));
+  }
   return dye;
 }
 
@@ -695,20 +783,24 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
   float x=abs(p.x), y=p.y;
   float aa=clamp(.45*max(fwidth(p.x),fwidth(p.y)),.075,5.);
   float light=sat(lamp*1.15+.12*sky+(1.-paint)*.7+studio*.55);
-  vec3 trim=kind==MASKRED?vec3(.78,.03,.10):kind==MASKGOLD?vec3(.85,.62,.22):
-    kind==MASKWHITE?vec3(.90,.90,.94):vec3(.03,.03,.045);
+  // Iron Spider V2's baked mask takes gold webbing/frames too.
+  bool ironV2Mask=ffhMethod>26.5&&ffhMethod<27.5;
+  vec3 trim=ironV2Mask?vec3(.95,.65,.18):
+    kind==MASKRED?vec3(.78,.03,.10):kind==MASKGOLD?vec3(.85,.62,.22):
+    kind==MASKWHITE?vec3(.90,.90,.94):kind==MASKPINK?vec3(.98,.30,.60):vec3(.03,.03,.045);
   float seam=min(abs(sin(x*.055+(y-1510.)*.012)),abs(sin(x*.055-(y-1510.)*.012)));
-  c=mix(c,trim*(.35+.65*light),ss(.16,.02,seam)*(kind==MASKWHITE?.10:ffhMethod>12.5?.06:.34));
+  // MASKWHITE is the Black Symbiote mask: plain black, no webbing.
+  c=mix(c,trim*(.35+.65*light),ss(.16,.02,seam)*(kind==MASKWHITE?0.:ironV2Mask?.30:ffhMethod>12.5?.06:.34));
   // Radial webbing from between the lenses, plus sourced fabric grain.
   float webD=webLines(vec2(p.x,y),vec2(0.,1622.),(kind==BAKEDMASK||kind==SHELLMASK)?31.:34.);
-  c=mix(c,trim*(.30+.55*light),ss(2.2+aa,1.-aa,webD)*(kind==MASKWHITE?.12:(kind==BAKEDMASK||kind==SHELLMASK)?(ffhMethod>12.5?.05:.18):.55));
-  c+=vec3(.06)*ss(4.6+aa,2.8-aa,webD)*ss(1.6-aa,3.+aa,webD);
+  c=mix(c,trim*(.30+.55*light),ss(2.2+aa,1.-aa,webD)*(kind==MASKWHITE?0.:ironV2Mask?.42:(kind==BAKEDMASK||kind==SHELLMASK)?(ffhMethod>12.5?.05:.18):.55));
+  c+=vec3(.06)*(kind==MASKWHITE?0.:1.)*ss(4.6+aa,2.8-aa,webD)*ss(1.6-aa,3.+aa,webD);
   vec4 grain=texture2D(suitFabric,vec2(p.x,y)/62.);
   if(kind==MASKGOLD) grain=texture2D(suitMetal,vec2(p.x,y)/62.);
-  c*=.90+.20*grain.a;
+  c*=kind==MASKWHITE?.97+.06*grain.a:.90+.20*grain.a;
   float blink=sat(look.z);
   float narrow=sat(.45*look.w+.55*ss(1.4,3.2,motion.w));
-  float open=(1.-.92*blink)*(1.-.38*narrow)+.10*recognition.y;
+  float open=(1.-.92*blink)*(1.-.38*narrow*(1.+.55*expressiveLenses))+.10*recognition.y*(1.+.8*expressiveLenses);
   bool bakedMask=kind==BAKEDMASK||kind==SHELLMASK;
   // FFH M-O lens variants: angular F polygon / superellipse teardrop
   // with a true black frame, replacing the round oval fill. P bakes
@@ -716,8 +808,8 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
   if(bakedMask&&ffhMethod>12.5&&(ffhMethod<15.5||ffhMethod>16.5)){
     float blinkL=sat(look.z);
     float narrowL=sat(.45*look.w+.55*ss(1.4,3.2,motion.w));
-    float openL=max(.18,(1.-.92*blinkL)*(1.-.38*narrowL)+.10*recognition.y);
-    vec2 lp=vec2(x-37.-look.x*2.2,(y-1628.-look.y*2.5)/openL);
+    float openL=max(.18,(1.-.92*blinkL)*(1.-.38*narrowL*(1.+.55*expressiveLenses))+.10*recognition.y*(1.+.8*expressiveLenses));
+    vec2 lp=vec2(x-37.-look.x*2.2*(1.+.6*expressiveLenses),(y-1628.-look.y*2.5*(1.+.6*expressiveLenses))/openL);
     float sdL; float frameL;
     if(ffhMethod>13.5&&ffhMethod<14.5){ // N Super: superellipse
       vec2 qL=mat2(cos(.50),sin(.50),-sin(.50),cos(.50))*lp;
@@ -739,20 +831,29 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
     whiteL*=.82+.36*ss(38.,-38.,lp.y);
     whiteL+=vec3(.16)*ss(3.,0.,abs(sdL+3.)); // inner bevel catch-light
     vec3 frameCol=(ffhMethod>18.5&&ffhMethod<19.5)||(ffhMethod>25.5&&ffhMethod<26.5)?vec3(.90,.05,.12):
+      ffhMethod>26.5&&ffhMethod<27.5?vec3(.98,.68,.20):
       ffhMethod>19.5&&ffhMethod<20.5?vec3(.90,.52,.10):vec3(.02,.02,.03);
     c=mix(c,frameCol*(.35+.65*light),ringL);
     c=mix(c,whiteL,lensL);
     c*=1.-.30*lineAA(y-1549.,.8,aa)*ss(24.,8.,x);
     return c;
   }
-  vec2 centre=bakedMask?vec2(37.+look.x*2.2,1628.+look.y*2.5)
-    :vec2(34.+look.x*2.2,1618.+look.y*2.5);
+  float gaze=1.+.6*expressiveLenses;
+  // Black Symbiote lenses (reference): large white angular teardrops,
+  // inner edges near the centre line, pointed top and bottom, no
+  // frame -- wider, taller and more tilted than the other masks.
+  bool blackMask=kind==MASKWHITE;
+  vec2 centre=bakedMask?vec2(37.+look.x*2.2*gaze,1628.+look.y*2.5*gaze)
+    :blackMask?vec2(31.+look.x*2.2*gaze,1622.+look.y*2.5*gaze)
+    :vec2(34.+look.x*2.2*gaze,1618.+look.y*2.5*gaze);
   vec2 q=vec2(x-centre.x,y-centre.y);
-  float tilt=bakedMask?-.42:-.15;
+  float tilt=bakedMask?-.42:blackMask?-.40:-.15;
   q=mat2(cos(tilt),-sin(tilt),sin(tilt),cos(tilt))*q;
   float taper=bakedMask?1.+.85*ss(4.,-40.,q.y)+.55*ss(10.,40.,q.y)
+    :blackMask?1.+1.15*ss(6.,-52.,q.y)+.75*ss(12.,52.,q.y)
     :1.+.32*ss(8.,-48.,q.y)+.14*ss(18.,48.,q.y);
   float d=bakedMask?length(vec2(q.x*taper/20.,q.y/(29.*max(.08,open))))-1.
+    :blackMask?length(vec2(q.x*taper/32.,q.y/(54.*max(.08,open))))-1.
     :length(vec2(q.x*taper/25.5,q.y/(47.*max(.08,open))))-1.;
   float ring=ss(.17,.04,d)*ss(-.05,-.17,d);
   float lens=ss(.015,-.035,d);
@@ -760,7 +861,10 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
   white*= .82+.36*ss(38.,-38.,q.y); // convex lens shading
   white+=vec3(.20,.24,.28)*flick(q,vec2(-14.,30.),vec2(9.,-20.),4.2,aa);
   white+=vec3(.16)*ss(.10,.02,abs(d+.10)); // inner bevel catch-light
-  c=mix(c,trim*(.30+.70*light),ring);
+  if(blackMask) // steel-blue rim round the head's edge and crown
+    c+=vec3(.05,.17,.34)*(ss(56.,90.,x)*ss(1490.,1580.,y)+
+      ss(1690.,1760.,y)*ss(72.,18.,x));
+  c=mix(c,blackMask?vec3(.02,.05,.10):trim*(.30+.70*light),ring);
   c+=vec3(.10)*ss(.22,.10,d)*ss(.02,-.06,d); // frame outer bevel
   c=mix(c,white,lens);
   c*=1.-.30*lineAA(y-1549.,.8,aa)*ss(24.,8.,x);
@@ -785,7 +889,7 @@ void main(){
   bool hair=kind==COIL;
   bool metal=kind==METAL||kind==SUITMETAL||kind==EMBLEMGOLD;
   bool suitKind=kind==SUIT||kind==SUITMETAL||kind==SUITGLOSS||kind==GLOVE||
-    kind==SUITLEG||kind==SUITLEGWEB||(kind>=EMBLEMDARK&&kind<=EMBLEMWHITE)||kind==EMBLEMBOLD||
+    kind==SUITLEG||kind==SUITLEGWEB||kind==SUITLEGPINK||(kind>=EMBLEMDARK&&kind<=EMBLEMWHITE)||kind==EMBLEMBOLD||kind==EMBLEMPINK||kind==EMBLEMBLACK||
     (kind>=BAKEDTORSO&&kind<=BAKEDBOOT)||(kind>=SHELLTORSO&&kind<=SHELLBOOT);
   bool maskKind=(kind>=MASK&&kind<=MASKWHITE)||kind==BAKEDMASK||kind==SHELLMASK;
   bool cloth=kind==PRINT||kind==JACKET||kind==DENIM||suitKind||maskKind;

@@ -67,6 +67,9 @@ export const SETTINGS = [
   {do:'cycleStyle', name:'Style', label:'Graphics style', choice:true,
     show:s=>({value:title(s.style||'real'), icon:'gauge'})},
   {do:'toggleHood', name:'Hood', label:'Hood up or down', show:onOff('hood','sun','moon')},
+  {do:'toggleDevMode', name:'Dev mode', label:'Dev mode, show test suit variants A to Q, freeze capture and expressive lenses', show:onOff('devMode','code','code')},
+  {do:'copyFreezeReport', name:'Freeze log', label:'Copy freeze report', onlyDev:true, choice:true,
+    show:s=>({value:s.freezeCopied?'Copied ✓':s.freezeHitches?`${s.freezeHitches} · copy`:'Copy report',icon:'code'})},
   {do:'toggleMusic', name:'Radio', label:'Radio', show:onOff('music','radio','quiet')}
 ]
 
@@ -75,13 +78,14 @@ export const SETTINGS = [
 export const spoken = (entry, look) => (entry.label||entry.name)+('on' in look && !entry.choice ? '' : ': '+look.value)
 
 // Whether a setting is offered to this kind of player on this device.
-export const offered = (entry, mode, device={}) =>
+export const offered = (entry, mode, device={}, state={}) =>
+  (!entry.onlyDev || !!state.devMode) &&
   (!entry.only || entry.only.includes(mode)) && (!entry.able || !!entry.able(device,mode))
 
 export function setting(entry, state, device={}, mode='keys') {
   const look = entry.show(state)
   const kind = entry.choice ? 'choice' : 'switch'
-  const hidden = offered(entry,mode,device) ? '' : ' hidden'
+  const hidden = offered(entry,mode,device,state) ? '' : ' hidden'
   const pressed = 'on' in look ? ` aria-pressed="${look.on}"` : ''
   return `<button data-do="${entry.do}" type="button" class="${kind}"${pressed} aria-label="${spoken(entry,look)}"${hidden}>`+
     `${icon(look.icon)}<span>${entry.name}</span><b>${look.value}</b></button>`
@@ -93,10 +97,15 @@ export function setting(entry, state, device={}, mode='keys') {
 export function markup({signup=false, state={}, device={}, mode='keys'}={}) {
   return `
         <div class="page">
-        <header>
-          <h2 id="pause-title">Paused</h2>
+        <header class="pause-head">
+          <div class="pause-title-wrap">
+            <p class="pause-eyebrow">Swingverse</p>
+            <h2 id="pause-title">Paused</h2>
+            <p class="pause-subtitle">Take a breath. The city can wait.</p>
+          </div>
           ${button('resume','Resume','play','Esc')}
         </header>
+        <div class="pause-section"><span>Play</span><i></i></div>
         <div class="actions" role="group" aria-label="Menu">
           ${tile('entry','Customizer','swatch')}
           ${tile('crowd','Multiplayer','people')}
@@ -110,6 +119,7 @@ export function markup({signup=false, state={}, device={}, mode='keys'}={}) {
           <button data-do="leaveCourse" type="button" hidden>${icon('exit')}<span>Leave course</span></button>
           <button data-do="ownCourse" type="button" hidden>${icon('course')}<span>Your course</span></button>
         </div>
+        <div class="pause-section settings-head"><span>Settings</span><i></i><small>Saved automatically</small></div>
         <div class="settings" role="group" aria-label="Settings">
           ${SETTINGS.map(entry=>setting(entry,state,device,mode)).join('\n          ')}
         </div>

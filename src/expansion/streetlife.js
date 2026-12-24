@@ -605,7 +605,7 @@ export function createStreetLife(ctx,{motor,settings}) {
     prevPlayer = {x:player.x,y:player.y,z:player.z}
     const playerHeight = heightAboveStreet(player.y)
     const counts = lifeCounts(settings,ctx.low)
-    while (people.length < counts.people) spawnPerson(player)
+    for (let spawned=0; people.length < counts.people && spawned<2; spawned++) spawnPerson(player) // cap first-frame burst; population ramps over ~1s
     const landed = action.mode === 'land' && action.age < .3 && action.impact > 6
 
     for (let i=0;i<people.length;i++) {

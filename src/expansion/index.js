@@ -14,7 +14,7 @@ import {setMapPlaces} from '../map-places.js'
 // it: health/damage/death, the helicopter, weather, day/night,
 // pedestrians, interiors, and native-traffic reactions (no expansion
 // cars). Races and multiplayer are left alone: these only act in free roam.
-export function createExpansion(ctx,{motor,routes,respawn,summit}) {
+export async function createExpansion(ctx,{motor,routes,respawn,summit,tick=async()=>{}}) {
   const settings = expansionSettings
   const health = createHealth()
   // Lights for standard-material props (helicopter, interiors, people).
@@ -24,22 +24,23 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
   sunLight.position.copy(ctx.u.sun.value).multiplyScalar(500)
   ctx.scene.add(hemi,sunLight)
 
-  const helicopter = createHelicopter(ctx)
-  const atmosphere = createAtmosphere(ctx,settings,{hemi,sunLight})
-  const streetLife = createStreetLife(ctx,{motor,settings})
-  const parkour = createParkour(ctx,{motor})
-  const interiors = createInteriors(ctx,{motor,respawn})
-  const subway = createSubway(ctx,{motor,settings,
+  const helicopter = await createHelicopter(ctx,tick); await tick('helicopter')
+  const atmosphere = createAtmosphere(ctx,settings,{hemi,sunLight}); await tick('atmosphere')
+  const streetLife = createStreetLife(ctx,{motor,settings}); await tick('streetlife')
+  const parkour = createParkour(ctx,{motor}); await tick('parkour')
+  const interiors = await createInteriors(ctx,{motor,respawn,settings,tick}); await tick('interiors')
+  const subway = await createSubway(ctx,{motor,settings,tick,respawn,
     hurt:(amount,kind) => hurt(amount,kind),kill:kind => kill(kind)})
-  const landmarks = createLandmarks(ctx,{motor})
+  await tick('subway')
+  const landmarks = createLandmarks(ctx,{motor}); await tick('landmarks')
   // Mark explorable buildings (at their street lift) and subway
   // entrances on the minimap and big map, so they are easy to travel
   // to; the atlas pick-to-travel does the moving.
   const places = [
-    ...interiors.buildings.map(b => ({name:b.type,kind:'building',
+    ...interiors.buildings.map(b => ({name:b.type+' · ground + upper',kind:'building',
       x:b.street.x,y:0,z:b.street.z})),
     ...subway.entrances.map(e => ({
-      name:e.kind === 'station' ? e.name+' station' : 'Emergency exit',
+      name:e.kind === 'station' ? e.name+' station · ride trains' : 'Emergency exit',
       kind:e.kind === 'station' ? 'subway' : 'exit',x:e.x,y:-19.05,z:e.z})),
     ...(ctx.island ? [] : SUNSET_LANDMARKS.map(l => ({
       name:l.name,kind:'landmark',x:l.x,y:0,z:l.z})))
@@ -132,7 +133,9 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
   }
 
   function before(t,dt,input) {
-    lastInput = input
+    // Copy: parkour.before may consume grip/jump for crawl/vault, but
+    // interiors (inspection) and subway (boarding) still need the press.
+    lastInput = {...input}
     atmosphere.step(dt)
     if (freeRoam()) parkour.before(dt,input)
     helicopter.update(t,motor.position)
@@ -205,7 +208,7 @@ export function createExpansion(ctx,{motor,routes,respawn,summit}) {
     ctx.streetLifeTraffic.density = densityScale(settings.traffic)
     streetLife.step(dt,p,action)
     interiors.step(dt,p,action,lastInput,atmosphere.current.lamp)
-    if (freeRoam()) subway.step(dt,p,action)
+    if (freeRoam()) subway.step(dt,p,action,lastInput)
     landmarks.step(dt,p,atmosphere.current.lamp)
     health.step(dt)
     if (health.dead && settings.health && freeRoam()) {

@@ -10,6 +10,8 @@ import { suitTextures } from './suit-material.js'
 import { loadFfh, ffhPlaceholder } from './ffh-suit.js'
 import { suitShell } from './suit-shell.js'
 import { dusk, outfit, dress } from './wardrobe.js'
+import { applyRaisedHood } from './hood.js'
+import { expansionSettings } from '../expansion/settings.js'
 import { layers, depth } from './layers.js'
 import { droplets } from './wet.js'
 import { wallContacts } from './climb.js'
@@ -79,6 +81,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     suitLeather:u(suitTextures().leather),
     ffhMap:u(ffhPlaceholder()), ffhNorm:u(ffhPlaceholder()), ffhReady:u(0), ffhMethod:u(0),
     look:u(new T.Vector4()), motion:u(new T.Vector4()), recognition:u(new T.Vector3()),
+    expressiveLenses:u(0),
     flow:u(new T.Vector3()), curlLag:u(new T.Vector3()), damp:u(new T.Vector2(-1e4,0))
   }
   const {actor,bones,bind,exits} = assemble(asset,uniforms,look,sewn)
@@ -99,19 +102,27 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
   const draft = new T.Vector3()
   const up = new T.Vector3(0,1,0)
   let spray
-  const player={root,update,wear,feet,eyes,wrists,action:null,limits:null,wallContacts:wallContacts(table),cadence,pace:hold.pace,
+  const player={root,update,wear,setHood,feet,eyes,wrists,action:null,limits:null,wallContacts:wallContacts(table),cadence,pace:hold.pace,
     get outfit(){return worn},
+    get hoodUp(){return hoodUp},
     // The customizer's studio light (layers.js): this figure only, so
     // the city and everyone in it keep the hour they are in. Crowd
     // actors share this uniform object; the preview hides the city and
     // switches it off on close, before they are seen again.
     studio(on){uniforms.studio.value=on?1:0},
+    // Dev-mode-gated expressive lenses (Nathan approval pending for
+    // public use): default 0 keeps the shipped lens behaviour exact.
+    setExpressiveLenses(on){uniforms.expressiveLenses.value=on?1:0},
+    get expressiveLenses(){return uniforms.expressiveLenses.value>0},
     toggleDance:groove.toggle,playDance:groove.play,get danceName(){return groove.current},
     get dancing(){return groove.active},get travel(){return groove.travel},
     flipDance:groove.flip,pattern}
   // An outfit repaints the colours as cut, once, when it changes. The
   // first change keeps a copy of them; until then the figure is untouched.
   let worn = null, cut = null // null: even Dusk paints once, for its back logo
+  // The raised hood (hood.js): always cut, shown/hidden live. Seeded
+  // from the kept setting; main.js drives later toggles via setHood.
+  let hoodUp = expansionSettings.hoodUp
   // A baked suit is worn as the fitted MakeHuman shell (suit-shell.js),
   // swapped in for the tailored figure; until its chunk lands (or if it
   // cannot), the tailored figure's baked paint groups stand in. Every
@@ -149,6 +160,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     const pigment = actor.geometry.getAttribute('pigment')
     cut ??= pigment.array.slice()
     dress(pigment.array,cut,actor.userData.parts,set,actor.geometry.getAttribute('position').array)
+    applyRaisedHood(pigment.array,cut,actor.userData.parts,set,hoodUp)
     const own = actor.userData.accent
     if (own && !set.suit) for (const i of own.at) pigment.array.set(own.own,i)
     pigment.needsUpdate = true
@@ -156,6 +168,17 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     if (set.suit?.baked) loadFfh(uniforms, set.suit.baked)
     setShell(set.suit?.baked ?? null)
     worn = set
+  }
+  // Hood up/down at once, no re-cut and no reload: repaint only the
+  // raised shell's paint group on the figure as dressed. Before the
+  // first wear there is nothing painted yet; wear() applies it then.
+  function setHood(up) {
+    hoodUp = !!up
+    if (!worn || !cut) return hoodUp
+    const pigment = actor.geometry.getAttribute('pigment')
+    if (applyRaisedHood(pigment.array,cut,actor.userData.parts,worn,hoodUp))
+      pigment.needsUpdate = true
+    return hoodUp
   }
   // What others drawn as this person share with this one (crowd/actors.js):
   // the tailored mesh, its colours as cut, the rig's bind pose, the wrist

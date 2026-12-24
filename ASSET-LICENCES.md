@@ -349,3 +349,35 @@ polyfork.dev/cdn/. Free for commercial game use with no attribution
 required; mesh files are also CC BY 4.0. Extracted/quantized by
 scripts/nyc-props.mjs into src/expansion/nyc-props-data.js (lazy
 chunk); sources under out/nyc-props-src/.
+
+## Sketchfab Dec 23 packs — LOD slices only (2026-12-24)
+
+Free downloads of 2026-12-23 (browser_downloads/sess-1270160152):
+generic passenger car pack and city props collection volume 1.
+Raw packs are not shipped (69k tris/39 textures and 70k/90 textures).
+scripts/sketchfab-lod.mjs decimates four silhouettes (compact car
+7,257→1,767 tris, dumpster 4,996→741, fire hydrant 3,364→427,
+trash can 2,432→368), drops textures for material-name vertex
+colours, and quantizes into the lazy src/expansion/sketchfab-lod-data.js
+(~51 KB, ~43 KB gzip before bundling). Procedural parked cars and
+props remain the fallback until the chunk lands. The other Dec 23
+packs were measured and not shipped: New York Blvd 748k tris, dirty
+NY subway 217k/501 prims, MD-902 helicopter 80k, CCity buildings
+31k/1,357 prims, low-poly people and parkour animation (duplicate of
+the Mixamo jump already baked) — all heavier than the systems they
+would replace. Attribution: "Generic passenger car pack" by Comrade1280
+(https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5),
+CC Attribution; "City Props Collection volume 1" by TampaJoey
+(https://sketchfab.com/3d-models/city-props-collection-volume-1-32b8b82bb1e9489c993799c91967a916),
+Sketchfab Free Standard licence.
+
+## Fab Frostscape + Inspection System Pro (claimed 2026-12-24)
+
+Claimed free (€0, Professional Standard License) into Nathan's Fab
+library. Both are Unreal Engine format, delivered only through the
+Epic Games Launcher — no web download/export was available, so no
+files from either pack ship in the game. The in-game examine trial
+(src/expansion/inspection.js) is a native recreation (procedural
+frost crystal, first-person pick-up/put-back) with
+registerInspectionModel() as the swap-in hook if an export ever
+arrives.

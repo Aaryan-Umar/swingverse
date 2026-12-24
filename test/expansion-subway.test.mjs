@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {chooseNetwork, entrancePlacement, ENTRANCE_FOOTPRINT, trainState,
+import {chooseNetwork, entrancePlacement, auditEntrances,
+  ENTRANCE_FOOTPRINT, ENTRANCE_EXTENT, trainState,
   entrancesLocal, localToWorld, worldToLocal,
   STATION_U, STATION_NAMES, PLATFORM_Y, TRACK_Y, CEILING_Y} from '../src/expansion/subway.js'
 import {setUndergroundZones, undergroundAt} from '../src/expansion/subway-zones.js'
@@ -150,7 +151,7 @@ test('placement prefers stairwells aligned along the street', () => {
   const net = {x:0,z:0,yaw:0}
   const alongStreet = (x,z) => ({
     blocked:false,
-    sidewalk:Math.abs(((x+57.5)%115+115)%115-57.5)<4})
+    sidewalk:Math.abs(((x+41)%82+82)%82-41)<4})
   const acrossStreet = (x,z) => ({blocked:false,sidewalk:z>24&&z<48})
   const a = entrancePlacement(alongStreet,net)
   const b = entrancePlacement(acrossStreet,net)
@@ -159,13 +160,53 @@ test('placement prefers stairwells aligned along the street', () => {
   assert.ok(a.score>b.score)
 })
 
-test('entrance footprint covers the railed opening, not the road', () => {
-  // Railing line is u ±2.35, v from -7.2 (back rail) to +0.4 (head);
-  // every scored sample stays inside that rectangle plus the head
-  // pavement, so a valid placement cannot overhang the carriageway.
+test('entrance footprint covers the whole built extent, frame included', () => {
+  // The frame/rails/pole reach u ±1.72, v -8.3 (far frame strip)
+  // to +1.5 (head strip). Sampling only the railed opening let the
+  // frame overhang the kerb into the carriageway while the scorer
+  // reported road=0; the footprint must reach every built edge.
   for (const [du,dv] of ENTRANCE_FOOTPRINT) {
-    assert.ok(Math.abs(du)<=2.4,`du ${du}`)
-    assert.ok(dv>=-7.2&&dv<=1.4,`dv ${dv}`)
+    assert.ok(Math.abs(du)<=ENTRANCE_EXTENT.halfU,`du ${du}`)
+    assert.ok(dv>=ENTRANCE_EXTENT.vMin&&dv<=ENTRANCE_EXTENT.vMax,`dv ${dv}`)
   }
-  assert.ok(ENTRANCE_FOOTPRINT.length>=15)
+  assert.equal(Math.max(...ENTRANCE_FOOTPRINT.map(([du])=>Math.abs(du))),
+    ENTRANCE_EXTENT.halfU)
+  assert.equal(Math.min(...ENTRANCE_FOOTPRINT.map(([,dv])=>dv)),
+    ENTRANCE_EXTENT.vMin)
+  assert.equal(Math.max(...ENTRANCE_FOOTPRINT.map(([,dv])=>dv)),
+    ENTRANCE_EXTENT.vMax)
+  // Narrow enough for Sunset's 4 m pavements with clearance both sides.
+  assert.ok(ENTRANCE_EXTENT.halfU*2<4)
+})
+
+test('all five entrances fit Sunset avenue pavements, none on road', () => {
+  // Sunset ground truth: avenues every 82 m, 4 m pavement strips
+  // centred 8 m from the avenue centreline, cross streets every
+  // 74 m cutting the strips. Entrances repeat every 82 m, so all
+  // five can sit flush in successive avenue pavements.
+  const sample = (x,z) => {
+    const avenue = Math.abs(((x-8)%82+82)%82-41)-41 // 0 at strip centre
+    const cross = Math.abs(((z%74)+74)%74-37)-37    // 0 at cross centre
+    return {blocked:false,sidewalk:Math.abs(avenue)<2&&Math.abs(cross)>6}
+  }
+  const net = chooseNetwork(sample,[94,460,294])
+  const placed = entrancePlacement(sample,net)
+  assert.equal(placed.road,0,`road samples ${placed.road}`)
+  assert.equal(placed.blocked,0)
+  assert.equal(placed.valid,true)
+  assert.equal(placed.perEntrance.length,5)
+  for (const e of placed.perEntrance)
+    assert.equal(e.valid,true,`${e.name} ${JSON.stringify(e)}`)
+  // Dense audit over the whole built extent, finer than the search
+  // footprint: still no carriageway under any entrance, and each
+  // sits in a ~4 m pavement strip centred on the stair.
+  for (const e of auditEntrances(sample,net)) {
+    assert.equal(e.road,0,`${e.name} dense road ${e.road}/${e.samples}`)
+    assert.equal(e.blocked,0)
+    for (const p of e.pavement) {
+      assert.ok(p.span!==null&&p.width>=3.8&&p.width<=4.2,
+        `${e.name} pavement ${JSON.stringify(p)}`)
+      assert.ok(Math.abs(p.centre)<=.3,`${e.name} centre ${p.centre}`)
+    }
+  }
 })

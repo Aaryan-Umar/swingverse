@@ -1311,9 +1311,9 @@ export {createHelicopterUnit}
 // .position/.present for flee/searchlight) with .fleet attached so
 // helicopterImpact verdicts cover every ship; shapes() and
 // swingAnchor() likewise span the fleet.
-export function createHelicopter(ctx) {
-  const units = HELI_FLEET.map(def =>
-    createHelicopterUnit(ctx,def,{fleet:true}))
+export async function createHelicopter(ctx,tick=async()=>{}) {
+  const units = []
+  for (const def of HELI_FLEET) { units.push(createHelicopterUnit(ctx,def,{fleet:true})); await tick('helicopter:'+def.id) }
   const primary = units[0]
   const fx = new T.Group()
   fx.name = 'Helicopter fleet FX'

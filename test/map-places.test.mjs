@@ -35,7 +35,7 @@ test('waypoint targets the actual door, not the building centre', () => {
 })
 
 test('map legend and hint explain how entry works', () => {
-  assert.match(MAP_ENTRY_LEGEND, /street lift door/)
+  assert.match(MAP_ENTRY_LEGEND, /street door: explore the ground floor/)
   assert.match(MAP_ENTRY_LEGEND, /roof hatch/)
   assert.match(entryHint({name: 'Gym', kind: 'building'}), /glowing street door/)
   assert.equal(entryHint(null), null)

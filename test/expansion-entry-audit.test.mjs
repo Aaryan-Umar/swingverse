@@ -18,7 +18,7 @@ globalThis.document = {
   body: {append() {}, appendChild() {}},
   querySelector: () => null
 }
-const {createInteriors, guideState, hatchStairs} =
+const {createInteriors, guideState, hatchStairs, GROUND_FLOOR} =
   await import('../src/expansion/interiors.js')
 
 const roofs = Array.from({length: 12}, (_, i) => ({tag: 'building', roof: true,
@@ -29,7 +29,7 @@ const motor = {geo: {query: (x0, z0, x1, z1, out) => {
   out.push(...roofs); return roofs
 }}, velocity: {length: () => 0}, yaw: 0}
 const respawns = []
-const {buildings, step} = createInteriors(ctx,
+const {buildings, step} = await createInteriors(ctx,
   {motor, respawn: at => respawns.push(at)})
 
 function blocked(b, x, z, feetY) {
@@ -81,11 +81,20 @@ for (const b of buildings) {
     assert.ok(reachable(b, [cx, cz + 5], [e.lift.x, e.lift.z], fy, roofBounds), 'to lift')
     assert.ok(reachable(b, [cx, cz + 5], [cx + b.W / 2 - 1.9, cz - 2.2], fy,
       roofBounds), 'to stairs')
-    // Street door: pavement -> pavilion centre (lift trigger zone).
+    // Street door -> ground-floor lobby -> themed room and lift core.
+    const groundBounds=[e.pavilion.x-6,e.pavilion.x+8,e.pavilion.z-7,e.pavilion.z+7]
+    const roomPoints=[[-.6,-3.1],[.8,-2.2],[3,-4],[-1.25,-3.1],[1.6,-3.8]]
+      .map(([dx,dz])=>[e.pavilion.x+dx,e.pavilion.z+dz])
+    assert.ok(roomPoints.some(point=>reachable(b,
+      [e.streetDoor.x + 3, e.streetDoor.z],point,0,groundBounds)),
+      'street to ground room')
     assert.ok(reachable(b, [e.streetDoor.x + 3, e.streetDoor.z],
-      [e.pavilion.x, e.pavilion.z], 0,
-      [e.pavilion.x - 6, e.pavilion.x + 8, e.pavilion.z - 6, e.pavilion.z + 6]),
-      'street in')
+      [e.pavilion.x + GROUND_FLOOR.lift.dx + .8,
+       e.pavilion.z + GROUND_FLOOR.lift.dz], 0, groundBounds),
+      'street to ground lift')
+    assert.ok(roomPoints.some(point=>reachable(b,point,
+      [e.streetDoor.x + 3, e.streetDoor.z],0,groundBounds)),
+      'ground room back to street')
     // Hatch: no collider seals the drop column at roof level, and
     // the stairs climb in even rises to the top step under the gap.
     assert.ok(!b.colliders.some(c => Math.abs(e.hatch.x - c.x) < c.w / 2 &&
@@ -120,12 +129,14 @@ test('markers cull by distance and height; lift jump triggers fire', () => {
   step(.016, {x: e.door.x, y: b.floorY, z: e.door.z + 4}, {}, {})
   assert.equal(b.roofGuide.visible, true)
   assert.equal(b.streetGuide.visible, false)
-  // Jump in the pavilion rides up to the lift cab.
+  // Jump at the ground lift/stairs rides up to the upper lift cab.
   respawns.length = 0
-  step(.016, {x: e.pavilion.x, y: 0, z: e.pavilion.z}, {}, {jumpDown: true})
+  step(.016, {x: e.pavilion.x + GROUND_FLOOR.lift.dx, y: 0,
+    z: e.pavilion.z + GROUND_FLOOR.lift.dz}, {}, {jumpDown: true})
   assert.deepEqual(respawns.at(-1), [e.lift.x, b.floorY + .25, e.lift.z])
-  // Jump in the cab rides back down outside the street door.
+  // Jump in the upper cab rides back down into the ground lobby.
   step(2, {x: e.lift.x, y: b.floorY, z: e.lift.z}, {}, {jumpDown: true})
   assert.deepEqual(respawns.at(-1),
-    [e.pavilion.x + 5.6, .15, e.pavilion.z + 1.3])
+    [e.pavilion.x + GROUND_FLOOR.lift.dx + .4, .3,
+     e.pavilion.z + GROUND_FLOOR.lift.dz])
 })

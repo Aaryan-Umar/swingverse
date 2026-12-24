@@ -71,9 +71,14 @@ function fakeTable() {
 }
 const JACKET=9, HOOD=10, CLOTH=0
 
-test('hood up cuts a shell over the mask, hood down does not', () => {
+test('the raised hood shell is always cut, shown or hidden live', () => {
   const look = looks.spidermiles
   assert.equal(typeof look.hood, 'function')
+  // As cut in play (page or worker): the shell is always there, so the
+  // toggle is a repaint, never a re-cut or reload.
+  const always = fakeTable(); look.hair(always)
+  assert.ok(always.puts.some(v=>v.group===JACKET)&&
+    always.puts.some(v=>v.group===HOOD),'shell cut by default')
   const down = fakeTable(); look.hair(down,false)
   assert.ok(down.puts.length > 0)
   assert.equal(down.puts.filter(v=>v.group===JACKET||v.group===HOOD).length, 0,
@@ -109,4 +114,46 @@ test('the raised hood follows the outfit: shell the jacket, rim the lining', () 
   assert.equal(suit[3],GONE,'no raised hood shell over a suit')
   assert.equal(suit[7],GONE,'no raised hood rim over a suit')
   assert.equal(CLOTH,0)
+})
+
+import {applyRaisedHood,hoodShown} from '../src/player/hood.js'
+import {readFileSync} from 'node:fs'
+
+test('hood toggle repaints the shell live: jacket, suit and Ghost rules', () => {
+  // One raised-shell vertex, one rim vertex, one folded-hood vertex
+  // (TRIM part: never the raised shell's to hide).
+  const unit = hex => [(hex>>16)/255,(hex>>8&255)/255,(hex&255)/255]
+  const source = Float32Array.from([
+    ...unit(0x21213f),JACKET, ...unit(0xed3523),HOOD, ...unit(0xed3523),HOOD])
+  const parts = Uint8Array.from([NONE,NONE,4])
+  const kinds = a => [a[3],a[7],a[11]]
+  const jacket = outfit('miles'), suit = outfit('classic'),
+    ghost = outfit('ghost-spider')
+  for (const [set,up,want] of [
+    [jacket,true,[JACKET,HOOD,HOOD]],
+    [jacket,false,[GONE,GONE,HOOD]],
+    [suit,true,[GONE,GONE,GONE]],
+    [suit,false,[GONE,GONE,GONE]],
+    [ghost,true,[JACKET,HOOD,GONE]],
+    [ghost,false,[JACKET,HOOD,GONE]],
+  ]) {
+    const target = source.slice()
+    dress(target,source,parts,set)
+    assert.equal(applyRaisedHood(target,source,parts,set,up),2)
+    assert.deepEqual(kinds(target),want,`${set.id} hood ${up?'up':'down'}`)
+    assert.equal(hoodShown(set,up),want[0]!==GONE)
+  }
+  // Toggling back restores the shell kinds on the same buffer: the
+  // exact live path player/index.js setHood takes, no reload.
+  const target = source.slice()
+  dress(target,source,parts,jacket)
+  applyRaisedHood(target,source,parts,jacket,false)
+  assert.deepEqual(kinds(target),[GONE,GONE,HOOD])
+  applyRaisedHood(target,source,parts,jacket,true)
+  assert.deepEqual(kinds(target),[JACKET,HOOD,HOOD])
+  // And main.js no longer reloads the page to toggle the hood.
+  const main = readFileSync(new URL('../src/main.js',import.meta.url),'utf8')
+  const toggle = main.match(/toggleHood\(\)\{[^}]*\}/)?.[0] ?? ''
+  assert.match(toggle,/setHood/)
+  assert.doesNotMatch(toggle,/location\.reload/)
 })

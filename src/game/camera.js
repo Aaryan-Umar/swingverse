@@ -4,7 +4,7 @@ import {near,share,foot,patience,before,behind,facing as wallward,pace,quicken,
   side,tight,roomy,step,reach,toward,escape,hurry,steep,over} from './follow.js'
 import {undergroundAt} from '../expansion/subway-zones.js'
 import {expansionSettings} from '../expansion/settings.js'
-import {createFirstPerson,eyeAt,wrapAngle,FP_NEAR,TP_NEAR} from './first-person.js'
+import {createFirstPerson,eyeAt,wrapAngle,fpNear,TP_NEAR} from './first-person.js'
 
 const {clamp,smoothstep}=MathUtils,{sin,cos,abs,min,max,exp}=Math
 const approach=(a,b,rate,dt)=>b+(a-b)*exp(-rate*dt)
@@ -968,7 +968,9 @@ export function createLens(camera,motor,ctx={}){
     // running underneath -- its state stays warm for the step back, and
     // the blend is the whole transition -- so the cost is this arithmetic.
     // The body stays drawn: the near plane clips the head the eye sits
-    // in, and the arms, web and body below remain in the picture.
+    // in -- and, tipped down or turned from the body's facing, the whole
+    // torso shell with it, so its hollow inside never fills the frame
+    // (first-person.js fpNear) -- while the arms, web and legs remain.
     if(dt>0){
       // The sideways pull in the world, not the view's frame: turning
       // the head alone must not lean it.
@@ -982,7 +984,7 @@ export function createLens(camera,motor,ctx={}){
       lateralAccel,inputX:input.x??0,handRest,impact:a.impact??0,load:sag,
       catchSpeed:a.catchSpeed??0,yawRate:panRate,
       wallSide:wallNormal?clamp(-(wallNormal.x*cy-wallNormal.z*sy),-1,1):0})
-    let wantFov=framing
+    let wantFov=framing,fpNearPlane=0
     if(fpEase>0){
       eyeAt(eyeGoal,p,ctx.actor?.eyes,{swim,wall:!!a.wall||a.move==='wallrun'})
       // Off a wall the face is close to, and never inside the masonry
@@ -1017,11 +1019,16 @@ export function createLens(camera,motor,ctx={}){
       wantFov=framing+(fpFov-framing)*fpEase
       lens.focus=max(.6,arm)+(7-max(.6,arm))*fpEase
       lens.rise=(angle-reframe)+(fpPitch-(angle-reframe))*fpEase
+      // How far the view has turned from the body's facing: the body
+      // faces the view when motor.yaw is the view's yaw plus PI (the
+      // rig's forward is its local +Z, the camera's is -Z).
+      const turn=Number.isFinite(motor.yaw)?wrapAngle(fpYaw-motor.yaw+Math.PI):0
+      fpNearPlane=fpNear(fpPitch,turn,eye.y-p.y)
     }else{
       lens.focus=max(.6,arm)
       lens.rise=angle-reframe
     }
-    const nearPlane=TP_NEAR+(FP_NEAR-TP_NEAR)*fpEase
+    const nearPlane=TP_NEAR+(fpNearPlane-TP_NEAR)*fpEase
     const fov=instant?wantFov:approach(camera.fov,wantFov,8,dt)
     if(abs(camera.fov-fov)>.0001||abs(camera.near-nearPlane)>.0005){
       camera.fov=fov

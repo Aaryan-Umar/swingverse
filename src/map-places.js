@@ -16,15 +16,15 @@ let places = []
 // canvas legend is drawn elsewhere; the entry guide (hud.js) shows
 // this over the open map so the marker's meaning is never a guess.
 export const MAP_ENTRY_LEGEND =
-  '◆ explorable building — the marker is its street lift door: ' +
-  'walk through the glowing door, then jump inside to ride up. ' +
+  '◆ explorable building — the marker is its street door: ' +
+  'explore the ground floor, then jump at the lift/stairs to ride up. ' +
   'On the roof, enter via the glowing door or drop through the roof hatch.'
 
 export function entryHint(place) {
   if (!place) return null
   if (place.kind === 'building')
-    return `Enter ${place.name} via the glowing street door, then jump ` +
-      'inside the lift lobby to ride up — or use the rooftop door / roof hatch.'
+    return `Enter ${place.name} via the glowing street door, ` +
+      'explore its ground floor, then jump at the lift/stairs to ride up — or use the rooftop door / roof hatch.'
   if (place.kind === 'subway') return `Enter ${place.name} via the station stairs.`
   return null
 }

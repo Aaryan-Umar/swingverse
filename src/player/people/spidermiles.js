@@ -5,28 +5,14 @@
 // Cosmetic only: same movement as the rest.
 //
 // The hood can be worn up over the mask (expansion/settings.js, `hood`).
-// Geometry is baked when the figure is cut, so the setting is read here,
-// at cut time: toggling it needs the figure re-cut (or the page reloaded)
-// before it shows. Figures cut in the worker have no localStorage and
-// always come out hood-down; the player's own figure is cut on the page.
+// The raised shell is always cut, on the page and in the worker alike;
+// whether it is drawn is a live pigment repaint (player/hood.js), so
+// toggling it needs neither a re-cut nor a page reload. A hooded suit
+// (Ghost-Spider) always shows it, a jacket shows it while the hood is
+// up, and a plain suit never does.
 import {V, PI, TAU, abs, max, min, mix, smooth, sin, cos, CLOTH, JACKET, HOOD} from '../atelier.js'
 import {skull} from './scalp.js'
 import {portrait} from './spidermiles-features.js'
-import {expansionSettings} from '../../expansion/settings.js'
-import {outfit} from '../wardrobe.js'
-
-// Suits and jackets share one slot and the hood belongs to a jacket:
-// over a suit the raised shell is never cut, whatever the stored hood
-// preference says. The worn outfit is read from the closet record the
-// page keeps (game/closet.js); in the worker there is none, and the
-// figure comes out hood-down anyway.
-function hoodWorn() {
-  if (!expansionSettings.hoodUp) return false
-  try {
-    const saved = JSON.parse(globalThis.localStorage?.getItem('swing-character') || '{}')
-    return !outfit(saved.outfit)?.suit
-  } catch { return false }
-}
 
 const skin = 0x0b0b10
 const black = 0x111118, deep = 0x07070b, sheen = 0x23232e, red = 0xc8102e
@@ -123,9 +109,10 @@ export function hoodShell(table) {
 
 // The mask shell in place of hair: sides, back and crown in black cloth,
 // leaving the front of the face to the painted lenses. Faint red web seams
-// run over it. The jacket's hood still sits behind the neck, unless the
-// hood is worn up, when the raised shell goes over the mask as well.
-function hair(table, up = hoodWorn()) {
+// run over it. The jacket's folded hood still sits behind the neck; the
+// raised shell over the mask is always cut with it and shown or hidden
+// live by player/hood.js (`up` stays only so tests can cut without it).
+function hair(table, up = true) {
   const {put, panel, cord} = table
   const head = skull(shaped(table), centre)
   const shell = (a,e,lift=3.6) => head.surface(at(a,e),lift)

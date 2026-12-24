@@ -3,6 +3,7 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {makeFigure, poseFigure} from './npc-figure.js'
 import {createEntryGuide} from '../hud.js'
 import {MAP_ENTRY_LEGEND} from '../map-places.js'
+import {createInspectionObjects} from './inspection.js'
 
 // Ten explorable rooftop buildings (apartment, office, cafe, penthouse,
 // library, gym, bakery, clinic, arcade, hotel lobby) on large flat
@@ -11,10 +12,10 @@ import {MAP_ENTRY_LEGEND} from '../map-places.js'
 // mullioned windows, cornice, awning, signage, roof deck with
 // planters/AC/string lights, plus per-type dressing: striped bakery
 // awning, clinic cross, arcade neon, hotel canopy) and an enterable
-// street-level storefront pavilion at its base housing the lift. Enter
-// through the door, a breakable window, or the roof hatch (stairs
-// inside); jump in the lift cab / storefront to ride between roof and
-// street. Walls/floors/furniture are dynamic colliders via ctx.movers.
+// explorable ground floor at its base: street door, lobby, a themed
+// room, stairs and the lift core. Enter through the street door, then
+// jump in the ground lift / stair landing to ride to the upper floor;
+// the upper door, breakable windows and roof hatch remain. Walls/floors/furniture are dynamic colliders via ctx.movers.
 //
 // Surfaces are asset-based: CC0 PBR sets pulled by scripts/textures.mjs
 // into art/textures/ (Poly Haven / ambientCG, colour+normal+roughness,
@@ -76,6 +77,16 @@ export function entryPoints({cx, cz, floorY, W, D, H = 4.4, pavilion, lift}) {
     lift: {x: lift.x, y: floorY, z: lift.z}
   }
 }
+export const GROUND_FLOOR = {w:7.6,d:9.6,h:4.2,door:{dx:3.5,dz:1.3},
+  partitionZ:-1.4,doorwayX:.8,lift:{dx:-2.55,dz:2.75},stairs:{x0:2.65,x1:-2.35,z:3.9,steps:9}}
+// Walkable centre-line route, relative to the ground-floor centre:
+// street -> door -> lobby -> themed room, and lobby -> stairs -> lift.
+export function groundFloorRoute() {
+  return {
+    room:[[5.8,1.3],[3.5,1.3],[1.7,1.0],[.8,-.5],[.8,-2.2],[-.6,-3.1]],
+    lift:[[1.7,1.0],[2.75,2.65],[2.65,3.9],[.4,3.9],[-2.35,3.9],[-2.55,2.75]]
+  }
+}
 // Distance from the player's chest to the nearest point of a window
 // pane. Breaking used to measure to the pane's centre only, so a
 // fast hit anywhere off-centre bounced off unbreakable glass.
@@ -110,9 +121,15 @@ export function guideState(buildings, player) {
       else consider(2, 'inside', b, roofDist, nearDist)
       continue
     }
-    if (player.y < 5 && Math.abs(player.x - e.pavilion.x) < 3.5 &&
-        Math.abs(player.z - e.pavilion.z) < 2.6)
-      consider(0, 'pavilion', b, streetDist, nearDist)
+    if (player.y < 5 && Math.abs(player.x - e.pavilion.x) < GROUND_FLOOR.w/2 &&
+        Math.abs(player.z - e.pavilion.z) < GROUND_FLOOR.d/2) {
+      const liftDist = Math.hypot(player.x-(e.pavilion.x+GROUND_FLOOR.lift.dx),
+        player.z-(e.pavilion.z+GROUND_FLOOR.lift.dz))
+      const stairDist = Math.hypot(player.x-(e.pavilion.x+GROUND_FLOOR.stairs.x1),
+        player.z-(e.pavilion.z+GROUND_FLOOR.stairs.z))
+      if (liftDist < 2.2 || stairDist < 1.8) consider(0,'groundLift',b,Math.min(liftDist,stairDist),nearDist)
+      else consider(0,'ground',b,streetDist,nearDist)
+    }
     else if (player.y < 8) {
       const d = Math.hypot(player.x - e.streetDoor.x, player.z - e.streetDoor.z)
       if (d < 13) consider(1, 'streetDoor', b, d, nearDist)
@@ -140,17 +157,17 @@ export function choosePavilionSpot(shapes, host, taken = []) {
   const base = {x: host.x + host.w / 2 + 7, z: host.z}
   const clear = (x, z) => {
     // Pavilion footprint 7.6 x 5.8 plus door apron to the east.
-    const x0 = x - 4.3, x1 = x + 6.3, z0 = z - 3.4, z1 = z + 3.4
+    const x0 = x - 4.3, x1 = x + 6.3, z0 = z - 5.4, z1 = z + 5.4
     for (const s of shapes) {
       if (s.tag !== 'building' || !(s.maxY > 4)) continue
       if (s.x + s.w / 2 > x0 && s.x - s.w / 2 < x1 &&
           s.z + s.d / 2 > z0 && s.z - s.d / 2 < z1) return false
     }
-    return !taken.some(t => Math.abs(t.x - x) < 10 && Math.abs(t.z - z) < 9)
+    return !taken.some(t => Math.abs(t.x - x) < 10 && Math.abs(t.z - z) < 12)
   }
   if (clear(base.x, base.z)) return base
   const offsets = []
-  for (const dz of [-9, 9, -18, 18, -27, 27, -36, 36])
+  for (const dz of [-11, 11, -22, 22, -33, 33, -44, 44])
     offsets.push([0, dz], [9, dz], [-4, dz])
   for (const dx of [9, 18, 27]) offsets.push([dx, 0])
   for (const [dx, dz] of offsets)
@@ -443,7 +460,7 @@ function mergeStatic(root, exclude = new Set()) {
   }
 }
 
-export function createInteriors(ctx, {motor, respawn}) {
+export async function createInteriors(ctx, {motor, respawn, settings=null, tick=async()=>{}}) {
   const summit = ctx.summit?.position ?? [0, 420, 0]
   const nearby = []
   const found = motor.geo.query(summit[0] - 820, summit[2] - 820,
@@ -469,7 +486,7 @@ export function createInteriors(ctx, {motor, respawn}) {
   const plasterTints = ['#e6ddcb', '#dfe6ea', '#f0e2cc', '#e2d8ea', '#e8e0cc', '#dde8e2',
     '#f6e8d2', '#e4f0ee', '#241a38', '#efe3cc']
 
-  roofs.forEach((roof, index) => {
+  for (const [index, roof] of roofs.entries()) {
     const type = INTERIOR_TYPES[index % INTERIOR_TYPES.length]
     const W = Math.min(19, roof.w - 5), D = Math.min(15, roof.d - 5), H = 4.4
     const cx = roof.x, cz = roof.z, floorY = roof.maxY + .08
@@ -1366,66 +1383,133 @@ export function createInteriors(ctx, {motor, respawn}) {
     // NUM_POINT_LIGHTS and recompiled every lit material = freeze.
     const light = {x: cx, y: floorY + H - .8, z: cz, dist: 36, decay: 1.6}
 
-    // ---- street storefront pavilion (lift lobby / shop) -------------
+    // ---- explorable ground floor: lobby + themed room + stairs/lift --
     const street = choosePavilionSpot(found, roof, pavilionSpots)
     pavilionSpots.push(street)
     const sx = street.x, sz = street.z
     const S = (w, h, d, c, x, y, z, o) => box(streetGroup, w, h, d, c, x, y, z, o)
     const SD = (w, h, d, c, x, y, z, o) => box(streetDetail, w, h, d, c, x, y, z, o)
-    S(7.6, .22, 5.8, stone, sx, .11, sz, {collide: [7.6, .22, 5.8]})
-    S(7.0, .07, 5.0, material(0xffffff, {map: tileTex(), rough: .45}), sx, .25, sz)
-    S(.35, 3.9, 5.2, brickSide, sx - 3.5, 1.95, sz, {collide: true})          // back
-    for (const side of [-1, 1])
-      S(7.2, 3.9, .35, brick, sx, 1.95, sz + side * 2.6, {collide: true})    // sides
-    S(7.7, .35, 5.9, roofMat, sx, 4.05, sz, {collide: true})                 // roof slab
-    S(7.9, .22, 6.1, trimMat, sx, 3.82, sz)                                  // fascia band
-    // Glazed front (+x) with a door gap at z +0.5..+2.1.
-    S(.3, .75, 3.1, brickSide, sx + 3.5, .55, sz - 1.05, {collide: true})
-    S(.3, .75, .5, brickSide, sx + 3.5, .55, sz + 2.35, {collide: true})
-    S(.3, .85, 5.2, brickSide, sx + 3.5, 3.45, sz, {collide: true})
-    const frontGlass = (z0, z1) => {
-      const w = z1 - z0
-      S(.1, 2.05, w, glassMat, sx + 3.5, 1.95, sz + (z0 + z1) / 2,
-        {collide: [.16, 2.05, w], tag: 'building'})
-      for (let i = 0; i <= Math.max(1, Math.round(w / 1.1)); i++)
-        SD(.2, 2.2, .12, darkMetal, sx + 3.5, 1.95, sz + z0 + w * i / Math.max(1, Math.round(w / 1.1)))
+    const GW = GROUND_FLOOR.w, GD = GROUND_FLOOR.d, GH = GROUND_FLOOR.h
+    S(GW + .4, .22, GD + .4, stone, sx, .11, sz, {collide: [GW + .4, .22, GD + .4]})
+    S(GW - .5, .07, GD - .5, floorMat, sx, .25, sz)
+    SD(3.4, .035, 2.2, material(trim, {rough:.96}), sx + .8, .31, sz + 1.15) // lobby rug
+    S(.35, GH, GD - .4, brickSide, sx - GW/2 + .18, GH/2, sz, {collide:true}) // west/host wall
+    for (const side of [-1,1])
+      S(GW, GH, .35, brick, sx, GH/2, sz + side*(GD/2-.18), {collide:true})
+    S(GW + .3, .35, GD + .3, roofMat, sx, GH + .16, sz, {collide:true})
+    S(GW + .5, .24, GD + .5, trimMat, sx, GH - .08, sz)
+    // East glazed facade, door gap z +.5..+2.1 (entry.streetDoor).
+    S(.3, .75, 5.6, brickSide, sx + GW/2, .55, sz - 2.3, {collide:true})
+    S(.3, .75, 2.5, brickSide, sx + GW/2, .55, sz + 3.35, {collide:true})
+    S(.3, .85, GD - .4, brickSide, sx + GW/2, GH - .42, sz, {collide:true})
+    const frontGlass = (z0,z1) => {
+      const w=z1-z0
+      S(.1,2.15,w,glassMat,sx+GW/2,2.0,sz+(z0+z1)/2,{collide:[.16,2.15,w],tag:'building'})
+      const n=Math.max(1,Math.round(w/1.15))
+      for(let i=0;i<=n;i++) SD(.2,2.3,.12,darkMetal,sx+GW/2,2.0,sz+z0+w*i/n)
     }
-    frontGlass(-2.6, .5)
-    frontGlass(2.1, 2.6)
-    SD(.2, 3.1, .16, darkMetal, sx + 3.5, 1.75, sz + .5)
-    SD(.2, 3.1, .16, darkMetal, sx + 3.5, 1.75, sz + 2.1)
-    // Awning, sign board, lanterns over the shopfront.
-    SD(1.7, .13, 5.6, trimMat, sx + 4.15, 2.92, sz, {rz: -.3, rough: .85})
-    const shopSign = mesh(GEO.plane, 5.4, .62, 1, material(0xffffff, {
-      map: signTex(type + ' · lift', '#14181f', accentCss[index]), rough: .6}),
-      sx + 3.98, 3.82, sz, {ry: Math.PI / 2})
+    frontGlass(-GD/2+.2,.5); frontGlass(2.1,GD/2-.2)
+    for(const dz of [.5,2.1]) SD(.22,3.2,.18,darkMetal,sx+GW/2,1.75,sz+dz)
+    SD(1.8,.13,6.4,trimMat,sx+GW/2+.65,3.05,sz+.4,{rz:-.28,rough:.85})
+    const shopSign=mesh(GEO.plane,6.8,.68,1,material(0xffffff,{
+      map:signTex(type+' · ground floor','#14181f',accentCss[index]),rough:.6}),
+      sx+GW/2+.28,GH-.08,sz,{ry:Math.PI/2})
     streetDetail.add(shopSign)
-    for (const dz of [-2.2, 2.2]) {
-      SD(.15, .32, .15, darkMetal, sx + 3.75, 2.8, sz + dz)
-      SD(.1, .18, .1, bulbMat, sx + 3.75, 2.77, sz + dz)
+    for(const dz of [-3.8,3.8]){SD(.15,.34,.15,darkMetal,sx+GW/2+.25,2.85,sz+dz);SD(.1,.18,.1,bulbMat,sx+GW/2+.25,2.8,sz+dz)}
+    // Partition to the themed north room, with a clear doorway at x +.8.
+    const pz=sz+GROUND_FLOOR.partitionZ
+    S(3.3,GH,.28,material(0xe8ddca,{map:plasterTex(plasterTints[index]),rough:.94}),sx-1.85,GH/2,pz,{collide:true})
+    S(1.7,GH,.28,material(0xe8ddca,{map:plasterTex(plasterTints[index]),rough:.94}),sx+2.75,GH/2,pz,{collide:true})
+    S(2.1,.75,.3,trimMat,sx+.85,GH-.38,pz)
+    const roomSign=mesh(GEO.plane,2.6,.48,1,material(0xffffff,{
+      map:signTex(type,'#1a1e28',accentCss[index]),rough:.65}),sx+.8,3.25,pz+.17)
+    streetDetail.add(roomSign)
+    // Lobby reception, seating, directory and plants (paths kept clear).
+    S(1.05,1.08,2.7,0x4a4238,sx-2.35,.82,sz+.25,{collide:[1.1,1.12,2.75],tag:'prop'})
+    SD(1.25,.08,2.9,material(0xffffff,{map:marbleTex(),rough:.3}),sx-2.35,1.4,sz+.25)
+    SD(.08,.62,1.15,material(0x101820,{emissive:trim,rough:.35}),sx-1.78,1.78,sz+.25)
+    const directory=mesh(GEO.plane,1.35,1.8,1,material(0xffffff,{
+      map:menuTex(type.toUpperCase(),['GROUND FLOOR','LOBBY','STAIRS →','LIFT ↑','UPPER FLOOR']),rough:.7}),
+      sx-3.28,2.05,sz-.75,{ry:Math.PI/2})
+    streetDetail.add(directory)
+    for(const dz of [-.15,1.05]){
+      S(.78,.48,.78,trimMat,sx+2.45,.52,sz+dz,{collide:[.82,.55,.82],tag:'prop'})
+      SD(.78,.72,.16,trimMat,sx+2.82,.95,sz+dz)
     }
-    // Shop interior visible through the glass: counter, shelves, poster.
-    S(1.1, 1.05, 3.6, 0x4a4238, sx - 2.6, .8, sz - .4, {collide: [1.15, 1.1, 3.65], tag: 'prop'})
-    SD(1.3, .08, 3.8, material(0xffffff, {map: marbleTex(), rough: .3}), sx - 2.6, 1.36, sz - .4)
-    SD(.4, 2.5, 4.4, 0x4a3626, sx - 3.2, 1.55, sz + .2)
-    SD(.07, 2.25, 4.1, material(0xffffff, {map: booksTex(), rough: .9}), sx - 2.97, 1.5, sz + .2)
-    const poster = mesh(GEO.plane, 1.7, 1.25, 1, material(0xffffff, {
-      map: artTex(index + 1), rough: .85}), sx + .4, 2.1, sz - 2.4)
+    SD(1.15,.07,1.15,0xe8e0d0,sx+1.55,1.0,sz+.45,{geo:GEO.cyl,rough:.45})
+    SD(.12,.72,.12,darkMetal,sx+1.55,.62,sz+.45,{geo:GEO.cyl})
+    for(const [dx,dz] of [[3.0,-.75],[-3.0,-.95],[3.0,2.75]]){
+      SD(.52,.58,.52,0x9a5a40,sx+dx,.57,sz+dz,{geo:GEO.cyl,rough:.9})
+      SD(.72,.82,.72,0x2e6b3e,sx+dx-.08,1.35,sz+dz,{geo:GEO.sphere,rough:.96})
+    }
+    const poster=mesh(GEO.plane,1.9,1.35,1,material(0xffffff,{map:artTex(index+1),rough:.85}),
+      sx-1.1,2.35,sz+GD/2-.38,{ry:Math.PI})
     streetDetail.add(poster)
-    SD(.55, .6, .55, 0x9a5a40, sx + 2.6, .58, sz - 1.9, {geo: GEO.cyl, rough: .9})
-    SD(.68, .72, .68, 0x2e6b3e, sx + 2.45, 1.42, sz - 2.0, {geo: GEO.sphere, rough: .96})
-    SD(1.5, .08, 1.5, 0xe8e0d0, sx + 1.2, 1.02, sz - 1.2, {geo: GEO.cyl, rough: .45})
-    SD(.12, .72, .12, darkMetal, sx + 1.2, .62, sz - 1.2, {geo: GEO.cyl})
-    for (const dz of [-1.2, 1.2]) {
-      SD(.035, .7, .035, darkMetal, sx, 3.5, sz + dz, {geo: GEO.cyl})
-      SD(.5, .32, .5, trimMat, sx, 3.05, sz + dz, {geo: GEO.cone, rough: .45, metal: .3})
-      SD(.15, .15, .15, bulbMat, sx, 2.88, sz + dz, {geo: GEO.sphere})
+    // Stairs along the south wall to a landing at the lift doors.
+    const stair=GROUND_FLOOR.stairs
+    for(let i=0;i<stair.steps;i++){
+      const x=stair.x0+(stair.x1-stair.x0)*i/(stair.steps-1), top=.32+i*.27
+      S(.62,top,1.12,i%2?0x8a6a4c:0x75563e,sx+x,top/2+.22,sz+stair.z,
+        {collide:[.66,top,1.16],tag:'building'})
     }
-    const kioskSign = label(type + ' lift', accentCss[index])
-    kioskSign.scale.set(15, 3.75, 1)
-    kioskSign.position.set(sx, 6.6, sz)
-    streetGroup.add(kioskSign)
-    const shopLight = {x: sx, y: 3.1, z: sz, dist: 20, decay: 1.7}
+    S(1.35,.28,1.25,stone,sx-2.65,2.62,sz+stair.z,{collide:[1.4,.32,1.3],tag:'building'})
+    for(let i=0;i<6;i++) SD(.07,1.0,.07,darkMetal,sx+2.45-i*.95,1.05+i*.43,sz+stair.z-.62,{geo:GEO.cyl})
+    SD(5.6,.08,.08,darkMetal,sx+.15,2.55,sz+stair.z-.62,{rz:.42})
+    // Lift core on the west wall: doors, indicator, call panel.
+    S(.18,3.15,1.75,darkMetal,sx-GW/2+.42,1.82,sz+GROUND_FLOOR.lift.dz,{collide:[.22,3.2,1.8],tag:'building'})
+    for(const side of [-1,1]) SD(.08,2.75,.78,material(0x9aa3ad,{rough:.32,metal:.65}),
+      sx-GW/2+.55,1.65,sz+GROUND_FLOOR.lift.dz+side*.42)
+    SD(.1,.34,1.15,material(0x101418,{emissive:trim}),sx-GW/2+.58,3.42,sz+GROUND_FLOOR.lift.dz)
+    SD(.12,.55,.34,darkMetal,sx-GW/2+.58,1.55,sz+GROUND_FLOOR.lift.dz+1.12)
+    SD(.05,.16,.16,bulbMat,sx-GW/2+.66,1.68,sz+GROUND_FLOOR.lift.dz+1.12)
+    const liftSign=mesh(GEO.plane,2.2,.5,1,material(0xffffff,{
+      map:signTex('LIFT ↑','#14181f',accentCss[index]),rough:.6}),
+      sx-GW/2+.62,3.78,sz+GROUND_FLOOR.lift.dz,{ry:Math.PI/2})
+    streetDetail.add(liftSign)
+    // Themed north room. Furniture is grouped by use; every type gets a
+    // distinct, walkable ground-floor room rather than a lift cupboard.
+    const gTable=(dx,dz,c=0x8a6a4c)=>{S(1.25,.1,1.0,c,sx+dx,1.02,sz+dz,{collide:[1.3,.72,1.05],tag:'prop'});
+      for(const ox of [-.48,.48])for(const oz of [-.36,.36])SD(.09,.72,.09,darkMetal,sx+dx+ox,.62,sz+dz+oz)}
+    const gChair=(dx,dz,c=trimMat)=>{S(.58,.48,.58,c,sx+dx,.52,sz+dz,{collide:[.62,.55,.62],tag:'prop'});SD(.58,.68,.14,c,sx+dx,.98,sz+dz-.28)}
+    const gShelf=(dx,dz)=>{S(2.4,2.55,.42,0x4a3626,sx+dx,1.55,sz+dz,{collide:[2.45,2.6,.48],tag:'prop'});
+      SD(2.25,2.3,.06,material(0xffffff,{map:booksTex(),rough:.92}),sx+dx,1.55,sz+dz+.25)}
+    if(type==='Cafe'||type==='Bakery'){
+      S(1.0,1.08,3.4,0x5a4030,sx-2.55,.82,sz-3.0,{collide:[1.05,1.12,3.45],tag:'prop'})
+      SD(1.18,.08,3.55,material(0xffffff,{map:marbleTex(),rough:.3}),sx-2.55,1.4,sz-3.0)
+      gTable(.4,-3.2);gChair(.4,-2.25);gChair(.4,-4.05);gTable(2.35,-2.55);gChair(2.35,-3.45)
+      const menu=mesh(GEO.plane,2.5,1.25,1,material(0xffffff,{map:menuTex(type.toUpperCase()),rough:.75}),
+        sx-3.28,2.65,sz-3.0,{ry:Math.PI/2});streetDetail.add(menu)
+    }else if(type==='Library'){gShelf(-1.9,-4.25);gShelf(.75,-4.25);gTable(-.7,-2.75,0x6b4a35);gChair(-.7,-1.95);gTable(2.25,-2.8,0x6b4a35);gChair(2.25,-3.65)}
+    else if(type==='Gym'){
+      SD(3.8,.06,2.2,material(0x334155,{rough:.95}),sx+.4,.32,sz-3.15)
+      for(const dx of [-2.35,-.75,.85,2.45]){S(.95,.55,1.65,0x22262e,sx+dx,.55,sz-3.85,{collide:[1,0.62,1.7],tag:'prop'});SD(.12,1.25,.12,darkMetal,sx+dx,1.35,sz-4.35,{geo:GEO.cyl})}
+      for(let i=0;i<5;i++)SD(.42,.42,.42,i%2?trimMat:darkMetal,sx-2.7+i*.55,.5,sz-2.05,{geo:GEO.sphere})
+    }else if(type==='Clinic'){
+      for(let i=0;i<4;i++)gChair(-2.45+i*1.05,-4.0,material(0xdceeea,{rough:.7}))
+      gTable(1.9,-2.65,0xdceeea);gChair(1.9,-3.5,material(0xdceeea,{rough:.7}))
+      SD(.22,1.25,.12,material(0xffffff,{emissive:0x22c55e}),sx-3.28,2.65,sz-2.5)
+      SD(.85,.22,.12,material(0xffffff,{emissive:0x22c55e}),sx-3.28,2.65,sz-2.5)
+    }else if(type==='Arcade'){
+      for(let i=0;i<4;i++){const dx=-2.55+i*1.55;S(.92,1.85,.72,0x1c1c2c,sx+dx,1.2,sz-4.05,{collide:[.96,1.9,.76],tag:'prop'});
+        SD(.72,.82,.05,material(0xffffff,{map:screenTex(i),emissive:0x666666,rough:.35}),sx+dx,1.62,sz-3.66)}
+      gTable(1.8,-2.45,0x2a1c44);gChair(.75,-2.45);gChair(2.85,-2.45)
+    }else if(type==='Office'){
+      for(const dx of [-1.85,.25,2.35]){gTable(dx,-3.45,0x6b7280);SD(.85,.55,.06,material(0x101820,{emissive:trim}),sx+dx,1.42,sz-3.72);gChair(dx,-2.55)}
+      gShelf(-2.65,-4.25)
+    }else{ // Apartment / Penthouse / Hotel lounge
+      S(2.7,.62,1.05,trimMat,sx-.7,.58,sz-3.85,{collide:[2.75,.7,1.1],tag:'prop'})
+      SD(2.7,.85,.18,trimMat,sx-.7,1.12,sz-4.28)
+      gTable(-.7,-2.65,0x4a3626);gChair(1.55,-3.25);gChair(2.55,-2.35)
+      gShelf(-2.75,-4.25)
+    }
+    for(const dz of [-3.4,-.2,2.6]){
+      SD(.035,.72,.035,darkMetal,sx+.2,GH-.45,sz+dz,{geo:GEO.cyl})
+      SD(.52,.34,.52,trimMat,sx+.2,GH-.95,sz+dz,{geo:GEO.cone,rough:.45,metal:.3})
+      SD(.16,.16,.16,bulbMat,sx+.2,GH-1.12,sz+dz,{geo:GEO.sphere})
+    }
+    const kioskSign=label(type+' · ground',accentCss[index])
+    kioskSign.scale.set(16,4,1);kioskSign.position.set(sx,7.0,sz);streetGroup.add(kioskSign)
+    const shopLight={x:sx,y:3.35,z:sz,dist:24,decay:1.7}
 
     // ---- entry markers: glowing door/hatch/lift frames -------------
     // Separate unmerged groups, distance-culled in step (only the
@@ -1483,7 +1567,8 @@ export function createInteriors(ctx, {motor, respawn}) {
       gbox(streetGuide, .8, 3.2, .18, sx + 3.5, 1.6, sz + dz)
     gbox(streetGuide, .8, .2, 1.95, sx + 3.5, 3.3, sz + 1.3)
     chevron(streetGuide, sx + 4.7, 4.7, sz + 1.3)
-    guideLabel(streetGuide, 'ENTER · LIFT', sx + 4.5, 5.9, sz + 1.3, 9.5)
+    guideLabel(streetGuide, 'ENTER · GROUND', sx + 4.5, 5.9, sz + 1.3, 10.5)
+    guideLabel(streetGuide, 'LIFT ↑', sx + GROUND_FLOOR.lift.dx, 4.35, sz + GROUND_FLOOR.lift.dz, 6)
     const beam = new T.Mesh(GEO.cyl, new T.MeshBasicMaterial({color: trim,
       transparent: true, opacity: .15, blending: T.AdditiveBlending,
       depthWrite: false, side: T.DoubleSide}))
@@ -1523,7 +1608,8 @@ export function createInteriors(ctx, {motor, respawn}) {
       street: {x: entry.streetDoor.x, z: entry.streetDoor.z},
       pavilion: street, entry, roofGuide, streetGuide, chevrons,
       npcs, npc: npcs[0], waypoints})
-  })
+    await tick('interior:'+type)
+  }
 
   const lightPool = Array.from({length:4},() => {
     const light = new T.PointLight(0xffe2b0,0,36,1.6)
@@ -1610,10 +1696,14 @@ export function createInteriors(ctx, {motor, respawn}) {
       if (liftCooldown <= 0 && input?.jumpDown) {
         const inCab = Math.abs(player.x - b.lift.x) < 1.7 &&
           Math.abs(player.z - b.lift.z) < 1.7 && Math.abs(player.y - b.floorY) < 2.2
-        const atShop = Math.hypot(player.x - b.pavilion.x, player.z - b.pavilion.z) < 4.6 &&
-          player.y < 5
+        const atShop = player.y < 5 &&
+          (Math.hypot(player.x-(b.pavilion.x+GROUND_FLOOR.lift.dx),
+            player.z-(b.pavilion.z+GROUND_FLOOR.lift.dz)) < 2.3 ||
+           Math.hypot(player.x-(b.pavilion.x+GROUND_FLOOR.stairs.x1),
+             player.z-(b.pavilion.z+GROUND_FLOOR.stairs.z)) < 1.9)
         if (inCab) {
-          respawn([b.pavilion.x + 5.6, .15, b.pavilion.z + 1.3], motor.yaw)
+          respawn([b.pavilion.x + GROUND_FLOOR.lift.dx + .4, .3,
+            b.pavilion.z + GROUND_FLOOR.lift.dz], motor.yaw)
           liftCooldown = 1.2
         } else if (atShop) {
           respawn([b.lift.x, b.floorY + .25, b.lift.z], motor.yaw)
@@ -1659,5 +1749,11 @@ export function createInteriors(ctx, {motor, respawn}) {
     }
     return out
   }
-  return {step, shapes, buildings}
+  const inspection = createInspectionObjects(ctx,buildings.map(b=>({
+    name:b.type,x:b.pavilion.x+1.55,y:1.28,z:b.pavilion.z+.45})),settings)
+  const stepWithInspection=(dt,player,action,input,lamp)=>{
+    step(dt,player,action,input,lamp)
+    return inspection.step(dt,player,input)
+  }
+  return {step:stepWithInspection, shapes, buildings, inspection}
 }

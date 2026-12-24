@@ -5,8 +5,9 @@ export const WEATHERS = ['auto','clear','rain','storm','fog','snow','wind']
 export const SKIES = ['cycle','day','sunset','night']
 export const DENSITIES = ['full','medium','low','off']
 export const STYLES = ['real','comic']
-// Spidermiles' hood, up over the mask or down behind the neck. Read when
-// his figure is cut (people/spidermiles.js), so a change needs a re-cut.
+// Spidermiles' hood, up over the mask or down behind the neck. The
+// shell is always cut and shown/hidden live (player/hood.js), so a
+// change applies at once with no reload.
 export const HOODS = ['down','up']
 // The view: the third-person boom, or first person from the eyes (V, the
 // pause menu's View switch, game/first-person.js). Its field of view,
@@ -16,7 +17,7 @@ export const FP_FOV = {min:60,max:100}
 export const FP_SENSITIVITY = {min:.4,max:2}
 
 const defaults = {health:true, weather:'auto', sky:'cycle', traffic:'full', people:'full', style:'real', hood:'down',
-  view:'third', fpFov:75, fpSensitivity:1, fpBob:true}
+  view:'third', fpFov:75, fpSensitivity:1, fpBob:true, devMode:false}
 const key = 'swing-expansion'
 
 function valid(value) {
@@ -34,6 +35,7 @@ function valid(value) {
   if (Number.isFinite(value.fpSensitivity))
     out.fpSensitivity = Math.round(Math.min(FP_SENSITIVITY.max,Math.max(FP_SENSITIVITY.min,value.fpSensitivity))/.05)*.05
   if (typeof value.fpBob === 'boolean') out.fpBob = value.fpBob
+  if (typeof value.devMode === 'boolean') out.devMode = value.devMode
   return out
 }
 
@@ -66,6 +68,7 @@ export function createExpansionSettings(store) {
     get fpFov(){ return values.fpFov },
     get fpSensitivity(){ return values.fpSensitivity },
     get fpBob(){ return values.fpBob },
+    get devMode(){ return values.devMode },
     set(name,value) {
       values = valid({...values,[name]:value})
       save()
@@ -75,6 +78,7 @@ export function createExpansionSettings(store) {
     toggleHood() { return this.set('hood',values.hood === 'up' ? 'down' : 'up') },
     toggleView() { return this.set('view',values.view === 'first' ? 'third' : 'first') },
     toggleFpBob() { return this.set('fpBob',!values.fpBob) },
+    toggleDevMode() { return this.set('devMode',!values.devMode) },
     cycle(name) {
       const list = lists[name]
       if (!list) return values[name]

@@ -374,7 +374,7 @@ test('Manhattan overlay: native colliders brake/stop, density drops', () => {
   assert.equal(h2.z,-20)
 })
 
-test('helicopter is bigger, higher, and still catchable from rooftops', () => {
+test('helicopter is bigger, higher, and still catchable from rooftops', async () => {
   assert.equal(HELI_SCALE_XZ,1.5)
   assert.ok(ROTOR_RADIUS > 11)
   assert.ok(cruiseAltitude(460) > 260) // Sunset summit; was capped at 215
@@ -382,7 +382,7 @@ test('helicopter is bigger, higher, and still catchable from rooftops', () => {
   assert.ok(helicopterAt(0).position.y > 240)
   const ctx = {scene:{add(){}},summit:{position:[0,460,0]},
     u:{night:{value:0}}}
-  const heli = createHelicopter(ctx)
+  const heli = await createHelicopter(ctx)
   const state = heli.update(0)
   assert.equal(state.present,true)
   assert.ok(state.position.y > 260,`cruise y=${state.position.y}`)

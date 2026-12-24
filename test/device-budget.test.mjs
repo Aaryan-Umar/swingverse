@@ -124,7 +124,7 @@ test('the page reads the device\'s budget once and the city reads it from there'
   assert.match(main,/if\(means\.silent\)sound\.silence\(\)\n\s*else if\(!proof&&!TRIAL\.includes\(means\.kind\)\)sound\.ahead\(\)/)
   assert.equal(main.match(/sound\.ahead\(\)/g).length,1)
   assert.match(main,/gfx\.pace\(ctx\.renderer,\(\)=>\{resize=true\},\(\)=>ctx\.island\?\.pending>0,\{still:ctx\.still,frees:ctx\.frees\}\)/)
-  assert.match(main,/if\(!proof&&means\.bare\)gfx\.barest\(w,h\)\n\s*else if\(!proof\)gfx\.measure\(/)
+  assert.match(main,/if\(!proof&&means\.bare\)gfx\.barest\(w,h\)\n\s*else if\(!proof\)\{progress\(\.99\);stage\('Checking graphics…'\);await later\(\);gfx\.measure\(/)
   assert.match(city,/const waits = ctx\.tight > 0 \? ctx\.tight : low \? WAITING\.low : WAITING\.high\n\s*const inbox = gate\(waits\)\n\s*const bases = gate\(waits\/2,inbox\)/)
   assert.match(city,/const \{most,first\} = crew\(/)
   assert.doesNotMatch(main+city,/ctx\.single/)

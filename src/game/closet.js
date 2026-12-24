@@ -2,7 +2,7 @@
 // color, and the outfits its races have earned. Kept in one key, read before the first
 // frame. None of it leaves the browser: what is earned comes from the
 // race's own records here.
-import { outfits, outfit, dusk } from '../player/wardrobe.js'
+import { outfits, outfit, dusk, visibleOutfits } from '../player/wardrobe.js'
 import { webs, web, plain } from './fiber/webs.js'
 import { people, person, rook } from '../player/people/index.js'
 
@@ -47,7 +47,7 @@ const browser = {
 // `best()` gives the fastest finish this browser knows of, in hundredths, or
 // null. A stored outfit that is not, or no longer, open falls back to the
 // person's own.
-export function closet({store = browser, best = ()=>null} = {}) {
+export function closet({store = browser, best = ()=>null, devMode = ()=>false} = {}) {
   let text = null
   try { text = store.get(closetKey) } catch { /* Storage blocked: the defaults. */ }
   const saved = parse(text)
@@ -65,6 +65,10 @@ export function closet({store = browser, best = ()=>null} = {}) {
   let worn = outfit(saved.outfit)
   let picked = !!worn && open(worn,won)
   if (!picked) worn = own(who)
+  // A hidden A-Q test variant cannot remain the clean player's worn suit:
+  // move to its V2 successor. Turning Dev Mode on makes A-Q selectable again.
+  let migrated=false
+  if (worn.dev && !devMode()) { worn=outfit('ffhv2'); picked=true; migrated=true }
   // The default person is not written down, so a record from before people
   // stays the same; anyone else picked (Rook included) is, so they stick.
   // Nor is an outfit or a rope color nobody picked.
@@ -77,7 +81,7 @@ export function closet({store = browser, best = ()=>null} = {}) {
   }
   // Write back only what this browser has learnt since: no key for a player
   // who never changes or earns anything.
-  if (won.size > saved.won.length || (saved.outfit && saved.outfit !== worn.id)) keep()
+  if (migrated || won.size > saved.won.length || (saved.outfit && saved.outfit !== worn.id)) keep()
 
   return {
     get worn() { return worn },
@@ -107,11 +111,12 @@ export function closet({store = browser, best = ()=>null} = {}) {
     },
     get won() { return new Set(won) },
     // Every set, in order, with whether it is open and what it asks.
-    get list() { return outfits.map(set=>({set,open:open(set,won),ask:set.unlock ? asks[set.unlock] : ''})) },
+    get list() { return visibleOutfits(outfits,devMode()).map(set=>({set,open:open(set,won),ask:set.unlock ? asks[set.unlock] : ''})) },
     // Choose a set. A locked one changes nothing and says what it asks.
     choose(id) {
       const set = outfit(id)
       if (!set) return {set:worn}
+      if (set.dev && !devMode()) return {set:worn,locked:'Turn on Dev Mode'}
       if (!open(set,won)) return {set:worn,locked:asks[set.unlock]}
       if (set !== worn || !picked) {
         worn = set

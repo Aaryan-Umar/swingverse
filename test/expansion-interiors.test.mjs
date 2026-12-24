@@ -23,7 +23,7 @@ test('ten interior types can be placed with tighter spacing', () => {
   assert.ok(INTERIOR_LOD.npcDetail < INTERIOR_LOD.detail)
 })
 
-import {hatchStairs, entryPoints, paneDistance, guideState, HATCH_W, HATCH_D} from '../src/expansion/interiors.js'
+import {hatchStairs, entryPoints, paneDistance, guideState, GROUND_FLOOR, groundFloorRoute, HATCH_W, HATCH_D} from '../src/expansion/interiors.js'
 import {entryPrompt, ENTRY_TOAST} from '../src/hud.js'
 
 // W=19, D=15, H=4.4 for every placed building (roofs are >=24x20).
@@ -72,7 +72,8 @@ const fakeBuilding = () => {
 test('guide state picks the prompt for where the player stands', () => {
   const b = [fakeBuilding()]
   assert.equal(guideState(b, {x: 38, y: 0, z: 1.3}).kind, 'streetDoor')
-  assert.equal(guideState(b, {x: 30, y: 0, z: 0}).kind, 'pavilion')
+  assert.equal(guideState(b, {x: 30, y: 0, z: 0}).kind, 'ground')
+  assert.equal(guideState(b, {x: 30+GROUND_FLOOR.lift.dx, y: 0, z: GROUND_FLOOR.lift.dz}).kind, 'groundLift')
   assert.equal(guideState(b, {x: 0, y: 50, z: 11}).kind, 'door')
   assert.equal(guideState(b, {x: 7.2, y: 55, z: 4.7}).kind, 'hatch')
   assert.equal(guideState(b, {x: -7.4, y: 50, z: 5.4}).kind, 'lift')
@@ -85,7 +86,9 @@ test('guide state picks the prompt for where the player stands', () => {
 
 test('prompt wording tells the player how to get in and out', () => {
   assert.match(entryPrompt({kind: 'door', name: 'Cafe'}), /glowing door/)
-  assert.match(entryPrompt({kind: 'streetDoor', name: 'Cafe'}), /jump inside to ride up/)
+  assert.match(entryPrompt({kind: 'streetDoor', name: 'Cafe'}), /ground floor/)
+  assert.match(entryPrompt({kind: 'ground', name: 'Cafe'}), /stairs and lift/)
+  assert.match(entryPrompt({kind: 'groundLift', name: 'Cafe'}), /ride up/)
   assert.match(entryPrompt({kind: 'hatch', name: 'Cafe'}), /drop in/)
   assert.match(entryPrompt({kind: 'inside', name: 'Cafe'}), /lift cab/)
   assert.match(entryPrompt({kind: 'lift', name: 'Cafe'}), /jump to ride down/)
@@ -106,4 +109,17 @@ test('pavilion spot avoids neighbouring buildings', () => {
   const low = {x: 22, z: 0, w: 10, d: 10, maxY: 2, tag: 'building'}
   assert.deepEqual(choosePavilionSpot([host, low], host), {x: 22, z: 0})
   assert.notDeepEqual(choosePavilionSpot([host], host, [{x: 22, z: 0}]), {x: 22, z: 0})
+})
+
+
+test('every ground floor has a walkable lobby-room and lobby-stairs-lift route',()=>{
+  assert.ok(GROUND_FLOOR.w>=7.5 && GROUND_FLOOR.d>=9.5)
+  const route=groundFloorRoute()
+  for(const path of [route.room,route.lift]) for(const [x,z] of path){
+    assert.ok(Math.abs(z)<GROUND_FLOOR.d/2+.01 || x>GROUND_FLOOR.w/2)
+    if(Math.abs(z-GROUND_FLOOR.partitionZ)<.25) assert.ok(Math.abs(x-GROUND_FLOOR.doorwayX)<.8,'partition crossed at doorway')
+  }
+  assert.deepEqual(route.room[0],[5.8,1.3])
+  assert.ok(route.room.at(-1)[1]<GROUND_FLOOR.partitionZ)
+  assert.deepEqual(route.lift.at(-1),[GROUND_FLOOR.lift.dx,GROUND_FLOOR.lift.dz])
 })
