@@ -8,9 +8,25 @@ import {createFiber} from './fiber.js'
 import {createRoutes} from './routes.js'
 import {ends} from './dances.js'
 import {canyon} from '../render/canyon.js'
-import {createExpansion} from '../expansion/index.js'
 
 export const beat=1/60
+
+// The expansion (helicopters, subway, interiors, street life: most of a
+// megabyte of code and baked NPC data) is its own chunk, asked for as
+// the page starts so it downloads and parses beside the scene and the
+// city build instead of inside the first chunk the loading eyes wait
+// on. play() awaits the same promise, so nothing about when the
+// systems are built changes.
+let expansionModule=null
+export function preloadExpansion(){
+  if (!expansionModule) {
+    expansionModule = import('../expansion/index.js')
+    // play() awaits it and hears any failure there; until then a
+    // failed prefetch must not surface as an unhandled rejection.
+    expansionModule.catch(() => {})
+  }
+  return expansionModule
+}
 
 // `first` is who plays from the start, {id,asset,look}, when it is not Rook.
 export async function play(ctx,asset,first,tick=async()=>{}){
@@ -85,7 +101,8 @@ export async function play(ctx,asset,first,tick=async()=>{}){
   const own=createRoutes(ctx)
   let routes=own
   await tick('routes')
-  const expansion=await createExpansion(ctx,{motor,routes:{get state(){return routes.state}},
+  const {createExpansion}=await preloadExpansion()
+  const expansion=await createExpansion(ctx,{motor,lens,routes:{get state(){return routes.state}},
     respawn:(position,heading)=>reset({position,heading,start:t}),summit:()=>summit(),tick})
   const shade=canyon(ctx.towers??ctx.shapes,ctx.canyon)
   const standoff=onSigns(ctx)

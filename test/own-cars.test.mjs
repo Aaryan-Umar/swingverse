@@ -177,6 +177,30 @@ test('own sim: leader brakes, honks, stops; follower queues; then resume', () =>
   assert.equal(sim.states.size,0,'lag never cleared')
 })
 
+test('own sim: drivers stop for a pedestrian on the zebra, then resume', () => {
+  const {cars,positions} = fakeFleet()
+  // Player watches from the pavement; a crosser stands in lane x=0.
+  const shared = {player:{x:9,y:STREET_Y,z:0},density:1,honk:null,
+    crossers:[{x:0,z:0,vx:0,vz:0}]}
+  const sim = createOwnSim({cars,positions,shared})
+  let minGap = Infinity
+  for (let step = 0;step < 60*12;step++) {
+    const t = step/60
+    sim.update(t,shared.player)
+    minGap = Math.min(minGap,-(sim.poseOf(0).z+2.3))
+    assert.ok(Math.abs(sim.poseOf(2).z-(-40+8*t)) < .01,
+      'adjacent-lane bus held for a crosser not in its lane')
+  }
+  assert.ok(minGap > 1.6,`leader drove through the crosser: gap ${minGap}`)
+  assert.ok(sim.poseOf(0).z < -4,'leader never stopped at the zebra')
+  assert.ok(sim.states.get(0)?.braking,'no brake lights at the zebra')
+  // Crosser reaches the pavement: traffic pulls away and rejoins.
+  shared.crossers = []
+  for (let step = 0;step < 60*25;step++)
+    sim.update(12+step/60,shared.player)
+  assert.ok(sim.poseOf(0).z > 20,`leader never resumed: z=${sim.poseOf(0).z}`)
+})
+
 test('own sim: junction yield stops clear of a held crossing car', () => {
   // a drives +z on x=0, b drives +x on z=0; the player stops b inside
   // the junction and a must yield rather than drive through it.
@@ -313,6 +337,23 @@ test('view (procedural fallback): parts, beams by lamp, parked pool', () => {
   })
   assert.ok(drawn,'no detailed body drawn')
   const beam = instanced.find(o => o.name === 'Own car beam')
+  // Beam/glow/shadow edges fade to nothing: no hard cone/disc rims.
+  const beamCol = beam.geometry.attributes.color
+  const beamPos = beam.geometry.attributes.position
+  let apex = 0, base = 1
+  for (let i = 0;i < beamPos.count;i++) {
+    if (beamPos.getZ(i) < .1) apex = Math.max(apex,beamCol.getX(i))
+    if (beamPos.getZ(i) > 6.4) base = Math.min(base,beamCol.getX(i))
+  }
+  assert.ok(apex > .9 && base < .02,`beam fade apex ${apex} base ${base}`)
+  for (const name of ['Own car glow','Own car shadow']) {
+    const mesh = instanced.find(o => o.name === name)
+    const fade = name.endsWith('glow')
+      ? mesh.geometry.attributes.color : mesh.geometry.attributes.aFade
+    const vals = Array.from({length:fade.count},(_,i) => fade.getX(i))
+    assert.ok(Math.max(...vals) > .9 && Math.min(...vals) < .02,
+      `${name} does not fade at its rim`)
+  }
   const nightOpacity = beam.material.opacity
   ctx.u.day.value.y = 0
   own.tick(2,1/30,camera,shared.player)

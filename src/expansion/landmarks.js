@@ -1,6 +1,6 @@
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
-import {envTexture} from './props.js'
+import {envTexture,makeNycProp,loadNycProps} from './props.js'
 
 // NYC landmark skyline for Sunset City.
 //
@@ -21,6 +21,13 @@ import {envTexture} from './props.js'
 // Facades are canvas-painted window grids (day albedo + night emissive)
 // over the repo's sourced CC0 PBR sets in art/textures/ (ambientCG
 // Bricks097, Poly Haven concrete; see ASSET-LICENCES.md).
+//
+// The five explorable landmarks are hollow at ground level: their
+// bases are perimeter shells (front wall segments outside the room
+// span, side/back walls, upper mass above the ceiling) so the
+// interiors.js room inside the footprint shows through its glazed
+// facade and its open doorway is walkable from the sidewalk. No
+// solid ground-floor block, no teleport.
 //
 // Perf: geometry is merged per material bucket per landmark (a handful
 // of draw calls each, ~25 total), no new lights, detail meshes (lions,
@@ -111,17 +118,41 @@ function facadeTextures({cols, rows, wall, pier, glass, lit, litShare, seed}) {
     cells.push({c, r, v:rand(), on:rand() < litShare, warm:rand()})
   const map = mk(g => {
     g.fillStyle = wall; g.fillRect(0, 0, w, h)
-    for (const {c, r, v} of cells) {
+    // Stone coursing + weathering streaks under the spandrels.
+    g.fillStyle = 'rgba(0,0,0,.07)'
+    for (let y = 0; y < h; y += ch / 3) g.fillRect(0, y, w, 1)
+    for (const {c, r, v, warm} of cells) {
       const x = c * cw, y = r * ch
       g.fillStyle = pier; g.fillRect(x, y, cw * .22, ch)          // pier
       g.fillStyle = 'rgba(0,0,0,.10)'; g.fillRect(x, y + ch * .86, cw, ch * .14) // spandrel shade
       const gx = x + cw * .3, gy = y + ch * .14, gw = cw * .52, gh = ch * .66
-      const tone = .86 + v * .28
-      g.fillStyle = `rgb(${glass[0]*tone|0},${glass[1]*tone|0},${glass[2]*tone|0})`
-      g.fillRect(gx, gy, gw, gh)
-      g.fillStyle = 'rgba(255,255,255,.20)'; g.fillRect(gx, gy, gw, gh * .18)
-      g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(gx + gw/2 - 1, gy, 2, gh)
-      g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(gx - 2, gy + gh, gw + 4, 2) // sill
+      const tone = .82 + v * .36
+      // Frame reveal shadow, then glass with a diagonal sky sheen
+      // whose strength varies bay to bay.
+      g.fillStyle = 'rgba(20,18,16,.55)'; g.fillRect(gx - 2, gy - 2, gw + 4, gh + 4)
+      const grad = g.createLinearGradient(gx, gy, gx + gw, gy + gh)
+      grad.addColorStop(0, `rgb(${glass[0]*tone*1.18|0},${glass[1]*tone*1.18|0},${glass[2]*tone*1.18|0})`)
+      grad.addColorStop(.55, `rgb(${glass[0]*tone|0},${glass[1]*tone|0},${glass[2]*tone|0})`)
+      grad.addColorStop(1, `rgb(${glass[0]*tone*.72|0},${glass[1]*tone*.72|0},${glass[2]*tone*.72|0})`)
+      g.fillStyle = grad; g.fillRect(gx, gy, gw, gh)
+      if (warm > .62) { // half-drawn blind
+        g.fillStyle = 'rgba(226,218,198,.82)'
+        g.fillRect(gx, gy, gw, gh * (.3 + warm * .35))
+        g.fillStyle = 'rgba(0,0,0,.16)'
+        for (let by = gy + 3; by < gy + gh * .62; by += 4) g.fillRect(gx, by, gw, 1)
+      }
+      if (v > .84) { // window AC unit with vent slats
+        g.fillStyle = '#9aa0a4'; g.fillRect(gx + gw * .14, gy + gh * .66, gw * .72, gh * .34)
+        g.fillStyle = 'rgba(0,0,0,.30)'
+        for (let ay = gy + gh * .70; ay < gy + gh; ay += 3)
+          g.fillRect(gx + gw * .18, ay, gw * .64, 1)
+      }
+      g.fillStyle = 'rgba(0,0,0,.38)'
+      g.fillRect(gx + gw/2 - 1, gy, 2, gh)                        // mullion
+      g.fillRect(gx, gy + gh * .52, gw, 2)                        // sash rail
+      g.fillStyle = 'rgba(255,255,255,.38)'; g.fillRect(gx - 2, gy + gh + 2, gw + 4, 2) // sill
+      g.fillStyle = 'rgba(40,34,28,.20)'                          // drip stain
+      g.fillRect(gx + gw * .2, gy + gh + 4, gw * .6, ch * .12)
     }
   })
   const emissiveMap = mk(g => {
@@ -132,6 +163,9 @@ function facadeTextures({cols, rows, wall, pier, glass, lit, litShare, seed}) {
       g.fillStyle = warm < .8 ? lit : '#cfe4ff'
       g.globalAlpha = .55 + warm * .45
       g.fillRect(x, y, cw * .52, ch * .66)
+      g.globalAlpha = .85; g.fillStyle = '#000'
+      g.fillRect(x + cw * .26 - 1, y, 2, ch * .66)
+      g.fillRect(x, y + ch * .34, cw * .52, 2)
     }
     g.globalAlpha = 1
   })
@@ -150,19 +184,20 @@ function makeMaterials() {
     // Window-grid facades. UVs are in tile units (see Builder), so one
     // tile = 18 m of bays by 36 m of floors for limestone, 24x48 glass.
     limestone: std({map:limestone.map, emissiveMap:limestone.emissiveMap,
-      emissive:0xffffff, emissiveIntensity:0, roughness:.82, metalness:0}),
+      emissive:0xffffff, emissiveIntensity:0, roughness:.78, metalness:0,
+      envMap:envTexture(), envMapIntensity:.28}),
     glass: std({map:glass.map, emissiveMap:glass.emissiveMap,
       emissive:0xffffff, emissiveIntensity:0, roughness:.24, metalness:.35,
       envMap:envTexture(), envMapIntensity:.55}),
     stone: std({map:pbrTex('concrete','color'), normalMap:pbrTex('concrete','normal'),
       normalScale:new T.Vector2(.35,.35),
       roughnessMap:pbrTex('concrete','roughness'), roughness:.95, metalness:0}),
-    marble: std({roughness:.5, metalness:0}),
+    marble: std({roughness:.38, metalness:0, envMap:envTexture(), envMapIntensity:.5}),
     brick: std({map:pbrTex('brick','color'), normalMap:pbrTex('brick','normal'),
       roughnessMap:pbrTex('brick','roughness'), roughness:.92, metalness:0}),
     steel: std({roughness:.34, metalness:.85, envMap:envTexture(), envMapIntensity:.6}),
     patina: std({roughness:.62, metalness:.25, envMap:envTexture(), envMapIntensity:.5}),
-    plain: std({roughness:.88, metalness:.05}),
+    plain: std({roughness:.84, metalness:.05, envMap:envTexture(), envMapIntensity:.22}),
     // Lit detail: clock face, torch, crown windows, arched glass. One
     // basic material whose colour is driven by the lamp level at night;
     // vertex colours carry the tint, fog still applies.
@@ -303,6 +338,24 @@ class Builder {
 }
 
 const rectRing = (hx, hz) => [[-hx,-hz],[hx,-hz],[hx,hz],[-hx,hz]]
+
+// Hollow ground floor for an explorable landmark: perimeter walls
+// up to `ceil` (the interior ceiling), front (+z) wall only outside
+// the room span `roomW` — the room's own glazed facade and open
+// doorway fill the middle. Returns wall colliders (local).
+function hollowBase(b, {w, d, ceil, roomW, bucket = 'limestone', color}) {
+  const t = 1.2, colliders = []
+  const wall = (x, z, ww, dd) => {
+    b.box(bucket, x, ceil / 2, z, ww, ceil, dd, {color})
+    colliders.push([x, ceil / 2, z, ww, ceil, dd, 0, true])
+  }
+  wall(0, -d / 2 + t / 2, w, t)                       // back
+  for (const sd of [-1, 1]) wall(sd * (w / 2 - t / 2), 0, t, d) // sides
+  const segW = (w - roomW) / 2
+  if (segW > .5) for (const sd of [-1, 1])
+    wall(sd * (roomW / 2 + segW / 2), d / 2 - t / 2, segW, t)   // front segs
+  return colliders
+}
 const chamferRing = (hx, hz, cut) => [
   [-hx+cut,-hz],[hx-cut,-hz],[hx,-hz+cut],[hx,hz-cut],
   [hx-cut,hz],[-hx+cut,hz],[-hx,hz-cut],[-hx,-hz+cut]]
@@ -314,7 +367,11 @@ const chamferRing = (hx, hz, cut) => [
 function empireState() {
   const b = new Builder(), d = new Builder()
   const tint = 0xf7ecd2, trim = 0xe6d6b2
-  b.box('limestone', 0, 10, 0, 112, 20, 74, {color:tint})             // 5-storey podium
+  // Hollow podium: upper band over the 16 m lobby ceiling, perimeter
+  // walls around it, glazed facade + doorway in the middle (interiors).
+  b.box('limestone', 0, 18.25, 0, 112, 3.5, 74, {color:tint})
+  const baseColliders = hollowBase(b, {w:112, d:74, ceil:16.5, roomW:58,
+    color:tint})
   b.box('marble', 0, 20.7, 0, 114, 1.4, 76, {color:trim})
   b.box('limestone', 0, 110, 0, 68, 180, 50, {color:tint})            // shaft
   b.box('marble', 0, 200.7, 0, 70, 1.4, 52, {color:trim})
@@ -338,11 +395,10 @@ function empireState() {
   for (const wy of [338, 350, 362])
     d.cyl('glow', 0, wy, 0, 14.6 - (wy - 338) * .14, 14.9 - (wy - 338) * .14, 3.2, 8,
       {color:0xe8c088, yaw:Math.PI/8})
-  d.box('glow', 0, 7, 37.4, 14, 14, .8, {color:0xe8c088})
-  d.cyl('glow', 0, 14, 37.4, 7, 7, .8, 14, {color:0xe8c088, rx:Math.PI/2})
   d.box('marble', 0, 16.5, 39.5, 20, 1.2, 5, {color:trim})
   const colliders = [
-    [0, 10, 0, 112, 20, 74, 0, true],
+    ...baseColliders,
+    [0, 18.25, 0, 112, 3.5, 74, 0, true],
     [0, 170, 0, 68, 300, 50, 0, false],
     [0, 320, 0, 52, 2, 38, 0, true],
     [0, 372, 0, 24, 104, 24, 0, false],
@@ -353,7 +409,11 @@ function empireState() {
 function chrysler() {
   const b = new Builder(), d = new Builder()
   const tint = 0xf2eeee, trim = 0xb0aec0, steel = 0xc6c9d6
-  b.box('limestone', 0, 31, 0, 62, 62, 62, {color:0xe8ddd2})          // base
+  // Hollow base: solid above the 15 m lobby ceiling, perimeter
+  // walls around it, glazed facade + doorway in the middle.
+  b.box('limestone', 0, 38.75, 0, 62, 46.5, 62, {color:0xe8ddd2})
+  const baseColliders = hollowBase(b, {w:62, d:62, ceil:15.5, roomW:46,
+    color:0xe8ddd2})
   b.box('marble', 0, 62.7, 0, 64, 1.4, 64, {color:trim})
   b.box('limestone', 0, 93, 0, 46, 62, 46, {color:tint})              // setback tier
   b.box('limestone', 0, 175, 0, 36, 104, 36, {color:tint})            // shaft to 227
@@ -392,11 +452,10 @@ function chrysler() {
   })
   d.box('glow', 0, 228.5, 0, 32, 2.6, 32, {color:0xe8d8ae})
   b.cyl('steel', 0, y + 22, 0, .2, 2.6, 48, 8, {color:0xd8dae6})      // needle to ~319
-  d.box('glow', 0, 6.5, 31.4, 11, 13, .8, {color:0xe8c088})
-  d.cyl('glow', 0, 13, 31.4, 5.5, 5.5, .8, 12, {color:0xe8c088, rx:Math.PI/2})
   d.box('steel', 0, 15.5, 33.5, 16, 1, 4.6, {color:0x9aa0b2})
   const colliders = [
-    [0, 31, 0, 62, 62, 62, 0, true],
+    ...baseColliders,
+    [0, 38.75, 0, 62, 46.5, 62, 0, true],
     [0, 145, 0, 36, 166, 36, 0, false],
     [0, 240, 0, 30, 26, 30, 0, false],
   ]
@@ -444,8 +503,32 @@ function flatiron() {
   // Wedge footprint, rounded prow toward +z (the player shore).
   const wedge = s => [[-34*s,-42*s],[34*s,-42*s],[13*s,18*s],[5*s,34*s],
     [0,38*s],[-5*s,34*s],[-13*s,18*s]]
-  b.prism('limestone', wedge(1.04), 0, 9, {color:0xe8d4ae})           // rusticated base
-  b.prism('limestone', wedge(1), 9, 76, {color:tint})                 // shaft
+  // Hollow wedge base: perimeter walls following the footprint up
+  // to the 13 m lobby ceiling, with a gap at the prow where the
+  // glazed entry gallery (interiors) reaches the street door.
+  const baseColliders = []
+  {
+    const pts = wedge(1.04)
+    const edge = (a, c) => {
+      const dx = c[0] - a[0], dz = c[1] - a[1]
+      const len = Math.hypot(dx, dz), yaw = Math.atan2(dx, dz)
+      const mx = (a[0] + c[0]) / 2, mz = (a[1] + c[1]) / 2
+      b.box('limestone', mx, 6.75, mz, 1.0, 13.5, len, {color:0xe8d4ae, yaw})
+      baseColliders.push([mx, 6.75, mz, 1.0, 13.5, len, yaw, true])
+    }
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], c = pts[(i + 1) % pts.length]
+      // Prow edges: stop short of the gallery mouth (|x| < 3.6).
+      if (Math.abs(a[0]) <= 5.2 && a[1] > 30 && Math.abs(c[0]) < .1) {
+        edge(a, [Math.sign(a[0]) * 3.6, 36.2]); continue
+      }
+      if (Math.abs(a[0]) < .1 && Math.abs(c[0]) <= 5.2 && c[1] > 30) {
+        edge([-3.6, 36.2], c); continue
+      }
+      edge(a, c)
+    }
+  }
+  b.prism('limestone', wedge(1), 13.5, 76, {color:tint})              // shaft
   b.prism('marble', wedge(1.03), 76, 78.5, {color:trim})               // capital band
   b.prism('marble', wedge(1.07), 78.5, 81, {color:trim})               // great cornice
   b.prism('limestone', wedge(.94), 81, 87, {color:tint})              // attic
@@ -465,24 +548,32 @@ function flatiron() {
     d.box('marble', sd * (35 - 27 * t), 77.2, -40 + 72 * t, 1.4, 1.6, 1.4,
       {color:trim, yaw:sd * .62})
   }
-  d.box('glass', 0, 4.5, 36.5, 9, 9, 5, {color:0xdcebf4})             // prow shop
   waterTower(d, 0, 87, -26, 1)
-  const colliders = [[0, 43, -4, 62, 87, 76, 0, true]]
+  const colliders = [...baseColliders,
+    [0, 50.25, -4, 62, 73.5, 76, 0, true]]
   return {main:b, detail:d, colliders}
 }
 
 function grandCentral() {
   const b = new Builder(), d = new Builder()
   const tint = 0xf2e8ce, trim = 0xdfcda2
-  b.box('marble', 0, 17, 0, 118, 34, 34, {color:tint})             // terminal block
+  // Hollow terminal block: perimeter walls to the cornice, header
+  // over the concourse's glazed facade (vault springing at 22.3),
+  // roof slab above the vault crown. Wings stay solid.
+  const baseColliders = hollowBase(b, {w:118, d:34, ceil:34, roomW:84,
+    bucket:'marble', color:tint})
+  b.box('marble', 0, 28.15, 16.4, 85.2, 11.7, 1.2, {color:tint}) // header
+  b.box('marble', 0, 33.7, 0, 118, .6, 34, {color:trim})         // roof slab
+  baseColliders.push([0, 28.15, 16.4, 85.2, 11.7, 1.2, 0, true],
+    [0, 33.7, 0, 118, .6, 34, 0, true])
   b.box('marble', 0, 35, 0, 122, 2, 37, {color:trim})                  // cornice
   b.box('marble', 0, 40, -2, 64, 8, 26, {color:tint})             // attic
   for (const s of [-1, 1])
     b.box('marble', s * 74, 12, 2, 30, 24, 30, {color:tint})       // side wings
   // Three great arched windows between paired columns on the show face.
+  // The three great arches are the concourse's real glazed facade
+  // (interiors); only mullions and paired columns dress it here.
   for (const ax of [-34, 0, 34]) {
-    d.box('glow', ax, 17, 17.4, 15, 24, .7, {color:0xe8c088})
-    d.cyl('glow', ax, 29, 17.4, 7.5, 7.5, .7, 14, {color:0xe8c088, rx:Math.PI/2})
     for (const mx of [-5, 0, 5])
       d.box('stone', ax + mx, 18, 17.9, .55, 26, .4, {color:0x8a7a5c})
     for (const my of [11, 18, 25])
@@ -507,13 +598,14 @@ function grandCentral() {
   for (let i = 0; i < 13; i++) for (const wy of [8, 15, 22, 29]) {
     const wx = -54 + i * 9
     if ([-34, 0, 34].some(ax => Math.abs(wx - ax) < 11)) continue
+    if (Math.abs(wx) < 44 && wy < 24) continue // glazed concourse facade
     d.box('plain', wx, wy, 17.3, 2.6, 4.2, .5, {color:0x39434f})
   }
   for (const sd of [-1, 1]) for (let i = 0; i < 3; i++) for (const wy of [12, 22])
     d.box('plain', sd * 59.3, wy, -10 + i * 10, .5, 4.6, 2.8, {color:0x39434f})
   waterTower(d, -44, 36, -6, .9)
   const colliders = [
-    [0, 17, 0, 118, 34, 34, 0, true],
+    ...baseColliders,
     [-74, 12, 2, 30, 24, 30, 0, true],
     [74, 12, 2, 30, 24, 30, 0, true],
   ]
@@ -555,52 +647,62 @@ function lion(d, x, y, z) {
 function nypl() {
   const b = new Builder(), d = new Builder()
   const tint = 0xffffff, trim = 0xe2d0a4
-  b.box('marble', 0, 2, 6, 120, 4, 44, {color:0xd8c8a6})              // terrace
-  b.box('marble', 0, 14.5, 0, 112, 21, 34, {color:tint})           // main block
+  // Terrace at reading-room floor level (1.8) and a hollow main
+  // block: perimeter walls to the ceiling, upper mass above it,
+  // glazed facade + doorway behind the portico (interiors).
+  b.box('marble', 0, .9, 6, 120, 1.8, 44, {color:0xd8c8a6})          // terrace
+  b.box('marble', 0, 22.15, 0, 112, 5.7, 34, {color:tint})            // upper mass
+  const baseColliders = hollowBase(b, {w:112, d:34, ceil:19.3, roomW:88,
+    bucket:'marble', color:tint})
   b.box('marble', 0, 25.8, 0, 116, 1.6, 37, {color:trim})              // cornice
   b.box('marble', 0, 28.4, -3, 70, 3.6, 24, {color:tint})          // attic
   // Portico: six columns, entablature and pediment on the show face.
   for (let i = 0; i < 6; i++)
-    d.cyl('marble', -25 + i * 10, 14, 19.5, 1.15, 1.3, 20, 10, {color:0xffffff})
+    d.cyl('marble', -25 + i * 10, 13.2, 19.5, 1.15, 1.3, 22.8, 10, {color:0xffffff})
   d.box('marble', 0, 24.6, 19.5, 62, 1.6, 5, {color:0xffffff})
   for (const sd of [-1, 1])
     d.box('marble', sd * 15.5, 27.3, 19.5, 33, 1.1, 5.4, {color:0xf8f0da, rz:-sd * .115})
   d.box('marble', 0, 26.6, 18.6, 58, 2.6, 1.2, {color:0xf2e8ce}) // tympanum
   // Arched reading-room windows flanking the portico.
-  for (const s of [-1, 1]) for (let i = 0; i < 4; i++) {
+  for (const s of [-1, 1]) for (let i = 1; i < 4; i++) {
     const ax = s * (40 + i * 9.5)
     d.box('glow', ax, 15, 17.4, 5, 13, .7, {color:0xe8c088})
     d.cyl('glow', ax, 21.5, 17.4, 2.5, 2.5, .7, 12, {color:0xe8c088, rx:Math.PI/2})
     d.box('stone', ax, 16, 17.9, .45, 15, .4, {color:0x8a7a5c})
     d.box('stone', ax, 15, 17.9, 5, .45, .4, {color:0x8a7a5c})
   }
-  // Entrance arches, steps, and the two lions on their plinths.
-  for (const ax of [-14, 0, 14])
-    d.box('glow', ax, 8, 17.4, 6, 10, .7, {color:0xffc98a})
-  for (let i = 0; i < 4; i++)
-    d.box('marble', 0, 3.6 - i * .9, 28 + i * 1.8, 44 - i * 2, .9, 2, {color:0xeee2c6})
+  // Entrance is the reading room's real glazed facade behind the
+  // portico; steps up the terrace, lions on their plinths.
+  for (let i = 0; i < 3; i++)
+    d.box('marble', 0, 1.5 - i * .6, 28.9 + i * 1.8, 44 - i * 2, .6, 1.8,
+      {color:0xeee2c6})
   for (let i = 0; i < 12; i++) for (const wy of [9, 19]) {
     const wx = -50 + i * 9.1
     if (Math.abs(wx) < 33 && wy === 19) continue
+    if (Math.abs(wx) < 46 && wy === 9) continue // glazed reading-room facade
     d.box('plain', wx, wy, 17.3, 2.8, 4.6, .5, {color:0x39434f})
   }
   for (const sd of [-1, 1]) {
-    d.cyl('steel', sd * 34, 12, 24, .16, .22, 24, 6, {color:0x9aa2ae})
+    d.cyl('steel', sd * 34, 13.8, 24, .16, .22, 24, 6, {color:0x9aa2ae})
     d.box('plain', sd * 34 + 2.6, 21.5, 24, 5.2, 2.8, .18,
       {color:sd < 0 ? 0x3a5a8c : 0xb84a3a, yaw:.3})
-    d.cyl('marble', sd * 30, 4.7, 30, 4.6, 5.2, 1.4, 14, {color:0xe8dcbe})
-    d.cyl('glass', sd * 30, 5.5, 30, 4.1, 4.1, .3, 14, {color:0x9fc4dc})
+    d.cyl('marble', sd * 30, 2.5, 30, 4.6, 5.2, 1.4, 14, {color:0xe8dcbe})
+    d.cyl('glass', sd * 30, 3.3, 30, 4.1, 4.1, .3, 14, {color:0x9fc4dc})
   }
-  lion(d, -19, 4, 27)
-  lion(d, 19, 4, 27)
+  lion(d, -19, 1.8, 27)
+  lion(d, 19, 1.8, 27)
   for (const sd of [-1, 1]) for (let i = 0; i < 3; i++)
     d.box('plain', sd * 56.3, 15, -10 + i * 10, .5, 5, 2.8, {color:0x39434f})
   waterTower(d, -42, 26.6, -6, .85)
   const colliders = [
-    [0, 14.5, 0, 112, 21, 34, 0, true],
-    [0, 2, 6, 120, 4, 44, 0, true],
-    [-19, 7, 27, 3.4, 6, 6.4, 0, false],
-    [19, 7, 27, 3.4, 6, 6.4, 0, false],
+    ...baseColliders,
+    [0, 22.15, 0, 112, 5.7, 34, 0, true],
+    [0, .9, 6, 120, 1.8, 44, 0, true],
+    [0, .75, 28.9, 44, .9, 1.8, 0, true],
+    [0, .45, 30.7, 42, .9, 1.8, 0, true],
+    [0, .15, 32.5, 40, .9, 1.8, 0, true],
+    [-19, 4.8, 27, 3.4, 6, 6.4, 0, false],
+    [19, 4.8, 27, 3.4, 6, 6.4, 0, false],
   ]
   return {main:b, detail:d, colliders}
 }
@@ -686,6 +788,61 @@ function liberty() {
   return {main:b, detail:d, colliders}
 }
 
+// ---- reserved-plaza dressing ---------------------------------------
+// The backdrop blocks under these landmarks are reserved as paved
+// plazas (world/manhattan/island.js landmarkSlots) so no shop row
+// blocks a street door -- but bare paving read as a hole in the
+// city. Dress each plaza with the sourced NYC props already in the
+// game (Polyfork cart/newsstand/scaffold, Sketchfab LOD trash/
+// hydrant/dumpster; props.js) in flanking clusters, plus a brick/
+// stone paving medallion on the door axis from the sourced PBR
+// sets. Everything sits south of the footprint front and clear of
+// the door axis, so walk-ins stay walkable; colliders are present
+// whether or not the lazy prop chunk has landed.
+// door/front mirror interiors.js LANDMARK_INTERIORS sunset sites.
+export const PLAZA_SPECS = [
+  {id:'grand-central', doorX:175, doorZ:-731, frontZ:-733, halfW:59, scaffold:true},
+  {id:'nypl', doorX:-430, doorZ:-719, frontZ:-728, halfW:56, scaffold:true},
+  {id:'empire-state', doorX:575, doorZ:-1161, frontZ:-1163, halfW:56, scaffold:true},
+  {id:'chrysler', doorX:1000, doorZ:-1197, frontZ:-1199, halfW:31},
+  {id:'flatiron', doorX:-170, doorZ:-814, frontZ:-817, halfW:34},
+  {id:'brownstones', doorX:-545, doorZ:-731, frontZ:-731, halfW:36},
+  {id:'brownstones-e', doorX:335, doorZ:-731, frontZ:-731, halfW:36},
+  {id:'one-wtc', doorX:-760, doorZ:-966, frontZ:-969, halfW:31},
+]
+const PLAZA_PROP_SIZE = { // [w,h,d], as props.js solid table
+  cart:[1.9,2.33,2.03], newsstand:[2.5,2.3,1.65],
+  lodTrash:[.86,.96,.86], lodHydrant:[.48,1.1,.48],
+  lodDumpster:[1.45,1.48,2.13], scaffold:[4,3,2],
+}
+export function plazaPlacements() {
+  const out=[]
+  PLAZA_SPECS.forEach((s,i)=>{
+    const put=(kind,x,z,yaw=0)=>out.push({plaza:s.id,kind,x,z,yaw,
+      size:PLAZA_PROP_SIZE[kind]})
+    for (const sd of [-1,1]) {
+      // Flanking cluster: a cart/newsstand trading to the plaza,
+      // trash and hydrant at the kerb line, a second trash deeper.
+      put((i+(sd>0?1:0))%2?'newsstand':'cart',
+        s.doorX+sd*13, s.frontZ+7.5, sd*-.12)
+      put('lodTrash', s.doorX+sd*8.5, s.frontZ+5)
+      put('lodHydrant', s.doorX+sd*20, s.frontZ+5.5)
+      if (s.halfW>=34) put('lodTrash', s.doorX+sd*23, s.frontZ+11)
+      if (s.halfW>=50) {
+        put('lodDumpster', s.doorX+sd*29, s.frontZ+6, Math.PI/2)
+        // Second trading cluster on the wide plazas so the reserved
+        // block reads as a lived-in forecourt, not bare paving.
+        put((i+(sd>0?0:1))%2?'newsstand':'cart',
+          s.doorX+sd*41, s.frontZ+13, sd*-.2)
+        put('lodTrash', s.doorX+sd*36, s.frontZ+10)
+      }
+    }
+    if (s.scaffold)
+      put('scaffold', s.doorX-(s.halfW-9), s.frontZ+4)
+  })
+  return out
+}
+
 const BUILDERS = {
   'empire-state':empireState, 'chrysler':chrysler, 'one-wtc':oneWtc,
   'flatiron':flatiron, 'grand-central':grandCentral, 'nypl':nypl,
@@ -735,6 +892,7 @@ export function createLandmarks(ctx, {motor} = {}) {
   const city = ctx?.island ? 'manhattan' : 'sunset'
   const built = buildLandmarks(city)
   ctx?.scene?.add(built.group)
+  ctx?.freezeStatic?.(built.group)
   if (ctx) ctx.landmarks = built
 
   // Solid where it matters: major masses ride ctx.movers (the channel
@@ -744,13 +902,78 @@ export function createLandmarks(ctx, {motor} = {}) {
     id:nextId++, x:c.x, y:c.y, z:c.z, w:c.w, h:c.h, d:c.d, yaw:c.yaw,
     vx:0, vy:0, vz:0, tag:'building', grip:true, roof:c.roof, player:true,
   }))
+  // Reserved-plaza dressing (Sunset only; Manhattan models its own
+  // squares). Paving medallions land at once from the sourced PBR
+  // sets; the sourced prop meshes fill in when their lazy chunk
+  // arrives. Colliders ride the same movers channel from the start.
+  const plazaGroup = new T.Group(); plazaGroup.name='landmark-plazas'
+  const placements = city==='sunset' ? plazaPlacements() : []
+  const plazaGroups = new Map()
+  let plazaPlaced = 0
+  if (placements.length) {
+    built.group.add(plazaGroup)
+    const medallion=(spec,r,mat,y)=>{
+      const m=mat.clone(); m.vertexColors=false
+      // Lift the sourced PBR tints so the medallion reads as paving
+      // inlay at night instead of a dark hole in the plaza.
+      if (m.color) m.color.multiplyScalar(1.9)
+      if (m.emissive&&m.map) { m.emissive.setRGB(1,1,1)
+        m.emissiveMap=m.map; m.emissiveIntensity=.32 }
+      if (m.map) { m.map=m.map.clone(); m.map.repeat.set(3,3)
+        m.map.wrapS=m.map.wrapT=T.RepeatWrapping; m.map.needsUpdate=true
+        if (m.emissiveMap) m.emissiveMap=m.map }
+      const mesh=new T.Mesh(new T.CircleGeometry(r,40),m)
+      mesh.rotation.x=-Math.PI/2
+      mesh.position.set(spec.doorX,y,spec.frontZ+9.5)
+      mesh.receiveShadow=true
+      return mesh
+    }
+    for (const spec of PLAZA_SPECS) {
+      const g=new T.Group(); g.name='plaza:'+spec.id
+      const r=spec.id==='flatiron'?5.5:7
+      g.add(medallion(spec,r,built.materials.brick,STREET_Y+.23))
+      g.add(medallion(spec,r*.66,built.materials.stone,STREET_Y+.245))
+      g.visible=false
+      plazaGroup.add(g); plazaGroups.set(spec.id,{group:g,spec,on:false})
+    }
+    for (const pl of placements) {
+      const [w,h,d]=pl.size
+      shapes.push({id:nextId++,x:pl.x,y:STREET_Y+.15+h/2,z:pl.z,w,h,d,
+        yaw:pl.yaw,vx:0,vy:0,vz:0,tag:'nyc-prop',grip:pl.kind==='scaffold',
+        roof:true,player:true})
+    }
+    loadNycProps().then(geos=>{
+      if (!geos) return
+      for (const pl of placements) {
+        const prop=makeNycProp(pl.kind)
+        if (!prop) continue
+        prop.position.set(pl.x,STREET_Y+.15,pl.z) // pavement level
+        prop.rotation.y=pl.yaw
+        plazaGroups.get(pl.plaza)?.group.add(prop)
+        plazaPlaced++
+      }
+      ctx?.freezeStatic?.(plazaGroup)
+    }).catch(()=>{})
+  }
   if (ctx && shapes.length) {
     const before = ctx.movers
+    // movers runs every physics tick: cache the neighbourhood list
+    // (built with a 60 m margin, rebuilt after 48 m of travel, so it
+    // is always a superset of the 420 m box) and reuse the output
+    // array -- geometry.update copies what it needs synchronously.
+    let near = shapes, anchorX = Infinity, anchorZ = Infinity
+    const out = []
     ctx.movers = (t, p) => {
-      const near = p
-        ? shapes.filter(s => Math.abs(s.x - p.x) < 420 && Math.abs(s.z - p.z) < 420)
-        : shapes
-      return [...(before ? before(t, p) : []), ...near]
+      if (!p) near = shapes
+      else if (Math.abs(p.x-anchorX) > 48 || Math.abs(p.z-anchorZ) > 48) {
+        anchorX = p.x; anchorZ = p.z
+        near = shapes.filter(sh => Math.abs(sh.x-p.x) < 480 &&
+          Math.abs(sh.z-p.z) < 480)
+      }
+      out.length = 0
+      if (before) for (const sh of before(t, p)) out.push(sh)
+      for (const sh of near) out.push(sh)
+      return out
     }
   }
 
@@ -765,6 +988,13 @@ export function createLandmarks(ctx, {motor} = {}) {
       built.materials.glow.color.setRGB(g, g, g)
     }
     if (!player) return
+    // Plaza dressing is street furniture: draw it inside 260 m.
+    for (const entry of plazaGroups.values()) {
+      const dist=Math.hypot(player.x-entry.spec.doorX,
+        player.z-entry.spec.frontZ)
+      const on=detailVisible(dist,260,entry.on)
+      if (on!==entry.on) { entry.on=on; entry.group.visible=on }
+    }
     for (const item of built.items) {
       const dist = Math.hypot(player.x - item.place.x, player.z - item.place.z)
       const on = detailVisible(dist, item.place.detail, item.detailOn)
@@ -779,8 +1009,11 @@ export function createLandmarks(ctx, {motor} = {}) {
 
   return {
     city, group:built.group, items:built.items, shapes, step,
+    plaza:{group:plazaGroup,placements,
+      get placed(){return plazaPlaced}},
     stats:{tris:built.tris, drawCalls:built.drawCalls,
-      colliders:shapes.length, landmarks:built.items.length},
+      colliders:shapes.length, landmarks:built.items.length,
+      plazaProps:placements.length},
   }
 }
 

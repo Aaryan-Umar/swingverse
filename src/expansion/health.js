@@ -31,6 +31,14 @@ export function createHealth() {
       if (hp <= 0) { hp = 0; dead = true }
       return dealt
     },
+    // Focus heal (combat.js): returns the HP actually restored, so
+    // the caller only spends focus when the heal lands.
+    heal(amount) {
+      if (dead || !(amount > 0)) return 0
+      const restored = Math.min(MAX_HEALTH-hp,amount)
+      hp += restored
+      return restored
+    },
     kill(kind = 'rotor') {
       if (dead) return 0
       const dealt = hp

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { swingPose } from './free-move.js'
+import { STRIDE_PRESETS, stridePose } from './stride-settings.js'
 
 // Procedural pose overlay for the free-movement layer, applied additively
 // on top of the movement/acrobat solvers so every suit shell sharing the
@@ -24,6 +25,7 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
   const axis = new T.Vector3()
   const swing = swingPose({mode:'ground'})
   let applied = false, lastFreeTick = -1, freeStale = 0, flipAge = Infinity
+  let stridePhase = 0, strideAmp = 0
   // Rotate one bone by `angle` about a character-space axis, composed in
   // world space against the pose the solvers just drew (parent world
   // matrices are from that pose; deltas are small enough that stale
@@ -46,7 +48,7 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
 
   // --- Mixamo clips (lazy chunk; procedural poses cover until loaded,
   // and remain the fallback for slots with no clip yet) ---
-  let clipBones = null, clipData = null
+  let clipBones = null, clipData = null, animSource = 'mixamo'
   const bindWorld = new Map(), bindPos = new Map()
   root.updateMatrixWorld(true)
   for (const b of bones) {
@@ -54,10 +56,13 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
     bindPos.set(b.name,b.getWorldPosition(new T.Vector3()))
   }
   function setClips(mod) {
+    // Both libraries bake to the same format (mixamo-bake.mjs /
+    // supavoxel-bake.mjs); only the export prefix differs.
+    const prefix = mod.MIXAMO_CLIPS ? 'MIXAMO' : 'SUPAVOXEL'
     clipData = {}
-    for (const [name,c] of Object.entries(mod.MIXAMO_CLIPS))
+    for (const [name,c] of Object.entries(mod[prefix+'_CLIPS']))
       clipData[name] = {...c,quat:decode(c.data),hip:decode(c.hip)}
-    const index = new Map(mod.MIXAMO_BONES.map((n,i) => [n,i]))
+    const index = new Map(mod[prefix+'_BONES'].map((n,i) => [n,i]))
     clipBones = []
     const entryByName = new Map()
     for (const bone of bones) {
@@ -88,14 +93,35 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
       if (child) to.copy(bindPos.get(child.bone.name))
       else to.copy(from).add(dir.set(0,-1,0))
       dir.copy(to).sub(from)
-      const mixDir = mod.MIXAMO_BIND_DIRS?.[entry.bone.name]
+      const mixDir = mod[prefix+'_BIND_DIRS']?.[entry.bone.name]
+      entry.align.identity()
       if (dir.lengthSq() > 1e-8 && mixDir)
         entry.align.setFromUnitVectors(dir.normalize(),
           new T.Vector3(...mixDir).normalize())
     }
   }
+  let mixamoMod = clipsOverride || null, supaMod = null
   if (clipsOverride) setClips(clipsOverride)
-  else import('./mixamo-clips.js').then(setClips).catch(() => {})
+  else import('./mixamo-clips.js').then(mod=>{ mixamoMod=mod; if(animSource!=='supavoxel') setClips(mod) }).catch(() => {})
+  // Dev anim lab (Dev Mode only, main.js): 'mixamo' current clips;
+  // 'supavoxel' the Mesh2Motion CC0 clips baked by
+  // scripts/supavoxel-bake.mjs (locomotion, combat and NPC variants),
+  // lazy-loaded on first selection; 'stride' Mixamo clips plus
+  // Stride-style shaping from stride-settings.js below.
+  function setSource(source) {
+    animSource = source
+    clip.name = null; clip.weight = 0
+    if (source === 'supavoxel') {
+      if (supaMod) setClips(supaMod)
+      else {
+        clipData = null // procedural poses cover until the chunk lands
+        import('./supavoxel-clips.js').then(mod => {
+          supaMod = mod
+          if (animSource === 'supavoxel') setClips(mod)
+        }).catch(() => {})
+      }
+    } else if (mixamoMod) setClips(mixamoMod)
+  }
   const clip = {name:null,time:0,weight:0,rate:1,leg:1,hipY:1}
   const want = {name:null,weight:0,rate:1,leg:1,hipY:1}
   const qA = new T.Quaternion(), qB = new T.Quaternion()
@@ -120,7 +146,19 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
     const set = (name,weight,rate=1,leg=1,hipY=1) => {
       if (clipData[name]) Object.assign(want,{name,weight,rate,leg,hipY})
     }
-    if (action.mode === 'swing' && action.anchor && clipData.swing)
+    // SupaVoxel combat clips are named after the attacks; the clip
+    // clock is the attack's own progress (applyClip), and the
+    // procedural combat pose below fades out under it.
+    if (animSource === 'supavoxel' && action.combat?.name &&
+        clipData[action.combat.name])
+      set(action.combat.name,.92,1,.85,.8)
+    else if (free?.slide > .35 && clipData.slide)
+      set('slide',free.slide*.9,1,.9,.85)
+    else if (action.move === 'wallrun' && clipData.wallrun)
+      set('wallrun',.85,Math.max(.7,Math.min(1.6,speed/9)),.8,.3)
+    else if (action.mode === 'wall' && free?.crawl && clipData.crawl)
+      set('crawl',.85,.8+speed*.2,.9,.4)
+    else if (action.mode === 'swing' && action.anchor && clipData.swing)
       set('swing',.42,1,.6,0)
     else if (action.mode === 'land' && clipData.land &&
         (free?.landRecover > .25 || (action.impact || 0) > 14))
@@ -177,7 +215,9 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
     if (!clip.name || clip.weight < .01) return
     const c = clipData[clip.name]
     if (!c) return
-    if (clip.name === 'swing') clip.time = action.catchAge || 0
+    if (animSource === 'supavoxel' && action.combat?.name === clip.name)
+      clip.time = (action.combat.u || 0)*c.dur
+    else if (clip.name === 'swing') clip.time = action.catchAge || 0
     else if (clip.name === 'flip') clip.time = flipAge*1.6
     else if (clip.name === 'land') clip.time = (action.age || 0)*1.1
     else if (clip.name === 'jump') clip.time = .35+(action.age || 0)*.95
@@ -446,6 +486,171 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
       turn('spine_02',X,-.09); both('upperleg',X,.1)
       both('foot',X,.3); turn('head',X,-.18)
     }
+    // Stride-style shaping (Dev anim lab; stride-settings.js, tuned
+    // ground/vault/climb presets over the Mixamo clips). Additive on
+    // top of the clip so footwork stays the clip's; the gait phase
+    // advances at the preset's cadence, handling sets how fast the
+    // shaping blends in and out.
+    if (animSource === 'stride') {
+      const vaulting = !!free?.vaulting
+      const climbing = action.mode === 'wall' && !vaulting
+      const grounded = loco && (action.mode==='ground'||action.mode==='land')
+      if (grounded || vaulting || climbing) {
+        const preset = vaulting ? STRIDE_PRESETS.vault
+          : climbing ? STRIDE_PRESETS.climb : STRIDE_PRESETS.ground
+        const probe = stridePose(preset,{speed:action.speed||0})
+        stridePhase += dt*probe.cadenceHz*Math.PI*2
+        const target = vaulting ? Math.sin(sat(free.vault)*Math.PI)
+          : climbing ? .8 : 1
+        strideAmp += (target-strideAmp)*
+          (1-Math.exp(-probe.blendRate*dt))
+        const turnIn = loco ? Math.max(-1,Math.min(1,
+          loco.dirAngle*loco.strafe+loco.strafeSide*loco.strafe*.6)) : 0
+        const p = stridePose(preset,{speed:action.speed||0,
+          turn:turnIn,phase:climbing ? free.climbPhase : stridePhase})
+        const w = strideAmp*(climbing ? 1-.6*clipOn('climb','climbup','hang')
+          : vaulting ? 1-.55*clipOn('vault') : 1)
+        if (w > .01) {
+          turn('spine_02',X,p.torsoLean*w)
+          turn('spine_01',X,p.torsoLean*.45*w)
+          turn('head',X,p.headPitch*w)
+          turn('spine_03',Z,p.bank*w); turn('hip',Z,(p.hipRoll+p.bank*.5)*w)
+          turn('hip',Y,p.hipYaw*w); turn('spine_03',Y,p.shoulderYaw*w)
+          const arm = Math.sin(p.armPhase)*p.armSwing*w
+          turn('upperarm_l',X,arm); turn('upperarm_r',X,-arm)
+          both('upperarm',Z,p.carriage*w,-p.carriage*w)
+          both('lowerarm',X,-p.elbowBend*w)
+          turn('lowerarm_l',Z,p.armFlop*w); turn('lowerarm_r',Z,-p.armFlop*w)
+          if (grounded) {
+            const leg = Math.sin(p.armPhase)*p.legSwing*.35*w
+            turn('upperleg_l',X,leg); turn('upperleg_r',X,-leg)
+            both('lowerleg',X,Math.max(0,Math.sin(p.armPhase-1.6))*
+              p.kneeLift*.3*w,Math.max(0,Math.sin(p.armPhase+Math.PI-1.6))*
+              p.kneeLift*.3*w)
+          }
+          if (hip) hip.position.y += p.hipBob*w
+        }
+      } else strideAmp += (0-strideAmp)*(1-Math.exp(-8*dt))
+    }
+    // Combat poses (expansion/combat.js): anticipation winds the
+    // shoulder/hip back, strike snaps through with torso rotation,
+    // recovery returns to guard. Same bones in FP and TP.
+    const cb = action.combat
+    if (cb?.name) {
+      // Under a SupaVoxel combat clip the procedural pose mostly
+      // fades out (a residue keeps the guard hand and weight shift).
+      const clipFade = animSource === 'supavoxel' && clip.name === cb.name
+        ? 1-.85*clip.weight : 1
+      const wind = cb.wind*clipFade, strike = cb.strike*clipFade
+      const side = cb.side || 1
+      const lead = side > 0 ? '_r' : '_l', off = side > 0 ? '_l' : '_r'
+      const punch = (arm,shoulder,elbow,twist) => {
+        turn('upperarm'+arm,X,shoulder); turn('lowerarm'+arm,X,elbow)
+        turn('spine_03',Y,twist); turn('spine_02',X,.10*strike)
+        turn('hip',Y,twist*.55); turn('spine_01',X,.12*strike-.05*wind)
+        turn('head',Y,-twist*.45)
+        if (hip) hip.position.y-=.045*wind+.02*strike
+      }
+      if (cb.name==='jab'||cb.name==='airJab')
+        punch('_r',-.55*wind-1.5*strike,-1.9*wind+.08*strike,-.18*wind-.34*strike)
+      else if (cb.name==='cross'||cb.name==='airCross')
+        punch('_l',-.5*wind-1.55*strike,-1.85*wind+.05*strike,.22*wind+.48*strike)
+      else if (cb.name==='counter') {
+        // Spinning backfist: coil the whole torso, then unwind
+        // through the strike with the arm extended wide.
+        turn('spine_03',Y,1.05*wind-1.15*strike); turn('hip',Y,.55*wind-.6*strike)
+        turn('upperarm_r',X,-.9*strike); turn('upperarm_r',Z,-1.25*wind+.35*strike)
+        turn('lowerarm_r',X,-1.6*wind-.12*strike)
+        turn('head',Y,-.7*wind+.55*strike); turn('spine_02',X,.14*strike)
+        if (hip) hip.position.y-=.07*wind
+      } else if (cb.name==='sweep') {
+        // Low scythe: hips drop, lead leg sweeps wide, one hand
+        // plants toward the ground, torso counter-rotates.
+        if (hip) hip.position.y-=.3*Math.max(wind,strike)
+        turn('upperleg_r',X,-.55*wind-1.05*strike); turn('upperleg_r',Z,-.4*wind-1.35*strike)
+        turn('lowerleg_r',X,1.35*wind+.1*strike)
+        turn('upperleg_l',X,-.75*Math.max(wind,strike)); turn('lowerleg_l',X,1.5*Math.max(wind,strike))
+        turn('spine_03',Y,.6*wind-.95*strike); turn('spine_02',X,.38*strike)
+        turn('upperarm_l',X,-1.15*strike); turn('upperarm_r',X,.8*strike)
+        turn('head',X,-.25*strike)
+      }
+      else if (cb.name==='hook') {
+        turn('upperarm_l',X,-.6*wind-1.25*strike); turn('upperarm_l',Z,.85*wind-.55*strike)
+        turn('lowerarm_l',X,-1.95*wind-1.15*strike)
+        turn('spine_03',Y,.55*wind-.62*strike); turn('hip',Y,.3*wind-.4*strike)
+      } else if (cb.name==='launcher'||cb.name==='finisher') {
+        const w = cb.name==='finisher' ? 1.25 : 1
+        turn('upperarm_r',X,.75*wind-2.25*strike*w); turn('lowerarm_r',X,-.7*wind-.15*strike)
+        turn('spine_02',X,.32*wind-.22*strike); turn('spine_03',Y,-.3*wind-.25*strike)
+        both('upperleg',X,-.45*wind); both('lowerleg',X,.7*wind)
+        if (hip) hip.position.y -= .16*wind
+      } else if (cb.name==='roundhouse'||cb.name==='airKick') {
+        turn('upperleg_r',X,-.5*wind-1.65*strike); turn('upperleg_r',Z,-.35*wind-1.05*strike)
+        turn('lowerleg_r',X,1.5*wind+.12*strike)
+        turn('spine_03',Y,.5*wind-.85*strike); turn('hip',Y,.35*wind-.65*strike)
+        turn('upperarm_l',X,-.8*strike); turn('upperarm_r',X,.7*strike)
+        turn('spine_02',Z,.28*strike)
+      } else if (cb.name==='flyingKick'||cb.name==='diveKick') {
+        turn('upperleg_r',X,-1.72*strike); turn('lowerleg_r',X,.06*strike)
+        turn('upperleg_l',X,.55*strike); turn('lowerleg_l',X,1.15*strike)
+        turn('spine_02',X,-.18*strike); both('upperarm',X,.75*strike)
+        turn('head',X,-.22*strike)
+      } else if (cb.name==='groundPound') {
+        both('upperarm',X,-2.4*wind+.9*strike); both('lowerarm',X,-.4*wind)
+        turn('spine_02',X,-.25*wind+.55*strike); both('upperleg',X,-.8*wind-.3*strike)
+        both('lowerleg',X,1.2*wind+.4*strike); turn('head',X,.3*strike)
+      } else if (cb.name==='heal') {
+        // Focus heal: both hands press to the chest, head bows --
+        // readable in FP (hands in frame) and TP alike.
+        both('upperarm',X,-.95*strike); both('lowerarm',X,-2.15*strike)
+        turn('spine_02',X,.22*strike); turn('head',X,.34*strike)
+        if (hip) hip.position.y-=.05*strike
+      } else if (cb.name==='airSpin') {
+        // 360 spin: arms wide, torso unwinds through the strike.
+        turn('spine_03',Y,1.2*wind-1.5*strike); turn('hip',Y,.6*wind-.8*strike)
+        both('upperarm',Z,1.15*Math.max(wind,strike),-1.15*Math.max(wind,strike))
+        both('upperarm',X,-.5*strike); both('lowerarm',X,-.25*strike)
+        turn('upperleg_r',X,-.9*strike); turn('lowerleg_r',X,.9*strike)
+        turn('head',Y,-.8*wind+1*strike)
+      } else if (cb.name==='airUpper') {
+        turn('upperarm_r',X,.9*wind-2.6*strike); turn('lowerarm_r',X,-.8*wind-.1*strike)
+        turn('spine_02',X,.4*wind-.35*strike); turn('head',X,-.3*strike)
+        both('upperleg',X,-.6*wind+.35*strike); both('lowerleg',X,.9*wind)
+        if (hip) hip.position.y-=.14*wind
+      } else if (cb.name==='meteor'||cb.name==='ceilingDrop') {
+        // Head-first spike: arms swept back in the fall, slam down.
+        both('upperarm',X,1.15*wind+.9*strike); both('lowerarm',X,-.3*wind)
+        turn('spine_02',X,-.3*wind+.6*strike); turn('head',X,.35*strike)
+        turn('upperleg_r',X,-1.5*strike); turn('lowerleg_r',X,.08*strike)
+        turn('upperleg_l',X,.5*strike); turn('lowerleg_l',X,1.2*strike)
+      } else if (cb.name==='wallKick') {
+        // One hand stays on the wall, the far leg kicks out.
+        turn('upperarm_l',X,-1.7*Math.max(wind,strike))
+        turn('upperarm_r',X,.7*strike)
+        turn('upperleg_r',X,-.7*wind-1.75*strike); turn('lowerleg_r',X,1.5*wind+.05*strike)
+        turn('spine_03',Y,.5*wind-.7*strike); turn('hip',Y,.3*wind-.45*strike)
+      } else if (cb.name==='propThrow'||cb.name==='enemyThrow') {
+        // Both hands overhead on the windup, hurl forward.
+        both('upperarm',X,-2.75*wind-.7*strike); both('lowerarm',X,-.55*wind-.15*strike)
+        turn('spine_02',X,-.3*wind+.42*strike); turn('head',X,-.2*wind+.15*strike)
+        both('upperleg',X,-.4*wind,.25*wind); both('lowerleg',X,.6*wind)
+        if (hip) hip.position.y-=.1*wind+.03*strike
+      } else if (cb.name==='impactWeb'||cb.name==='tripWeb') {
+        turn('upperarm_r',X,-1.58*strike); turn('lowerarm_r',X,-.05*strike)
+        turn('upperarm_l',X,-1.2*strike); turn('lowerarm_l',X,-.2*strike)
+        turn('spine_03',Y,-.3*strike)
+        if (cb.name==='tripWeb'&&hip) hip.position.y-=.22*Math.max(wind,strike)
+      } else if (cb.name==='webStrike'||cb.name==='webShot'||cb.name==='webYank') {
+        turn('upperarm_r',X,-1.58*strike); turn('lowerarm_r',X,-.05*strike)
+        turn('upperarm_l',X,.55*strike); turn('lowerarm_l',X,-.7*strike)
+        turn('spine_03',Y,-.38*strike); both('upperleg',X,-.35*strike,.3*strike)
+      }
+      // Guard hand stays up through every strike.
+      if (!['roundhouse','airKick','flyingKick','diveKick','sweep','counter','heal','airSpin','wallKick','propThrow','enemyThrow','impactWeb','tripWeb','meteor','ceilingDrop'].includes(cb.name)) {
+        turn('upperarm'+off,X,-.62*Math.max(wind,strike))
+        turn('lowerarm'+off,X,-1.8*Math.max(wind,strike))
+      }
+    }
     // Swim breathing/head lift over the existing stroke.
     if (action.mode === 'swim' && free) {
       const bob = Math.sin(free.swimPhase*2)
@@ -454,5 +659,5 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
     }
     return applied
   }
-  return {apply}
+  return {apply,setSource,get source(){return animSource}}
 }

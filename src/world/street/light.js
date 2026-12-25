@@ -131,6 +131,14 @@ const vertexShader=`
     // keeps the old permanent-dusk lamps at full strength.
     float lampAmt=mix(1.,clamp(day.y*1.2,0.,1.),real);
     if(style==0. || style==3. || style==8. || style==9.) power*=lampAmt;
+    // Daylight: headlight/taillight pools on the asphalt and shop/
+    // signal spill all but vanish (the sun outshines them), while
+    // the lenses themselves stay on as daytime running lights and
+    // brake lights. Without this every car dragged a bright pool
+    // down a sunlit street at noon.
+    if(style==2. || style==6. || style==7.)
+      power*=mix(.06,1.,lampAmt);
+    if(style==1.) power*=mix(lamp.y>0. ? .38 : .62,1.,lampAmt);
     radiance=rgb*power*(.49+.51*fade)*fade*(1.+.51*night);
     street=world.xz;
     uvLamp=corner;

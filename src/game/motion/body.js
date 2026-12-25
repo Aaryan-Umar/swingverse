@@ -58,6 +58,13 @@ export function body(geo,waterAt=null,leaving=null,pond=null) {
   // the body up over the descending stair.
   const streetSlab = s => !s.slope && s.maxY > STREET-.12 && s.maxY < STREET+.4 && s.minY < STREET+.12
   const inShaft = (x,z) => shaftAt({x,y:STREET-1,z})
+  // Legitimately below the street: in an entrance shaft, or already
+  // well under it inside the subway volume. The volume alone must
+  // not exempt the street clamp — it spans the whole line, so a
+  // fall onto a road above the tunnel (no pavement slab there)
+  // would drop straight through the street into the void.
+  const underStreet = p => shaftAt(p) ||
+    (p.y < STREET-1.2 && undergroundAt(p))
 
   function below(x,y,z,drop=Infinity,r=R) {
     const shaft = inShaft(x,z)
@@ -84,6 +91,7 @@ export function body(geo,waterAt=null,leaving=null,pond=null) {
   // Most frames only need a single sweep. These corrections cover initial
   // placements, the seams of merged roofs and traffic squeezing past a wall.
   function separate(p) {
+    const y0 = p.y
     let moved
     for (let i=0; i<6; ++i) {
       moved = false
@@ -105,7 +113,11 @@ export function body(geo,waterAt=null,leaving=null,pond=null) {
       }
       if (!moved) break
     }
-    if (p.y < STREET && !waterAt?.(p.x,p.z) && !undergroundAt(p)) p.y = STREET
+    // A push out of a solid must not shove the body through the
+    // street into the subway volume: only a body that started the
+    // correction already well below street may stay below it.
+    if (p.y < STREET && !waterAt?.(p.x,p.z) &&
+        !(y0 < STREET-1.2 ? underStreet(p) : shaftAt(p))) p.y = STREET
     return !moved || clear(p.x,p.y,p.z)
   }
 
@@ -337,7 +349,8 @@ export function body(geo,waterAt=null,leaving=null,pond=null) {
         if (!side || side.speed < speed) side = {s:shape,nx,nz,speed}
       }
     }
-    if (p.y <= STREET && !waterAt?.(p.x,p.z) && !undergroundAt(p)) {
+    if (p.y <= STREET && !waterAt?.(p.x,p.z) &&
+        !(y < STREET-1.2 ? underStreet(p) : shaftAt(p))) {
       impact = Math.max(impact,-v.y)
       floor = true
       p.y = STREET
@@ -590,7 +603,7 @@ export function body(geo,waterAt=null,leaving=null,pond=null) {
   // Where nothing else holds the body up, it stands on the street, except
   // over water. The street is no solid of the city's: the view keeps above it.
   const street = (x,z) => waterAt?.(x,z) ||
-    undergroundAt({x,y:STREET-1,z}) ? -Infinity : STREET
+    shaftAt({x,y:STREET-1,z}) ? -Infinity : STREET
 
   return {reset,move,below,clear,stackTop,separate,touchdown,hurdle,dismount,street}
 }

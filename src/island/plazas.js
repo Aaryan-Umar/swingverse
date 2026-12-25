@@ -9,17 +9,24 @@ import {Footprints} from './dress/common.js'
 import {STREET as WAY,widthOf,onOtherStreet} from './dress/streets.js'
 import {contains} from './park/shapes.js'
 import {inPlaza} from './dress/plaza.js'
+import {overCarriageway} from './road/posts.js'
 
-// As the pavement round every footprint (build.js), a hair below it so
-// the two never fight where they meet.
+// The same stone as the pavement round every footprint (build.js),
+// raised a kerb's step over the road sheet where the strip is trimmed
+// clear of carriageways (below).
 export const PAVING = {color:[.52,.48,.53],kind:'stone',ao:.95}
 const KERB = {color:[.62,.58,.6],kind:'stone',ao:.9}
 const STEP = 3, REACH = 45, RISE = .1
 
 // The paved strips of the tile's own streets that keep their width:
 // [{x0,z0,x1,z1,nx,nz,from,to}] per step along a side, from the kerb
-// (from, metres off the centreline) to the fronts or the open ground's end.
-export function lotStrips(t) {
+// (from, metres off the centreline) to the fronts or the open ground's
+// end. plan, when given, is the island's street plan: the strip is
+// trimmed against its carriageways as drawn, not only the tile's own
+// streets at its corners — a strip read at its middle crossed alleys
+// and off-grid streets the tile list does not carry as streets, and
+// its raised paving lay over their asphalt and crosswalks.
+export function lotStrips(t,plan = null) {
   const out = []
   const streets = (t.streets ?? []).filter(s => s.kind === WAY && s.lot && s.own !== false)
   if (!streets.length) return out
@@ -62,6 +69,20 @@ export function lotStrips(t) {
           if (cornerAt(base+.5)) continue
           while (to > base+.5 && cornerAt(to)) to -= 1
           if (to-base < .5) continue
+          // The whole rectangle against the plan's carriageways, read
+          // outward from the kerb: the first offset that stands in a
+          // roadway ends the strip, however clear the ground beyond it.
+          if (plan) {
+            const overAt = o => [0,.125,.25,.375,.5,.625,.75,.875,1].some(f => {
+              const t = a+(b-a)*f
+              return overCarriageway(plan,ax+ux*t+nx*o,az+uz*t+nz*o) > 0
+            })
+            // The kerb stone's own face (at from) as well as the paving.
+            if (overAt(base)) continue
+            for (let o = base+.5; o <= to; o += .5)
+              if (overAt(o)) { to = o-.5; break }
+            if (to-base < .5) continue
+          }
           out.push({x0:ax+ux*a,z0:az+uz*a,x1:ax+ux*b,z1:az+uz*b,nx,nz,from:base,to})
         }
       }

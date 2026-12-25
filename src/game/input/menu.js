@@ -70,6 +70,8 @@ export const SETTINGS = [
   {do:'toggleDevMode', name:'Dev mode', label:'Dev mode, show test suit variants A to Q, freeze capture and expressive lenses', show:onOff('devMode','code','code')},
   {do:'copyFreezeReport', name:'Freeze log', label:'Copy freeze report', onlyDev:true, choice:true,
     show:s=>({value:s.freezeCopied?'Copied ✓':s.freezeHitches?`${s.freezeHitches} · copy`:'Copy report',icon:'code'})},
+  {do:'cycleAnimLab', name:'Anim lab', label:'Animation lab, compare Mixamo, SupaVoxel and Stride', onlyDev:true, choice:true,
+    show:s=>({value:{mixamo:'Mixamo',supavoxel:'SupaVoxel',stride:'Stride'}[s.animLab||'mixamo'],icon:'code'})},
   {do:'toggleMusic', name:'Radio', label:'Radio', show:onOff('music','radio','quiet')}
 ]
 

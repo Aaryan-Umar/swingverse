@@ -5,6 +5,9 @@ import {MeshoptDecoder} from 'meshoptimizer/decoder'
 import {classifyGroundShape, STREET_Y, SIDEWALK_Y} from './streetlife.js'
 import {makeFigure, poseFigure} from './npc-figure.js'
 import {setUndergroundZones} from './subway-zones.js'
+import {bytesFromBase64,warmGeometry} from '../load.js'
+import {warmPrograms,warmTextures} from '../perf.js'
+import {rigLight} from '../render/light-rig.js'
 
 // Explorable underground: three subway stations joined by walkable /
 // swingable tunnels, with mezzanines, turnstiles, passing trains,
@@ -514,11 +517,11 @@ function mat(color,roughness=.72,metalness=0,emissive=0) {
 // columns, wood and tactile paving. Tints pull everything down
 // from showroom white: a century of brake dust is the look.
 const SURFACES = {
-  tile:{tex:'megaTileLight',color:0x8f8c84,tint:0xbcbeb4,roughness:.42,scale:1.9,env:.3},
-  tileDark:{tex:'megaTile',color:0x4c463e,tint:0xa39a8c,roughness:.5,scale:1.9,env:.24},
-  floorPattern:{tex:'floorPattern',color:0x525558,tint:0x62666a,roughness:.4,scale:4.6,env:.38},
-  floorTiles:{tex:'megaConcrete',color:0x716b61,tint:0x8f887c,roughness:.68,scale:3.2,env:.14},
-  concrete:{tex:'megaConcrete',color:0x8b857a,tint:0xb0aa9e,roughness:.9,scale:2.6,env:.08},
+  tile:{tex:'megaTileLight',color:0x8f8c84,tint:0x979a90,roughness:.32,scale:1.55,env:.42},
+  tileDark:{tex:'megaTile',color:0x4c463e,tint:0x8f8678,roughness:.44,scale:1.55,env:.32},
+  floorPattern:{tex:'floorPattern',color:0x525558,tint:0x585c60,roughness:.34,scale:4.6,env:.45},
+  floorTiles:{tex:'megaConcrete',color:0x716b61,tint:0x6f695e,roughness:.5,scale:2.3,env:.22},
+  concrete:{tex:'megaConcrete',color:0x8b857a,tint:0x9d978b,roughness:.86,scale:2.2,env:.12},
   concreteDark:{tex:'megaConcrete',color:0x45423d,tint:0x65625c,roughness:.94,scale:1.5,env:.05},
   ballast:{tex:'megaAsphalt',color:0x2e2c2a,tint:0x555250,roughness:.97,scale:2.2,env:.03},
   asphalt:{tex:'megaAsphalt',color:0x3a3a3c,tint:0x77787a,roughness:.92,scale:2.6,env:.05},
@@ -542,14 +545,53 @@ const unitSphere = new T.SphereGeometry(1,12,9)
 // NYC wayfinding: black enamel, white Helvetica-bold, a thin rule
 // under the first line, route bullet where the line is named. Ads
 // pass their own bg/accent and keep the poster look.
-function signTexture(lines,{bg='#0a0a0c',fg='#f5f7fa',accent='#2fbf71',w=1024,h=256}={}) {
+function signTexture(lines,{bg='#0a0a0c',fg='#f5f7fa',accent='#1f9d55',w=1024,h=256}={}) {
   if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
   canvas.width = w; canvas.height = h
   const g = canvas.getContext('2d')
-  g.fillStyle = bg; g.fillRect(0,0,w,h)
   const poster = bg !== '#0a0a0c'
-  if (poster) { g.fillStyle = accent; g.fillRect(0,0,w,Math.round(h*.1)) }
+  // Enamel/poster surface: vertical sheen gradient, not flat fill.
+  const bgGrad = g.createLinearGradient(0,0,0,h)
+  bgGrad.addColorStop(0,bg); bgGrad.addColorStop(.5,poster?bg:'#17181c')
+  bgGrad.addColorStop(1,bg)
+  g.fillStyle = bgGrad; g.fillRect(0,0,w,h)
+  if (poster) {
+    g.fillStyle = accent; g.fillRect(0,0,w,Math.round(h*.1))
+    // Poster artwork: sun disc + skyline silhouette along the foot.
+    g.fillStyle = 'rgba(255,236,190,.85)'
+    g.beginPath(); g.arc(w*.82,h*.34,h*.17,0,7); g.fill()
+    g.fillStyle = 'rgba(8,10,16,.55)'
+    let px = 0, pseed = w + h
+    const prnd = () => (pseed = (pseed*16807)%2147483647)/2147483647
+    while (px < w) {
+      const bw = 26+prnd()*70, bh = h*(.10+prnd()*.22)
+      g.fillRect(px,h-bh,bw,bh)
+      g.fillStyle = 'rgba(255,230,170,.8)'
+      for (let wy=h-bh+8; wy<h-8; wy+=13)
+        for (let wx=px+6; wx<px+bw-6; wx+=13)
+          if (prnd()<.5) g.fillRect(wx,wy,5,7)
+      g.fillStyle = 'rgba(8,10,16,.55)'
+      px += bw+4
+    }
+  } else {
+    // Enamel border + corner screws + scuffs.
+    g.strokeStyle = 'rgba(245,247,250,.28)'; g.lineWidth = 3
+    g.strokeRect(7,7,w-14,h-14)
+    g.fillStyle = 'rgba(200,205,212,.8)'
+    for (const [sx,sy] of [[22,22],[w-22,22],[22,h-22],[w-22,h-22]]) {
+      g.beginPath(); g.arc(sx,sy,6,0,7); g.fill()
+      g.strokeStyle = 'rgba(20,22,26,.8)'; g.lineWidth = 2
+      g.beginPath(); g.moveTo(sx-4,sy); g.lineTo(sx+4,sy); g.stroke()
+    }
+    let sseed = 4242
+    const srnd = () => (sseed = (sseed*16807)%2147483647)/2147483647
+    g.strokeStyle = 'rgba(245,247,250,.07)'; g.lineWidth = 2
+    for (let i=0;i<26;i++) {
+      const x=srnd()*w, y=srnd()*h
+      g.beginPath(); g.moveTo(x,y); g.lineTo(x+30+srnd()*90,y+(srnd()-.5)*14); g.stroke()
+    }
+  }
   g.fillStyle = fg; g.textBaseline = 'middle'
   let size = lines.length > 1 ? h*.32 : h*.46
   const setFont = () =>
@@ -639,9 +681,19 @@ function mapTexture() {
   canvas.width = 1024; canvas.height = 512
   const g = canvas.getContext('2d')
   g.fillStyle = '#d9d6cc'; g.fillRect(0,0,1024,512)
+  // Geography under the line: river, street grid, park blocks.
+  g.fillStyle = '#a8c4d4'
+  g.beginPath(); g.moveTo(0,430)
+  g.bezierCurveTo(300,390,650,470,1024,415); g.lineTo(1024,512); g.lineTo(0,512); g.fill()
+  g.strokeStyle = 'rgba(120,125,130,.35)'; g.lineWidth = 5
+  for (let x=40;x<1024;x+=72) { g.beginPath(); g.moveTo(x,0); g.lineTo(x-30,512); g.stroke() }
+  for (let y=36;y<512;y+=58) { g.beginPath(); g.moveTo(0,y); g.lineTo(1024,y+14); g.stroke() }
+  g.fillStyle = 'rgba(120,160,110,.55)'
+  g.fillRect(120,180,150,84); g.fillRect(700,150,190,96); g.fillRect(430,350,120,64)
+  g.strokeStyle = '#101820'; g.lineWidth = 10; g.strokeRect(5,5,1014,502)
   g.fillStyle = '#101820'; g.font = '800 54px system-ui,sans-serif'
   g.textAlign = 'left'; g.fillText('K LINE',48,78)
-  g.strokeStyle = '#2fbf71'; g.lineWidth = 16; g.beginPath()
+  g.strokeStyle = '#1f9d55'; g.lineWidth = 16; g.beginPath()
   g.moveTo(90,300); g.lineTo(934,300); g.stroke()
   g.textAlign = 'center'
   STATION_NAMES.forEach((name,i) => {
@@ -686,12 +738,15 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
   }
   const net = chooseNetwork(sample,summit)
   await tick('subway:network')
+  // Shaft zones match the railed opening (2.9 m wide, inset length),
+  // not the wider flight below: a wider zone makes the pavement
+  // beside the entrance give way underfoot (QA pit probe).
   setUndergroundZones([
     {x:net.x,z:net.z,yaw:net.yaw,hu:LINE_END+24,hv:46,y0:-34,y1:STREET_Y+2},
-    ...STATION_U.map(u => { const p = localToWorld(net,u,34.8)
-      return {x:p.x,z:p.z,yaw:net.yaw,hu:3.4,hv:5.8,y0:-34,y1:STREET_Y+2,kind:'shaft'} }),
-    ...EMERGENCY_U.map(u => { const p = localToWorld(net,u,29)
-      return {x:p.x,z:p.z,yaw:net.yaw,hu:3.0,hv:5.6,y0:-34,y1:STREET_Y+2,kind:'shaft'} })
+    ...STATION_U.map(u => { const p = localToWorld(net,u,36.85)
+      return {x:p.x,z:p.z,yaw:net.yaw,hu:1.6,hv:3.65,y0:-34,y1:STREET_Y+2,kind:'shaft'} }),
+    ...EMERGENCY_U.map(u => { const p = localToWorld(net,u,30.9)
+      return {x:p.x,z:p.z,yaw:net.yaw,hu:1.6,hv:3.6,y0:-34,y1:STREET_Y+2,kind:'shaft'} })
   ])
 
   const root = new T.Group()
@@ -797,7 +852,8 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
   // always visible and assigned to the nearest places each step,
   // intensity-only. Count never changes after creation.
   const lightPool = Array.from({length:10},() => {
-    const light = new T.PointLight(0xffe6c0,0,50,1.6)
+    const light = rigLight(ctx,'point',()=>new T.PointLight(),l=>{
+      l.color.set(0xffe6c0); l.intensity=0; l.distance=50; l.decay=1.6 })
     root.add(light); return light
   })
   const addLight = (seg,u,y,v,{color=0xffe6c0,intensity=60,dist=50,decay=1.6}={}) => {
@@ -952,7 +1008,7 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
       box(g,su,PLATFORM_Y+.62,side*10.17,L,1.24,.07,0,{surface:'tileDark'})
       box(g,su,PLATFORM_Y+1.27,side*10.15,L,.07,.1,0x24513c,{rough:.5,metal:.3})
       box(g,su,CEILING_Y-.28,side*10.16,L,.34,.07,0x1c1a17,{rough:.95})
-      box(g,su,CEILING_Y-.72,side*10.15,L,.5,.08,0x1e7a4d,{emissive:0x0d4d2e,rough:.5})
+      box(g,su,CEILING_Y-.72,side*10.15,L,.5,.08,0x1a5c3a,{rough:.38,metal:.12})
       for (let du=-42;du<=42;du+=12)
         box(g,su+du,(PLATFORM_Y+CEILING_Y)/2,side*10.14,.85,CEILING_Y-PLATFORM_Y,.09,0,
           {surface:'tileDark'})
@@ -1824,8 +1880,10 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
   let trainInstances = null
   const doorOpen = {1:0,'-1':0}
   const trainLights = trains.map(train => {
-    const spot = new T.SpotLight(0xfff2cf,0,95,.46,.65,1.4)
-    const glow = new T.PointLight(0xffe9c4,0,42,1.55)
+    const spot = rigLight(ctx,'spot',()=>new T.SpotLight(),l=>{
+      l.color.set(0xfff2cf); l.intensity=0; l.distance=95; l.angle=.46; l.penumbra=.65; l.decay=1.4 })
+    const glow = rigLight(ctx,'point',()=>new T.PointLight(),l=>{
+      l.color.set(0xffe9c4); l.intensity=0; l.distance=42; l.decay=1.55 })
     root.add(spot,spot.target,glow)
     return {spot,glow}
   })
@@ -1858,6 +1916,33 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     new T.Matrix4().compose(new T.Vector3(u,y,v),
       new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),ry),
       new T.Vector3(s,sy??s,s))
+  // Warm a lazy group's programs, textures and geometry buffers
+  // before it is first drawn. Entering an entrance used to pay all
+  // three inside one frame: the underground groups flip visible
+  // together, so every sourced material compiled, every texture
+  // uploaded and every buffer sent to the card at the stairwell --
+  // the lag Nathan felt. compileAsync only traverses visible
+  // objects, so programs are warmed through a probe scene holding
+  // one tiny mesh per unique material (instanced where the real
+  // mesh is, so the program key matches), compiled against the
+  // page scene's lights; textures and geometry go up in idle
+  // slices (perf.js/load.js). Nothing is shown by warming.
+  async function warmGroup(group,key) {
+    if (!ctx.renderer || !ctx.camera) return
+    const seen = new Map()
+    group.traverse(o => {
+      if (!o.isMesh) return
+      for (const m of [o.material].flat())
+        if (m) seen.set(m.uuid+(o.isInstancedMesh?':i':''),[m,!!o.isInstancedMesh])
+    })
+    const probe = new T.Scene(), box = new T.BoxGeometry(.01,.01,.01)
+    for (const [m,instanced] of seen.values())
+      probe.add(instanced ? new T.InstancedMesh(box,m,1) : new T.Mesh(box,m))
+    await warmPrograms(ctx.renderer,probe,ctx.camera,ctx.scene)
+    await warmTextures(ctx.renderer,group,key+':tex')
+    await warmGeometry(ctx.renderer,group,key+':geo')
+    box.dispose()
+  }
   async function applyTextures(tex) {
     const loader = new T.TextureLoader()
     const load = async (url,srgb) => {
@@ -1872,7 +1957,7 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
       const m = surfMats[name]
       if (maps.base) m.map = await load(maps.base,true)
       if (maps.normal) { m.normalMap = await load(maps.normal,false)
-        m.normalScale.setScalar(.45) }
+        m.normalScale.setScalar(name.startsWith('tile') ? .7 : .5) }
       if (maps.rough && !def.noRoughMap) m.roughnessMap = await load(maps.rough,false)
       m.color.setHex(def.tint)
       m.needsUpdate = true
@@ -1894,24 +1979,24 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
         m.envMapIntensity = .45
         const capMetal = cap => { m.metalness = Math.min(m.metalness,cap) }
         if (/exterior_panels|ext_parts|exterior_trims|metal_02|trim_01|hardware/.test(name)) {
-          capMetal(.42); m.roughness = Math.min(1,m.roughness*.85+.1)
-          m.envMapIntensity = .55
-          m.color.setRGB(.7,.74,.8)
+          capMetal(.42); m.roughness = Math.min(1,m.roughness*.8+.08)
+          m.envMapIntensity = .8
+          m.color.setRGB(.60,.66,.74)
         } else if (/glass/.test(name)) {
           // Clear enough to see the platform/tunnel from inside the
           // detailed car (and its benches from the platform).
-          m.opacity = .48; m.roughness = .08; m.metalness = .05
+          m.opacity = .42; m.roughness = .07; m.metalness = .05
           m.color.setRGB(.42,.55,.66); m.envMapIntensity = 1.1
         } else if (/bogie|underbody|metal_dull/.test(name)) {
           capMetal(.3); m.color.setRGB(1.25,1.25,1.28); m.envMapIntensity = .5
         } else if (/chair|plastic|wall_01|wallplastic|floor_01|ceilingpanel|woodenpanel|metalpole/.test(name)) {
           capMetal(.06); m.envMapIntensity = .32
         } else if (/overheadlight|headlights/.test(name)) {
-          m.emissiveIntensity = .9
+          m.emissiveIntensity = .78
         } else if (/marquee/.test(name)) {
           m.emissive = new T.Color(0xff7722); m.emissiveIntensity = 1.5
         } else if (/ads_01a/.test(name)) {
-          capMetal(.05); m.emissiveIntensity = .5
+          capMetal(.05); m.emissiveIntensity = .36
         } else if (/TUN_panel/.test(name)) {
           // Corrosed lining: brown-grey rust, not signal red.
           m.color.setRGB(.075,.19,.36); m.roughness = .93
@@ -1949,11 +2034,14 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
         } else if (/^TI_(walls|bench)$/.test(name)) {
           // Sketchfab benches/walls atlases: painted surfaces, not
           // the full-metal MR the atlas metallic channel claims.
+          // Slight warm multiply pulls the saturated teal bench
+          // toward worn painted fibreglass.
           capMetal(.22); m.envMapIntensity = .38
+          m.color.setRGB(1.02,.94,.90)
         } else if (/^TI_metal$/.test(name)) {
           capMetal(.55); m.envMapIntensity = .8
         } else if (/^TI_lights$/.test(name)) {
-          m.emissiveIntensity = 1.25
+          m.emissiveIntensity = 1.02
         } else if (/^TI_billboard$/.test(name)) {
           m.emissiveIntensity = .38; capMetal(.05)
         } else if (/^TI_floor$/.test(name)) {
@@ -1982,17 +2070,20 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     assetPromise = import('./subway-assets.js').then(async mod => {
       await applyTextures(mod.SUBWAY_TEX)
       const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
-      const parse = async b64 => {
-        const bin = atob(b64), bytes = new Uint8Array(bin.length)
-        for (let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i)
+      // Sliced base64 decode (load.js) and one GLB at a time: six
+      // synchronous atob+charCodeAt runs back to back, then six
+      // parses fighting, was a main-thread block measured in
+      // hundreds of milliseconds on the approach to an entrance.
+      const parse = async (b64,name) => {
+        const bytes = await bytesFromBase64(b64,'subway:'+name)
         return (await loader.parseAsync(bytes.buffer,'')).scene
       }
-      const [trainScene,propsScene,tunnelScene,stationScene,
-        gatesScene,entranceScene] =
-        await Promise.all([parse(mod.SUBWAY_GLB.train),
-          parse(mod.SUBWAY_GLB.props),parse(mod.SUBWAY_GLB.tunnel),
-          parse(mod.SUBWAY_GLB.station),parse(mod.SUBWAY_GLB.gates),
-          parse(mod.SUBWAY_GLB.entrance)])
+      const trainScene = await parse(mod.SUBWAY_GLB.train,'train')
+      const propsScene = await parse(mod.SUBWAY_GLB.props,'props')
+      const tunnelScene = await parse(mod.SUBWAY_GLB.tunnel,'tunnel')
+      const stationScene = await parse(mod.SUBWAY_GLB.station,'station')
+      const gatesScene = await parse(mod.SUBWAY_GLB.gates,'gates')
+      const entranceScene = await parse(mod.SUBWAY_GLB.entrance,'entrance')
       const partScenes = [propsScene,stationScene,gatesScene,entranceScene]
       for (const scene of [trainScene,tunnelScene,...partScenes])
         gradeMaterials(scene)
@@ -2017,6 +2108,7 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
       // Props + station parts, instanced per kind and split into
       // zones along the line, so one station's columns/validators
       // (~232k tris whole-line) do not submit from the other end.
+      const pendingShow = []
       const zoneUs = entrancesLocal().map(e => e.u)
       const zoneOf = u => zoneUs.reduce((best,z) =>
         Math.abs(u-z) < Math.abs(u-best) ? z : best,zoneUs[0])
@@ -2034,7 +2126,13 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
           // Group-pinned placements (surface entrances) instance
           // into their kiosk group so surface culling applies.
           if (p.group) {
-            addInstances(templates,[placementMatrix(p)],p.group)
+            // Surface entrance dressing: held invisible until the
+            // warm below has compiled/uploaded it, so its first
+            // drawn frame is not the frame it appears in.
+            for (const m of addInstances(templates,
+              [placementMatrix(p)],p.group)) {
+              m.visible = false; pendingShow.push(m)
+            }
             continue
           }
           const z = zoneOf(p.u)
@@ -2066,9 +2164,14 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
             new T.Vector3(1,1,len/count/31)))
         addInstances(tunnelTemplates,matrices,seg.group)
       }
+      // Warm everything this chunk brought (and the re-textured
+      // station surfaces) before any of it is shown or swapped in.
+      await warmGroup(root,'subway-assets')
+      for (const m of pendingShow) m.visible = true
       for (const group of Object.values(replaceGroups))
         for (const mesh of group) mesh.visible = false
       Object.assign(assetStats,mod.SUBWAY_ASSET_STATS)
+      ctx.freezeStatic?.(root)
       assetState = 'ready'
     }).catch(err => {
       assetState = 'failed'
@@ -2093,9 +2196,8 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     interiorPromise = import('./train-interior-assets.js')
       .then(async mod => {
         const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
-        const bin = atob(mod.TRAIN_INTERIOR_GLB)
-        const bytes = new Uint8Array(bin.length)
-        for (let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i)
+        const bytes = await bytesFromBase64(mod.TRAIN_INTERIOR_GLB,
+          'subway:train-interior')
         const scene = (await loader.parseAsync(bytes.buffer,'')).scene
         gradeMaterials(scene)
         for (const node of [...scene.children]) {
@@ -2113,6 +2215,12 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
                 list.map(placementMatrix),sliceGroup)
           }
         }
+        await warmGroup(interiorGroup,'train-interior')
+        await warmGroup(sliceGroup,'station-slices')
+        for (const leaf of interiorDoors) leaf.obj.userData.dynamic = true
+        for (const node of interiorGroup.children)
+          if (!node.userData.dynamic) ctx.freezeStatic?.(node,{includeRoot:true})
+        ctx.freezeStatic?.(sliceGroup)
         Object.assign(interiorStats,mod.TRAIN_INTERIOR_STATS)
         interiorState = 'ready'
       }).catch(err => {
@@ -2129,9 +2237,8 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     metroState = 'loading'
     metroPromise = import('./interior-assets.js').then(async mod => {
       const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
-      const bin = atob(mod.INTERIOR_ASSETS_GLB)
-      const bytes = new Uint8Array(bin.length)
-      for (let i = 0;i < bin.length;i++) bytes[i] = bin.charCodeAt(i)
+      const bytes = await bytesFromBase64(mod.INTERIOR_ASSETS_GLB,
+        'subway:metro-slices')
       const scene = (await loader.parseAsync(bytes.buffer,'')).scene
       gradeMaterials(scene)
       const names = Object.keys(mod.INTERIOR_ASSET_STATS.slices)
@@ -2147,6 +2254,8 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
         addInstances(templates,metroPlacements[kind].map(placementMatrix),
           sliceGroup)
       }
+      await warmGroup(sliceGroup,'metro-slices')
+      ctx.freezeStatic?.(sliceGroup)
       Object.assign(metroStats,mod.INTERIOR_ASSET_STATS)
       metroState = 'ready'
     }).catch(err => {
@@ -2209,12 +2318,14 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     document.body.append(hud)
   }
 
-  const ambient = new T.HemisphereLight(0xcfe0ea,0x33291f,0)
+  const ambient = rigLight(ctx,'hemi',()=>new T.HemisphereLight(),l=>{
+    l.color.set(0xcfe0ea); l.groundColor.set(0x33291f); l.intensity=0 })
   root.add(ambient)
   // Green globe glow at each entrance kiosk (nearest two lit).
   const entranceLights = entrancesLocal().map(e => {
-    const light = new T.PointLight(e.kind==='emergency'?0xf2c230:0x51e08a,
-      0,30,1.7)
+    const light = rigLight(ctx,'point',()=>new T.PointLight(),l=>{
+      l.color.set(e.kind==='emergency'?0xf2c230:0x51e08a)
+      l.intensity=0; l.distance=30; l.decay=1.7 })
     light.position.set(e.u-2.95,SIDEWALK_Y+3.6,e.v+.55)
     root.add(light)
     return {light,...e}
@@ -2224,31 +2335,39 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
   const stations = STATION_U.map((u,i) => ({name:STATION_NAMES[i],u,
     ...localToWorld(net,u,0),entrance:entrances[i]}))
 
+  // shapes() runs every physics tick: cache the static colliders in
+  // range (215 m list rebuilt after 24 m of travel is a superset of
+  // the 185 m cut), pool the train-car shapes, reuse the output.
+  let nearColliders = colliders, anchorX = Infinity, anchorZ = Infinity
+  const shapesOut = [], trainShapes = []
   function shapes(player) {
-    const out = []
-    for (const c of colliders) {
-      if (player && Math.hypot(c.x-player.x,c.z-player.z) > 185) continue
-      out.push(c)
+    shapesOut.length = 0
+    if (!player) nearColliders = colliders
+    else if (Math.abs(player.x-anchorX) > 24 ||
+        Math.abs(player.z-anchorZ) > 24) {
+      anchorX = player.x; anchorZ = player.z
+      nearColliders = colliders.filter(c =>
+        Math.hypot(c.x-player.x,c.z-player.z) <= 215)
     }
+    for (const c of nearColliders) shapesOut.push(c)
     // Train cars as dynamic colliders with their velocity.
+    let ti = 0
     for (const train of trains) {
       if (ride && train.dir === (ride.train??ride.dir)) continue // rider is inside, not colliding with own car
       const st = train.state
+      const vel = localToWorld({x:0,z:0,yaw:net.yaw},st.speed,0)
       for (let i=0;i<TRAIN_CARS;i++) {
-        const u = carU(st,i)
-        const v = st.trackV
-        if (player) {
-          const p = localToWorld(net,u,v)
-          if (Math.hypot(p.x-player.x,p.z-player.z) > 185) continue
-        }
-        const p = localToWorld(net,u,v)
-        const vel = localToWorld({x:0,z:0,yaw:net.yaw},st.speed,0)
-        out.push({id:940000+(train.dir>0?0:10)+i,x:p.x,y:TRACK_Y+1.85,z:p.z,
-          w:TRAIN_CAR_LEN-1,h:3.7,d:2.95,yaw:net.yaw,
-          vx:vel.x,vy:0,vz:vel.z,tag:'train',grip:true,roof:true})
+        const p = localToWorld(net,carU(st,i),st.trackV)
+        if (player && Math.hypot(p.x-player.x,p.z-player.z) > 185) continue
+        const sh = trainShapes[ti++] ??= {y:TRACK_Y+1.85,
+          w:TRAIN_CAR_LEN-1,h:3.7,d:2.95,yaw:net.yaw,vy:0,
+          tag:'train',grip:true,roof:true}
+        sh.id = 940000+(train.dir>0?0:10)+i
+        sh.x = p.x; sh.z = p.z; sh.vx = vel.x; sh.vz = vel.z
+        shapesOut.push(sh)
       }
     }
-    return out
+    return shapesOut
   }
 
   function step(dt,player,action,input={}) {
@@ -2260,23 +2379,32 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     depthFactor += clamp(depthTarget-depthFactor,-dt*2.2,dt*2.2)
     // ambient always visible (stable light count), intensity fades
     ambient.intensity = .30*depthFactor
-    // Lazy-load the sourced assets when the player nears an entrance
-    // or is already below; the procedural station covers the wait.
-    if (assetState === 'idle' && (underground ||
-        entrances.some(e => Math.hypot(e.x-player.x,e.z-player.z) < 420)))
+    // Lazy-load the sourced assets in sequence, well before the
+    // stairwell: the station chunk from 700 m out (a swing's worth
+    // of warning), then the metro slices, then the train interior
+    // only once the player is close or below. All three used to
+    // trigger together at 420 m -- ~5.7 MB of chunk parse, decode
+    // and GLB work landing on the approach, then first-draw
+    // compile/upload at the entrance itself. The procedural
+    // station covers every wait; each stage warms before showing.
+    const nearEntrance = Math.min(...entrances.map(e =>
+      Math.hypot(e.x-player.x,e.z-player.z)))
+    if (assetState === 'idle' && (underground || nearEntrance < 700))
       loadAssets()
-    if (interiorState === 'idle' && (underground ||
-        entrances.some(e => Math.hypot(e.x-player.x,e.z-player.z) < 420)))
-      loadTrainInterior()
-    if (metroState === 'idle' && (underground ||
-        entrances.some(e => Math.hypot(e.x-player.x,e.z-player.z) < 420)))
+    if (metroState === 'idle' &&
+        (assetState === 'ready' || assetState === 'failed') &&
+        (underground || nearEntrance < 420))
       loadMetroSlices()
+    if (interiorState === 'idle' &&
+        (metroState === 'ready' || metroState === 'failed') &&
+        (underground || nearEntrance < 240))
+      loadTrainInterior()
     sliceGroup.visible = underground &&
       (interiorState === 'ready' || metroState === 'ready')
     dust.visible = lightCones.visible = underground
     assetGroup.visible = underground
     for (const zone of assetZones)
-      zone.group.visible = underground && Math.abs(local.u-zone.u) < 155
+      zone.group.visible = underground && Math.abs(local.u-zone.u) < 132
     if (underground) {
       dust.position.y = Math.sin(elapsed*.24)*.14
       dust.position.x = Math.sin(elapsed*.07)*.5
@@ -2301,10 +2429,13 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     for (const seg of segments) {
       const p = localToWorld(net,seg.u,seg.v)
       const dist = Math.hypot(p.x-player.x,p.z-player.z)
-      // Underground geometry never draws on the surface (264 meshes
+      // Underground fog (exp2 .0125) hides everything past ~140 m,
+      // so segments/zones/trains cull there instead of submitting
+      // ~400k tris from the far station. Underground geometry
+      // never draws on the surface (264 meshes
       // at an entrance before); kiosks are the surface group.
-      seg.group.visible = underground && dist < 172
-      if (underground && dist < 172)
+      seg.group.visible = underground && dist < 148
+      if (underground && dist < 148)
         for (const entry of seg.lights) {
           const d = Math.hypot(entry.u-local.u,entry.v-local.v)
           if (d < 88) desiredLights.push({d,entry})
@@ -2324,7 +2455,7 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     // spotlight + interior glow on the detailed train.
     const detailed = trains.map(train =>
       assetState === 'ready' && underground &&
-      Math.abs(local.u-train.state.u) < 205)
+      Math.abs(local.u-train.state.u) < 152)
     trains.forEach((train,ti) => {
       train.state = trainState(elapsed,train.dir)
       // Procedural cars are built front-first for the train's starting
@@ -2523,6 +2654,17 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     }
     return {underground,local}
   }
+
+  // Architecture and furniture keep their local transforms; trains,
+  // people and critters move. Lazy asset arrivals re-freeze on landing.
+  for (const train of trains) train.group.userData.dynamic = true
+  for (const c of commuters) c.group.userData.dynamic = true
+  for (const r of rats) r.group.userData.dynamic = true
+  for (const p of pigeons) p.group.userData.dynamic = true
+  for (const d of drips) if (d.mesh) d.mesh.userData.dynamic = true
+  dust.userData.dynamic = true
+  interiorGroup.userData.dynamic = true
+  ctx.freezeStatic?.(root)
 
   return {step,shapes,net,stations,entrances,trains,loadAssets,
     loadTrainInterior,interiorStats,slicePlacements,

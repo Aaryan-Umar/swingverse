@@ -13,8 +13,8 @@
 // meets the footprint data's roof (377.6 m above the street; the building
 // is 381 m to its roof and 443 m to the antenna's tip), so the landmark
 // stands in the same frame as every other building on the island.
-import {above,inside,ccw,Layer,STREET,WATER,paint,facade,rect,notched,chamfer,ngon,prism,walls,lid,loft,drum,box,rod,
-  block,column,footprint,finish,cornice,parapet} from './kit.js'
+import {above,inside,ccw,Layer,STREET,paint,facade,rect,notched,chamfer,ngon,prism,walls,lid,loft,drum,box,rod,
+  block,column,finish,cornice,parapet,hollowPrism} from './kit.js'
 import {deck as dressDeck,mast} from './empire-deck.js'
 import {piers,pylons,wings,portal,shops,gilt,skin,moulding,fence,floors,reveals,visitors,giltLine} from './empire-dress.js'
 import {grow} from './kit.js'
@@ -29,6 +29,13 @@ const k = ROOF/REAL
 
 // The lot, from the footprint data (with the small annex on 33rd Street).
 const LOT = ccw([30,-53.3,30,68.5,-28.3,68.5,-28.3,-59.9,-25.1,-59.9,-25.1,-80.5,-2.9,-80.5,-2.9,-61.4,-.7,-61.4,-.7,-59.9,30,-59.9])
+// The lot ring with the lobby cavity cut into the east base: the
+// explorable Art Deco lobby (expansion/interiors.js; centre 14.4,4,
+// 58 wide, 30 deep, front wall 16.5 m tall) sits in x -1.6..30,
+// z -25.6..33.6, its glazed facade on the east line, doorway at z 4.
+const LOT_NOTCH = ccw([30,-53.3,30,-25.6,-1.6,-25.6,-1.6,33.6,30,33.6,30,68.5,
+  -28.3,68.5,-28.3,-59.9,-25.1,-59.9,-25.1,-80.5,-2.9,-80.5,-2.9,-61.4,-.7,-61.4,-.7,-59.9,30,-59.9])
+const CUT = STREET+16.5
 // The tower stands on the middle of the main lot; it is broad seen from
 // downtown and uptown (along z), narrower from the avenues.
 const CX = .85, CZ = 4.3
@@ -90,10 +97,10 @@ export function build() {
   const W = new Layer(true), T = new Layer(), F = new Layer()
   const shapes = []
 
-  // The base, five storeys on the whole lot, with its cornice.
-  prism(W,LOT,STREET-.4,at(BASE),stone,{face:looks})
+  // The base, five storeys on the whole lot, hollowed for the lobby
+  // below the cut (its glazed front fills the opening), with its cornice.
+  hollowPrism(W,shapes,LOT,LOT_NOTCH,STREET-.4,CUT,at(BASE),stone,{face:looks})
   cornice(T,LOT,at(BASE),trimStone,{out:.6,h:1})
-  footprint(shapes,[LOT],WATER,at(BASE))
 
   let y0 = at(BASE)
   for (const [i,t] of TIERS.entries()) {
@@ -105,10 +112,12 @@ export function build() {
     cornice(T,r,y1,i >= 3 ? giltEdge : trimStone,{out:.95,h:.5})
     // The 86th floor terrace's parapet is part of the close-up detail.
     if (i < TIERS.length-1) parapet(T,r,y1,1.1,i >= 3 ? giltEdge : trimStone)
-    if (t.chamfer) block(shapes,CX,CZ,t.hx,t.hz,WATER,y1)
+    // As drawn, from the tier's own base: the base and the tiers
+    // below stand under it, and the lobby stays open.
+    if (t.chamfer) block(shapes,CX,CZ,t.hx,t.hz,y0,y1)
     else {
-      block(shapes,CX,CZ,t.hx,t.hz-t.notch,WATER,y1)
-      block(shapes,CX,CZ,t.hx-t.notch,t.hz,WATER,y1)
+      block(shapes,CX,CZ,t.hx,t.hz-t.notch,y0,y1)
+      block(shapes,CX,CZ,t.hx-t.notch,t.hz,y0,y1)
     }
     y0 = y1
   }
@@ -117,28 +126,28 @@ export function build() {
   const deck = rect(CX,CZ,DECK.hx,DECK.hz)
   walls(T,deck,y0,at(DECK.top),paint(0x5a3f45,'stone',.25,.8))
   lid(T,[deck],at(DECK.top),terrace)
-  block(shapes,CX,CZ,DECK.hx,DECK.hz,WATER,at(DECK.top))
+  block(shapes,CX,CZ,DECK.hx,DECK.hz,y0,at(DECK.top))
 
   // The mast: chamfered drums with their four buttresses, aluminium.
   for (const [i,m] of MAST.entries()) {
     const r = chamfer(CX,CZ,m.r,m.r,m.k)
     walls(T,r,at(m.y0),at(m.y1),i ? silver : silverDeep)
     lid(T,[r],at(m.y1),silver)
-    column(shapes,CX,CZ,WATER,at(m.y1),m.r)
+    column(shapes,CX,CZ,at(m.y0),at(m.y1),m.r)
   }
   // The lantern of the 102nd floor and the cap: the data's roof.
   drum(T,CX,CZ,at(356),at(366),3.9,3.5,8,silver)
   drum(T,CX,CZ,at(366),at(372),3.4,3.2,8,paint(0xffd9a0,'glass',-1.1))
   drum(T,CX,CZ,at(372),at(REAL),3.2,1.8,8,silverDeep)
-  column(shapes,CX,CZ,WATER,at(366),3.7)
-  column(shapes,CX,CZ,WATER,at(REAL),2.4)
+  column(shapes,CX,CZ,at(356),at(366),3.7)
+  column(shapes,CX,CZ,at(366),at(REAL),2.4)
   // The antenna: a stepped steel mast with a beacon.
   drum(T,CX,CZ,at(REAL),at(398),1.5,1,6,metal,{glow:[.35,.1]})
   drum(T,CX,CZ,at(398),at(TIP)-PERCH,1,1,6,steel)
   // Its beacons: a red lamp on each platform, lit after dark.
   for (const h of [REAL+.6,398]) drum(T,CX,CZ,at(h),at(h)+.9,h === 398 ? 1.25 : 1.8,h === 398 ? 1.25 : 1.8,8,beacon)
   // The plate at the very top stands on the antenna's column.
-  column(shapes,CX,CZ,WATER,at(TIP),PLATE)
+  column(shapes,CX,CZ,at(REAL),at(TIP),PLATE)
 
   // The close-up detail of the top, in a frame at the terrace's centre
   // and floor: the deck, the observatory's bays, floodlights, the mast.
@@ -193,13 +202,22 @@ function dress(b,shapes) {
     if (i === TIERS.length-1) fence(b,r,y1)
     y0 = y1
   }
-  piers(b,LOT,STREET+7.4,at(BASE)-2.1,{pitch:2.9,min:8,depth:.45})
+  // The base's piers, split at the lobby cut: below it none may cross
+  // the east opening (edge 0, local x running against z from the
+  // edge's middle at z 7.6, so the opening z -25.6..33.6 is local
+  // x -26..33.2); above it they run the whole base as before.
+  const eastPier = (k,x) => k === 0 && x > -28 && x < 35.5
+  piers(b,LOT,STREET+7.4,CUT,{pitch:2.9,min:8,depth:.45,skip:eastPier})
+  piers(b,LOT,CUT,at(BASE)-2.1,{pitch:2.9,min:8,depth:.45})
   const fz = 68.5
   portal(b,shapes,CX,fz,STREET,at(BASE)-1)
-  // Round the base, but not across the entrance.
+  // Round the base, but not across the entrance or the lobby's
+  // glazed east front (bays whose centres fall in the opening span).
   const front = k => Math.abs(LOT[2*k+1]-fz) < .1 && Math.abs(LOT[(2*k+3)%LOT.length]-fz) < .1
-  shops(b,LOT,STREET,{skip:(k,x) => front(k) && Math.abs(x) < 10})
-  reveals(b,shapes,LOT,STREET,at(BASE),{skip:(k,x) => front(k) && Math.abs(x) < 10})
+  const eastBay = (k,x) => k === 0 && x > -30 && x < 37
+  shops(b,LOT,STREET,{skip:(k,x) => (front(k) && Math.abs(x) < 10) || eastBay(k,x)})
+  reveals(b,shapes,LOT,STREET,at(BASE),
+    {skip:(k,x) => (front(k) && Math.abs(x) < 10) || eastBay(k,x)})
   // The base's top: the summit's moulded edge under the first setback.
   moulding(b,LOT,at(BASE)-.3,.5)
 }

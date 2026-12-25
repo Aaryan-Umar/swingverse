@@ -419,8 +419,12 @@ export const FORM = 56
 export const KERB = walkY-asphalt
 
 // The plan's carriageways as legs in a coarse grid, for asking whether
-// a point stands in a roadway (the data width, capped as widthOf caps
-// it). Cached on the plan: a tile's plan is read once, its faces many.
+// a point stands in a roadway. The half width is the drawn kerb
+// (road/page.js sides, by side), not the data width: the sheet
+// is stretched to the fronts less a pavement where they stand close,
+// and a slab trimmed only to the data width still lay over the drawn
+// asphalt and its crosswalk at such a junction. Cached on the plan: a
+// tile's plan is read once, its faces many.
 const legGrids = new WeakMap()
 function carriageways(plan) {
   let grid = legGrids.get(plan)
@@ -430,9 +434,12 @@ function carriageways(plan) {
   for (const s of plan.streets ?? []) {
     // A tile worker's plan holds only its rows; the rest are holes.
     if (!s?.points) continue
-    const p = s.points, half = Math.min(s.width > 4 ? s.width : 10,40)/2
+    const p = s.points
+    // [right, left] of a->b, as sides() reads them; a street with no
+    // fronts recorded keeps its data half width both ways.
+    const half = s.fronts ? sides(s) : [Math.min(s.width > 4 ? s.width : 10,40)/2].flatMap(v => [v,v])
     for (let a = 2; a < p.length; a += 2) {
-      const leg = [p[a-2],p[a-1],p[a],p[a+1],half]
+      const leg = [p[a-2],p[a-1],p[a],p[a+1],half[0],half[1]]
       const x0 = Math.floor(Math.min(leg[0],leg[2])/CELL)-1, x1 = Math.floor(Math.max(leg[0],leg[2])/CELL)+1
       const z0 = Math.floor(Math.min(leg[1],leg[3])/CELL)-1, z1 = Math.floor(Math.max(leg[1],leg[3])/CELL)+1
       for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) {
@@ -449,13 +456,18 @@ function carriageways(plan) {
 // (a hair inside the kerb line is the kerb's own).
 export function overCarriageway(plan,x,z) {
   let worst = 0
-  for (const [ax,az,bx,bz,half] of carriageways(plan).get(Math.floor(x/64)+','+Math.floor(z/64)) ?? []) {
+  for (const [ax,az,bx,bz,right,left] of carriageways(plan).get(Math.floor(x/64)+','+Math.floor(z/64)) ?? []) {
     const dx = bx-ax, dz = bz-az, l2 = dx*dx+dz*dz
     if (!l2) continue
     const t = ((x-ax)*dx+(z-az)*dz)/l2
     if (t < -.01 || t > 1.01) continue
-    const cross = Math.abs(dx*(z-az)-dz*(x-ax))/Math.sqrt(l2)
-    if (cross < half-.3) worst = Math.max(worst,half-cross)
+    // Signed across: positive is the right of a->b (kerbOf), its kerb
+    // the leg's right half; the drawn kerbs differ by side where the
+    // fronts do, and a lot strip on the wide side is not in the road
+    // the other side's fronts drew.
+    const cross = (dx*(z-az)-dz*(x-ax))/Math.sqrt(l2)
+    const half = cross > 0 ? right : left
+    if (Math.abs(cross) < half-.3) worst = Math.max(worst,half-Math.abs(cross))
   }
   return worst
 }
@@ -495,6 +507,8 @@ export function pavements(plan,edges,y,out,{shapes = null} = {}) {
     if (length < 4) continue
     const cx = e.x+ux*(a0+a1)/2, cz = e.z+uz*(a0+a1)/2
     out.pavement.push(cx,y,cz,e.yaw,length/FORM,1,depth/4,tone[0],pattern[0]*64+pattern[1],pattern[2],pattern[3])
-    if (shapes) shapes.push(cx+dx*depth/2,y-.1,cz+dz*depth/2,length+4,.2,depth,e.yaw,0)
+    // The collision slab is the drawn slab, no longer: the old +4 m
+    // stood invisible over the junction the trimming had just cleared.
+    if (shapes) shapes.push(cx+dx*depth/2,y-.1,cz+dz*depth/2,length,.2,depth,e.yaw,0)
   }
 }

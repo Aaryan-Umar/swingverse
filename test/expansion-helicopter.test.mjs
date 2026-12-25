@@ -5,7 +5,9 @@ import {
   createHelicopter, helicopterAt, helicopterLocal, rotorHit,
   mainRotorHit, tailRotorHit, bodyHit, helicopterImpact,
   helicopterAudioMix, pickSwingAnchor,
-  HELI_BOXES, HELI_FLEET, HELI_ANCHORS, HELI_SCALE_XZ, HELI_SCALE_Y,
+  HELI_BOXES, HELI_FLEET, HELI_ANCHORS, HELI_PADS, HELI_ABSENT,
+  HELI_SCALE_XZ, HELI_SCALE_Y, resolveHeliPads,
+  prepareBuildingAvoidance,
   ROTOR_RADIUS, ROTOR_Y, ROTOR_LOCAL_RADIUS, ROTOR_Y_LOCAL, SKID_Y, ANCHOR_RANGE, MAST_Z_LOCAL,
   TAIL_ROTOR_LOCAL, cruiseAltitude, helicopterWorld, rotorSweepHit,
 } from '../src/expansion/helicopter.js'
@@ -22,7 +24,7 @@ test('flight path varies, banks into the turn, and leaves/returns', () => {
   const a = helicopterAt(0,[0,0],272), b = helicopterAt(5,[0,0],272)
   assert.equal(a.present,true)
   assert.ok(a.position.distanceTo(b.position) > 20)
-  assert.equal(helicopterAt(60,[0,0],272).present,false)
+  assert.equal(helicopterAt(280,[0,0],272).present,false)
   assert.ok(cruiseAltitude(460) > 260 && cruiseAltitude(200) >= 245)
   // Radius/altitude breathe: no two sampled passes share a radius.
   const radii = [0,13,27,41].map(t => {
@@ -37,16 +39,31 @@ test('flight path varies, banks into the turn, and leaves/returns', () => {
     assert.ok(Math.abs(s.bank) < .4 && Math.abs(s.pitch) < .2)
     if (Math.abs(s.yawRate) > .005)
       assert.equal(Math.sign(s.bank),-Math.sign(s.yawRate))
-    assert.ok(s.speed > 8 && s.speed < 24,`speed ${s.speed}`)
+    assert.ok(s.speed > 8 && s.speed < 26,`speed ${s.speed}`)
   }
-  // Entry leg: far and high at the start of an appearance, settled
-  // by mid-appearance.
-  const entry = helicopterAt(80,[0,0],272) // phase 0
-  const settled = helicopterAt(0,[0,0],272) // phase 20
-  assert.ok(entry.present && entry.entry < .05)
-  assert.ok(Math.hypot(entry.position.x,entry.position.z) >
-    Math.hypot(settled.position.x,settled.position.z)+80)
-  assert.ok(entry.position.y > settled.position.y+25)
+  // No sky pop: an appearance begins landed on the pad with the
+  // rotor stopped, spools up, and lifts vertically before transit.
+  const spawn = helicopterAt(350,[0,0],272) // phase 0
+  assert.ok(spawn.present && spawn.landed && spawn.rotorFactor === 0)
+  assert.equal(spawn.segment,'spool-up')
+  const spooling = helicopterAt(356,[0,0],272)
+  assert.ok(spooling.rotorFactor > .3 && spooling.landed)
+  const lifting = helicopterAt(367,[0,0],272) // mid vertical takeoff
+  assert.equal(lifting.segment,'takeoff')
+  assert.ok(Math.hypot(lifting.position.x-spawn.position.x,
+    lifting.position.z-spawn.position.z) < .01)
+  assert.ok(lifting.position.y > spawn.position.y+10)
+  // And it ends the same way: touchdown, spool down to a stop on
+  // the same pad, then absent.
+  const touchdown = helicopterAt(634,[0,0],272)
+  assert.ok(touchdown.landed && touchdown.rotorFactor > .9)
+  assert.ok(touchdown.position.distanceTo(spawn.position) < .01)
+  const stopped = helicopterAt(647,[0,0],272)
+  assert.ok(stopped.present && stopped.landed &&
+    stopped.rotorFactor === 0)
+  const gone = helicopterAt(651,[0,0],272)
+  assert.ok(!gone.present &&
+    gone.position.distanceTo(spawn.position) < .01)
 })
 
 test('main rotor disc is exact about the mast', () => {
@@ -63,7 +80,7 @@ test('main rotor disc is exact about the mast', () => {
   const above = at(s,0,0,MAST_Z_LOCAL); above.y = planeY+1
   assert.equal(mainRotorHit(above,s),false)
   // Absent helicopter never kills.
-  assert.equal(rotorHit(inside,helicopterAt(60,[0,0],272)),false)
+  assert.equal(rotorHit(inside,helicopterAt(280,[0,0],272)),false)
 })
 
 test('tail rotor disc is a lethal ellipse on the fin', () => {
@@ -104,7 +121,9 @@ test('colliders match the model boxes and carry velocity + omega', async () => {
   const shapes = heli.shapes(0)
   // Fleet: every present ship contributes its exact box set.
   const present = heli.state.fleet.filter(s => s.present).length
-  assert.equal(shapes.length,HELI_BOXES.length*present)
+  // Ship boxes for present ships, plus one deck collider per pad.
+  assert.equal(shapes.length,HELI_BOXES.length*present+4)
+  assert.equal(shapes.filter(sh => sh.tag === 'helipad').length,4)
   assert.equal(new Set(shapes.map(sh => sh.id)).size,shapes.length)
   const byTag = tag => shapes.filter(sh => sh.tag === tag)
   const fuselage = shapes.find(sh => sh.heliId === 'news')
@@ -119,15 +138,18 @@ test('colliders match the model boxes and carry velocity + omega', async () => {
   assert.ok(Math.abs(rail.y-railCentre.y) < .05 &&
     Math.hypot(rail.x-railCentre.x,rail.z-railCentre.z) < .05)
   assert.ok(rail.roof && rail.d > 9)
-  for (const sh of shapes.filter(sh => sh.heliId === 'news')) {
+  for (const sh of shapes.filter(sh => sh.heliId === 'news' &&
+      sh.tag !== 'helipad')) {
     assert.equal(sh.yaw,s.yaw)
     assert.ok(Math.abs(sh.omega-s.yawRate) < 1e-9)
     assert.ok(Math.hypot(sh.vx-s.velocity.x,sh.vz-s.velocity.z) < 1.2)
     assert.equal(sh.grip,false)
   }
-  // News ship absent at t=60: its colliders go, the fleet's remain.
-  assert.ok(heli.shapes(60).every(sh => sh.heliId !== 'news'))
-  assert.ok(heli.shapes(60).length > 0)
+  // News ship absent at t=280: its ship colliders go (its pad
+  // deck stays), the fleet's remain.
+  assert.ok(heli.shapes(280).every(sh => sh.heliId !== 'news' ||
+    sh.tag === 'helipad'))
+  assert.ok(heli.shapes(280).length > 0)
   // Anchor hangs below the skids and is catchable from a rooftop.
   assert.ok(heli.anchor.distanceTo(helicopterWorld(0,-2.43,0,s,new T.Vector3())) < .01)
   const up = new T.Vector3(0,1,0)
@@ -250,7 +272,9 @@ test('fleet: three liveries, distinct paths, capped presence', () => {
   }
   assert.ok(emsModes.has('transit') && emsModes.has('landed'))
   assert.ok(emsModes.has('landing-approach'))
-  assert.ok(landed && Math.abs(landed.position.y-(272-92)) < 1)
+  // Landed means skids on the pad deck (default deck altitude-92).
+  assert.ok(landed &&
+    Math.abs(landed.position.y+SKID_Y*landed.scale-(272-92)) < 1)
   const dwell = helicopterAt(50,[0,0],272,'ems') // mid pad dwell
   assert.equal(dwell.mode,'landed')
   assert.ok(dwell.speed < .5 && dwell.rotorFactor < .7)
@@ -306,7 +330,8 @@ test('fleet collision: scaled discs, per-ship shapes, fleet impact', async () =>
     police.scale,ROTOR_Y_LOCAL-.75,MAST_Z_LOCAL)
 
   assert.equal(mainRotorHit(beyond,police),false)
-  const shapes = heli.shapes(60).filter(sh => sh.heliId === 'police')
+  const shapes = heli.shapes(60).filter(sh => sh.heliId === 'police' &&
+    sh.tag !== 'helipad')
   assert.equal(shapes.length,HELI_BOXES.length)
   assert.ok(Math.abs(shapes[0].w-5.1*police.scale) < .01)
   assert.ok(shapes.some(sh => sh.tag === 'helicopter-skid' && sh.roof))
@@ -493,4 +518,184 @@ test('anchors match markers and rotors kill banked/pitched, swept', async () => 
   assert.equal(mainRotorHit(below,s),false)
   assert.equal(rotorSweepHit(above,below,s),true)
   assert.equal(helicopterImpact(below,s,null,above).lethal,true)
+})
+
+test('lifecycle: pad spawn/despawn, spool, absent a couple of minutes', () => {
+  assert.equal(HELI_ABSENT,120)
+  for (const def of HELI_FLEET) {
+    assert.equal(def.cycle-def.present,HELI_ABSENT,def.id)
+    const spawnT = (def.cycle-def.offset)%def.cycle
+    const at = dt => helicopterAt(spawnT+dt,[0,0],272,def)
+    const spawn = at(0)
+    assert.ok(spawn.present && spawn.landed && spawn.rotorFactor === 0,
+      `${def.id} spawns landed, rotor stopped`)
+    // Spool-up is monotonic and the ship stays on the pad.
+    let last = -1
+    for (let dt = 0;dt < 13;dt += 1) {
+      const s = at(dt)
+      assert.ok(s.landed && s.rotorFactor >= last)
+      assert.ok(s.position.distanceTo(spawn.position) < .01)
+      last = s.rotorFactor
+    }
+    assert.equal(at(13).rotorFactor,1)
+    // Vertical takeoff, then airborne mission/transit.
+    const lift = at(17)
+    assert.equal(lift.segment,'takeoff')
+    assert.ok(Math.hypot(lift.position.x-spawn.position.x,
+      lift.position.z-spawn.position.z) < .01)
+    assert.ok(lift.position.y > spawn.position.y+15)
+    // End of window: landed on the same pad, spooling down to a
+    // stop before despawn; absent position is the pad, so the
+    // next spawn is the same spot with no sky pop either way.
+    const end = at(def.present-3)
+    assert.ok(end.present && end.landed && end.rotorFactor === 0)
+    assert.ok(end.position.distanceTo(spawn.position) < .01)
+    const absent = at(def.present+60)
+    assert.ok(!absent.present && absent.absentFor === 60)
+    assert.ok(absent.position.distanceTo(spawn.position) < .01)
+    assert.ok(at(def.cycle).present && at(def.cycle).landed)
+    // Position is continuous across the whole cycle (no pops):
+    // at 20 Hz sampling the ship never steps further than its
+    // top speed allows.
+    let prev = at(0).position, maxStep = 0
+    for (let dt = .05;dt < def.cycle;dt += .05) {
+      const pos = at(dt).position
+      maxStep = Math.max(maxStep,pos.distanceTo(prev))
+      prev = pos
+    }
+    assert.ok(maxStep < 3.2,`${def.id} max step ${maxStep}`)
+  }
+  // Initial state on load is plausible: news on orbit, police
+  // spooling up on its pad, EMS in transit. Nothing mid-spawn.
+  const initial = HELI_FLEET.map(d => helicopterAt(0,[0,0],272,d))
+  assert.deepEqual(initial.map(s => s.segment),
+    ['mission','spool-up','transit-out'])
+  assert.ok(initial.every(s => s.present))
+})
+
+test('faster cruise, reposition and transit, still smooth', () => {
+  const speeds = (id,segment) => {
+    const out = []
+    for (let t = 0;t < 3000;t += .5) {
+      const s = helicopterAt(t,[0,0],272,id)
+      if (s.present && segment(s)) out.push(s.speed)
+    }
+    return out.sort((a,b) => a-b)
+  }
+  const news = speeds('news',s => s.segment === 'mission')
+  assert.ok(news[news.length>>1] > 14,
+    `news cruise median ${news[news.length>>1]}`) // was ~11.9
+  const police = speeds('police',s => s.mode === 'reposition')
+  assert.ok(police[police.length-1] > 24,
+    `police reposition peak ${police[police.length-1]}`) // was ~19
+  const ems = speeds('ems',s => s.segment.startsWith('transit'))
+  assert.ok(ems[ems.length>>1] > 26 && ems[ems.length-1] > 36,
+    `ems transit median ${ems[ems.length>>1]}`) // was ~20 avg
+  for (const def of HELI_FLEET)
+    for (let t = 0;t < 3000;t += .5) {
+      const s = helicopterAt(t,[0,0],272,def)
+      if (s.present) assert.ok(s.speed < 52 && Math.abs(s.velocity.y) < 14,
+        `${def.id} t=${t} speed ${s.speed} vy ${s.velocity.y}`)
+    }
+})
+
+test('pads resolve onto clear rooftops; pad decks are visible', async () => {
+  const buildings = []
+  let seed = 7
+  const rnd = () => { seed = (seed*1664525+1013904223)>>>0
+    return seed/4294967296 }
+  for (let x = -700;x <= 700;x += 85)
+    for (let z = -700;z <= 700;z += 85) {
+      if (rnd() < .18) continue
+      const h = 70+rnd()*rnd()*360
+      buildings.push({x:x+(rnd()-.5)*24,z:z+(rnd()-.5)*24,y:h/2-19,h,
+        w:42+rnd()*26,d:42+rnd()*26,yaw:rnd() < .25 ? rnd()*.8 : 0,
+        tag:'building'})
+    }
+  const pads = resolveHeliPads([0,0],260,buildings)
+  assert.deepEqual(Object.keys(pads).sort(),
+    ['ems','ems-b','news','police'])
+  for (const pad of Object.values(pads)) {
+    assert.ok(pad.roof,`${pad.id} on a roof`)
+    const roof = buildings.find(b => b.x === pad.x && b.z === pad.z)
+    assert.ok(roof && Math.abs(pad.surfaceY-(roof.y+roof.h/2+1.1)) < .01)
+  }
+  const spots = Object.values(pads)
+  for (let i = 0;i < spots.length;i++)
+    for (let j = i+1;j < spots.length;j++)
+      assert.ok(Math.hypot(spots[i].x-spots[j].x,
+        spots[i].z-spots[j].z) >= 190,'pads are distinct')
+  // Through createHelicopter with building data on ctx: pad meshes
+  // in the scene, deck colliders in shapes(), ships land on decks.
+  const added = []
+  const heli = await createHelicopter({scene:{add:o => added.push(o)},
+    summit:{position:[0,420,0]},u:{night:{value:0}},shapes:buildings})
+  await heli.ready
+  const padMeshes = added.filter(o => o.name?.startsWith('helipad-'))
+  assert.equal(padMeshes.length,4)
+  assert.ok(heli.shapes(0).some(sh => sh.tag === 'helipad'))
+  for (const unit of heli.fleet) {
+    const s = heli.state.fleet.find(x => x.id === unit.def.id)
+    assert.ok(s.pad.surfaceY > 40)
+  }
+})
+
+test('building avoidance: sampled flight never phases through', () => {
+  const buildings = []
+  let seed = 7
+  const rnd = () => { seed = (seed*1664525+1013904223)>>>0
+    return seed/4294967296 }
+  for (let x = -700;x <= 700;x += 85)
+    for (let z = -700;z <= 700;z += 85) {
+      if (rnd() < .18) continue
+      const h = 70+rnd()*rnd()*360
+      buildings.push({x:x+(rnd()-.5)*24,z:z+(rnd()-.5)*24,y:h/2-19,h,
+        w:42+rnd()*26,d:42+rnd()*26,yaw:rnd() < .25 ? rnd()*.8 : 0,
+        tag:'building'})
+    }
+  assert.ok(Math.max(...buildings.map(b => b.y+b.h/2)) > 340,
+    'synthetic city has towers above cruise')
+  const pads = resolveHeliPads([0,0],260,buildings)
+  const avoidance = prepareBuildingAvoidance(buildings,[0,0],260)
+  const rectDist = (b,x,z) => {
+    const c = Math.cos(b.yaw), q = Math.sin(b.yaw)
+    const u = (x-b.x)*c-(z-b.z)*q, v = (x-b.x)*q+(z-b.z)*c
+    return Math.hypot(Math.max(Math.abs(u)-b.w/2,0),
+      Math.max(Math.abs(v)-b.d/2,0))
+  }
+  let samples = 0, violations = 0, worst = Infinity
+  for (const def of HELI_FLEET)
+    for (let t = 0;t < 2200;t += 1) {
+      const s = helicopterAt(t,[0,0],260,def,{pads,avoidance})
+      if (!s.present || s.landed) continue
+      samples++
+      const skidY = s.position.y+SKID_Y*s.scale
+      for (const b of buildings) {
+        const top = b.y+b.h/2
+        if (top < skidY-2) continue
+        if (rectDist(b,s.position.x,s.position.z) < 13) {
+          worst = Math.min(worst,skidY-top)
+          if (skidY < top) violations++
+        }
+      }
+      assert.ok(Math.abs(s.velocity.y) < 42,
+        `${def.id} climb rate ${s.velocity.y} at t=${t}`)
+    }
+  assert.ok(samples > 3000)
+  assert.equal(violations,0,`worst skid clearance ${worst}`)
+})
+
+test('stopped rotor and parked ship are not lethal', () => {
+  const def = HELI_FLEET[1] // police, spooling at t=0..3
+  const parked = helicopterAt(370,[0,0],272,def) // phase 0
+  assert.ok(parked.landed && parked.rotorFactor === 0)
+  const disc = at(parked,3,ROTOR_Y_LOCAL-.75,MAST_Z_LOCAL)
+  assert.equal(rotorHit(disc,parked),false)
+  assert.equal(helicopterImpact(disc,parked),null)
+  assert.equal(helicopterImpact(at(parked,0,-1.1,0),parked),null)
+  // Once spooled past flight idle on the pad, the disc is lethal.
+  const spooled = helicopterAt(379,[0,0],272,def) // phase 9
+  assert.ok(spooled.landed && spooled.rotorFactor > .38)
+  const disc2 = at(spooled,3,ROTOR_Y_LOCAL-.75,MAST_Z_LOCAL)
+  assert.equal(rotorHit(disc2,spooled),true)
 })

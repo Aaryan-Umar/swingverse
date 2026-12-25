@@ -4,16 +4,16 @@ import * as T from 'three'
 import {
   lifeCounts, createStreetLife, STREET_Y, SIDEWALK_Y, heightAboveStreet,
   lanePosition, classifyGroundShape, corridorVerdict, pedReaction,
-  personSpec, makePerson, HAIR_STYLES
+  gaitRate, personSpec, makePerson, HAIR_STYLES
 } from '../src/expansion/streetlife.js'
 import {
-  nativeReaction, desiredSpeed, stepHeldCar, newHeldCar, densityKeep,
-  createNativeTraffic, STOP_GAP
+  nativeReaction, pedObstacle, desiredSpeed, stepHeldCar, newHeldCar,
+  densityKeep, createNativeTraffic, STOP_GAP
 } from '../src/island/traffic/react.js'
 import {
   createHelicopter, helicopterAt, helicopterWorld, rotorHit, bodyHit,
   cruiseAltitude,
-  ROTOR_RADIUS, ROTOR_Y, ANCHOR_RANGE, HELI_SCALE_XZ
+  ROTOR_RADIUS, ROTOR_Y, ANCHOR_RANGE, HELI_SCALE_XZ, HELI_SCALE_Y
 } from '../src/expansion/helicopter.js'
 
 test('density settings scale people; traffic density is a native scale', () => {
@@ -391,10 +391,11 @@ test('helicopter is bigger, higher, and still catchable from rooftops', async ()
   // so it stays on its ring marker instead of a yaw-only height.
   assert.ok(heli.anchor.distanceTo(
     helicopterWorld(0,-2.43,0,state,new T.Vector3())) < .01)
-  const atDisc = {x:state.position.x+ROTOR_RADIUS-1,
-    y:state.position.y+ROTOR_Y-.95,z:state.position.z}
-  assert.equal(rotorHit(atDisc,state),true)
-  assert.equal(rotorHit({...atDisc,x:state.position.x+ROTOR_RADIUS+2},state),false)
+  // Disc point in the airframe frame, just inside the rim.
+  const discPoint = r => helicopterWorld(r/HELI_SCALE_XZ,
+    ROTOR_Y/HELI_SCALE_Y-.75,-1.23,state,new T.Vector3())
+  assert.equal(rotorHit(discPoint(ROTOR_RADIUS-1),state),true)
+  assert.equal(rotorHit(discPoint(ROTOR_RADIUS+2),state),false)
   // Exact airframe colliders (sourced model): fuselage box first,
   // skid rails among the helicopter-skid shapes, tops landable.
   assert.ok(bodyHit({x:state.position.x,y:state.position.y-1,
@@ -411,4 +412,63 @@ test('helicopter is bigger, higher, and still catchable from rooftops', async ()
   assert.ok(heli.swingAnchor(roof,up))
   const far = new T.Vector3(heli.anchor.x,heli.anchor.y-ANCHOR_RANGE-25,heli.anchor.z)
   assert.equal(heli.swingAnchor(far,up),null)
+})
+
+test('reaction variety: point/clap bands and personality notice range', () => {
+  // Mid-personality overhead watchers point; keen wave, others photo.
+  assert.equal(pedReaction({dist:18,playerHeight:16,mode:'swing',
+    personality:.38}),'point')
+  assert.equal(pedReaction({dist:18,playerHeight:16,mode:'swing',
+    personality:.55}),'photo')
+  // Landing ring: gather / clap / cheer by personality.
+  assert.equal(pedReaction({dist:15,playerHeight:1,mode:'land',
+    landed:true,personality:.4}),'clap')
+  // Notice range scales: the keen react to a swing the oblivious
+  // have not registered yet, so crowds do not react as one ring.
+  assert.equal(pedReaction({dist:44,playerHeight:16,mode:'swing',
+    personality:.95}),'wave')
+  assert.equal(pedReaction({dist:44,playerHeight:16,mode:'swing',
+    personality:.05}),'walk')
+  // Safety reactions ignore personality: dodge is dodge.
+  assert.equal(pedReaction({dist:4,playerHeight:1,mode:'land',
+    landed:true,personality:0}),'dodge')
+})
+
+test('gait rate matches foot speed to ground speed', () => {
+  // Cycle distance from the posed swing must cover the ground the
+  // phase rate implies, at stroll, brisk and fleeing pace.
+  for (const speed of [.7,1.05,1.4,1.95,3.3]) {
+    const amp = Math.min(1,speed/1.35)
+    const cycle = 4*.86*Math.sin(.56*amp)
+    const implied = gaitRate(speed,1.72)/(2*Math.PI)*cycle
+    assert.ok(Math.abs(implied-speed) < .02,
+      `speed ${speed} implied ${implied}`)
+  }
+  // Shorter legs / dress stride: faster cadence for the same pace.
+  assert.ok(gaitRate(1.4,1.3) > gaitRate(1.4,1.85))
+  assert.ok(gaitRate(1.4,1.72,true) > gaitRate(1.4,1.72))
+  assert.equal(gaitRate(0),1.7)
+})
+
+test('drivers yield to pedestrians crossing ahead', () => {
+  const car = {x:0,z:0,dx:0,dz:1,len:4.6,wid:1.9}
+  // Crosser in the lane 20 m ahead: brake obstacle at that gap.
+  assert.ok(Math.abs(pedObstacle(car,[{x:.4,z:22.3,vx:1.6,vz:0}])-20) < .01)
+  // About to step into the lane within half a second: also yielded to.
+  assert.ok(pedObstacle(car,[{x:-1.9,z:18,vx:1.65,vz:0}]) < 16)
+  // On the pavement, behind, or far away: traffic flows.
+  assert.equal(pedObstacle(car,[{x:4,z:18,vx:0,vz:0}]),Infinity)
+  assert.equal(pedObstacle(car,[{x:0,z:-8,vx:0,vz:0}]),Infinity)
+  assert.equal(pedObstacle(car,[{x:0,z:90,vx:0,vz:0}]),Infinity)
+  assert.equal(pedObstacle(car,[]),Infinity)
+  assert.equal(pedObstacle(car,undefined),Infinity)
+  // A held car braking for that gap stops short of the zebra.
+  const s = newHeldCar(9); let gap = 34, minGap = Infinity
+  for (let i = 0;i < 60*8;i++) {
+    stepHeldCar(s,{dt:1/60,nativeSpeed:9,laggedSpeed:9,
+      obstacleGap:gap,stopGap:2.4})
+    gap -= s.speed/60; minGap = Math.min(minGap,gap)
+  }
+  assert.equal(s.speed,0)
+  assert.ok(minGap > 1.8 && gap < 4.4,`zebra stop gap ${gap}`)
 })

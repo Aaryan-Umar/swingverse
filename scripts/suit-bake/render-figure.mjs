@@ -46,7 +46,7 @@ export function suitShape(p) {
     ab.reduce((s, v) => s + v * v, 0))
   const axis = a.map((v, i) => v + ab[i] * t)
   const f = .62 - .10 * sstep(.05, .35, t) + .04 * sstep(.30, .55, t) -
-    .02 * sstep(.62, .85, t) + .04 * sstep(.88, 1, t)
+    .02 * sstep(.62, .85, t) + .12 * sstep(.82, 1, t)
   const off = p.map((v, i) => v - axis[i])
   off[2] *= .72
   const arm = axis.map((v, i) => v + off[i] * f)

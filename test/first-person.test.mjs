@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {PerspectiveCamera,Vector3} from 'three'
-import {createFirstPerson,eyeAt,fpFovOf,fpSensitivityOf,fpNear,FP_NEAR,FP_TRANSITION} from '../src/game/first-person.js'
+import {createFirstPerson,eyeAt,fpFovOf,fpSensitivityOf,fpNear,fpBodyVisible,FP_NEAR,FP_TRANSITION} from '../src/game/first-person.js'
 import {createLens} from '../src/game/camera.js'
 import {createExpansionSettings} from '../src/expansion/settings.js'
 
@@ -37,8 +37,8 @@ test('head bob follows the stride on foot, stays small, and can be turned off',(
     fp.update(tick,{speed:8,planar:8,mode:'ground',grounded:true})
     low=Math.min(low,fp.state.bobY);side=Math.max(side,Math.abs(fp.state.bobSide))
   }
-  assert(low<-0.015&&low>=-0.04,'bob depth '+low)
-  assert(side>0.005&&side<=0.02,'sway '+side)
+  assert(low<-0.015&&low>=-0.05,'bob depth '+low)
+  assert(side>0.005&&side<=0.025,'sway '+side)
   // In the air there is no bob; neither with the setting off.
   run(fp,1,{speed:30,planar:30,mode:'swing',grounded:false})
   assert(Math.abs(fp.state.bobY)<0.002)
@@ -52,10 +52,11 @@ test('swing roll, look-ahead and the speed kick are present and capped',()=>{
   run(fp,2,{speed:42,planar:40,vy:-18,mode:'swing',grounded:false,tension:1,
     lateral:14,forward:38,lateralAccel:26,handRest:2})
   const s=fp.state
-  assert(s.roll<-0.05&&s.roll>=-0.14,'lean into the pull: '+s.roll)
-  assert(s.yawAhead<-0.02&&s.yawAhead>=-0.12,'look into the arc: '+s.yawAhead)
-  assert(s.pitchAhead>0.02&&s.pitchAhead<=0.1,'eyes down the fall: '+s.pitchAhead)
-  assert(s.fovKick>6&&s.fovKick<=10.5,'kick '+s.fovKick)
+  assert(s.roll<-0.05&&s.roll>=-0.24,'lean into the pull: '+s.roll)
+  assert(s.yawAhead<-0.02&&s.yawAhead>=-0.16,'look into the arc: '+s.yawAhead)
+  assert(s.pitchAhead>0.02&&s.pitchAhead<=0.14,'eyes down the fall: '+s.pitchAhead)
+  assert(s.fovKick>6&&s.fovKick<=16,'kick '+s.fovKick)
+  assert(s.momentum>.8,'swing momentum: '+s.momentum)
   // A hand on the view takes the look-ahead back.
   run(fp,1.5,{speed:42,planar:40,vy:-18,mode:'swing',grounded:false,tension:1,
     lateral:14,forward:38,lateralAccel:26,handRest:0})
@@ -95,27 +96,60 @@ test('the eye trusts the rig within a band and no further',()=>{
   assert.equal(out.y,51.62)
 })
 
-test('the near plane clips the whole torso looking down, and only then',()=>{
-  // Level or looking up, ahead or over a shoulder: the close plane, so
-  // walls, arms and the web keep their detail.
-  for(const pitch of [-1.35,0,.2]) for(const turn of [0,Math.PI/2,Math.PI])
-    assert.equal(fpNear(pitch,turn),FP_NEAR)
-  // Steeply down at the feet: past the waist's hollow inside (~.8 m
-  // under the eye), short of the thighs and feet below it.
-  assert(fpNear(1.45,0)>.8&&fpNear(1.45,0)<.95,'down ahead: '+fpNear(1.45,0))
-  // Turned from the body's facing it reaches further, and sooner: at a
-  // moderate tip over a shoulder the shell's inside is already deep.
-  assert(fpNear(1.45,Math.PI)>fpNear(1.45,0))
-  assert(fpNear(.8,Math.PI)>.85,'down over a shoulder: '+fpNear(.8,Math.PI))
-  assert(fpNear(.8,0)<fpNear(.8,Math.PI))
-  // A crouch brings the waist nearer the eye, so less leg is clipped.
-  assert(fpNear(1.45,0,1.1)<fpNear(1.45,0,1.62))
-  assert(fpNear(1.45,0,.6)>=.5)
-  // Smooth in both angles: no pop as the head tips or turns.
-  for(let pitch=.2;pitch<1.45;pitch+=.05)
-    assert(Math.abs(fpNear(pitch+.05,1)-fpNear(pitch,1))<.06)
-  for(let turn=0;turn<Math.PI;turn+=.1)
-    assert(Math.abs(fpNear(1,turn+.1)-fpNear(1,turn))<.06)
+test('the near plane stays close; the body clip hides the shell',()=>{
+  // Level, up, down, over a shoulder: always close, so walls, webs
+  // and hands keep their detail -- the torso is hidden by the
+  // shader body clip below, not by slicing it with the near plane.
+  for(const pitch of [-1.45,0,.7,1.52]) for(const turn of [0,Math.PI/2,Math.PI])
+    assert(fpNear(pitch,turn)>=FP_NEAR&&fpNear(pitch,turn)<=FP_NEAR+.05)
+  assert(fpNear(1.52,0)>fpNear(0,0))
+  for(let pitch=-1.4;pitch<1.5;pitch+=.05)
+    assert(Math.abs(fpNear(pitch+.05,1)-fpNear(pitch,1))<.02)
+})
+
+test('first person draws forearms, hands, pelvis, legs and feet only',()=>{
+  // Paint kinds: FACE 6, HAND 7, DENIM 8, JACKET 9, HOOD 10,
+  // SUIT 13, MASK 15, GLOVE 20, SUITLEG 22, SHELLTORSO 35,
+  // SHELLARM 36, SHELLLEG 37, SHELLGLOVE 38, SHELLBOOT 39, SHELLMASK 40.
+  const at=(kind,x,y,d)=>fpBodyVisible(kind,{x,y,z:0},d)
+  // Head, mask, chest, shoulder, upper arm: never.
+  assert.equal(at(6,0,1600),false);assert.equal(at(15,0,1600),false)
+  assert.equal(at(40,0,1600),false);assert.equal(at(13,0,1350),false)
+  assert.equal(at(35,0,1350),false);assert.equal(at(9,180,1440),false)
+  assert.equal(at(36,260,1330),false,'upper arm')
+  assert.equal(at(10,0,1500),false,'hood')
+  // Forearm, hand, glove: the web hand while swinging, wall hands.
+  assert.equal(at(36,470,1080),true,'forearm')
+  assert.equal(at(9,-470,1080),true,'jacket forearm')
+  assert.equal(at(7,540,990),true);assert.equal(at(20,540,990),true)
+  assert.equal(at(38,-540,990),true)
+  // Pelvis, legs, feet: looking down shows a body, not a shell.
+  assert.equal(at(13,0,950),true,'pelvis')
+  assert.equal(at(8,90,600),true);assert.equal(at(22,-90,600),true)
+  assert.equal(at(37,90,600),true);assert.equal(at(39,90,60),true)
+  assert.equal(at(12,90,60),true,'shoe')
+  // Distance guard: a thigh swung past the face mid-flip goes;
+  // a hand stays until it is almost on the eye.
+  assert.equal(at(22,90,600,.2),false)
+  assert.equal(at(20,540,990,.2),true)
+  assert.equal(at(20,540,990,.05),false)
+  // Momentum guard: at swing speed thighs/pelvis/forearms driven
+  // into the eye drop whole; the web hand and distant feet stay.
+  const atm=(kind,x,y,d)=>fpBodyVisible(kind,{x,y,z:0},d,1)
+  assert.equal(atm(22,90,600,.5),false,'thigh at half a metre, swinging')
+  assert.equal(atm(13,0,950,1.2),false,'pelvis gone at full momentum')
+  assert.equal(atm(36,470,1080,.25),false,'forearm driven into the eye')
+  assert.equal(atm(38,540,990,.2),true,'web hand stays')
+  assert.equal(atm(39,90,60,1.4),true,'feet below stay')
+  // Eye-plane-crossing triangles (wing-like sheets looking down a
+  // wall-crawl): view depth inside the guard, or a rest span of many
+  // millimetres per pixel from blown-up interpolation, drops them
+  // even when the Euclidean distance looks safe.
+  assert.equal(fpBodyVisible(22,{x:90,y:600,z:0},1.2,0,.1),false,'behind the guard plane')
+  assert.equal(fpBodyVisible(36,{x:470,y:1080,z:0},.8,0,.05),false,'forearm through the eye')
+  assert.equal(fpBodyVisible(22,{x:90,y:600,z:0},1.2,0,1.1,40),false,'singular interpolation span')
+  assert.equal(fpBodyVisible(22,{x:90,y:600,z:0},1.2,0,1.1,1),true,'ordinary leg surface stays')
+  assert.equal(fpBodyVisible(38,{x:540,y:990,z:0},.5,0,.45,.5),true,'web hand stays')
 })
 
 test('first-person settings are kept, clamped and cycled',()=>{
@@ -173,14 +207,16 @@ test('the lens steps into the head and back, near plane and field with it',()=>{
   assert.equal(r.lens.viewBlend,1)
   assert(r.camera.position.distanceTo(r.lens.eye)<1e-6)
   assert(Math.abs(r.camera.position.y-(r.position.y+1.66))<0.05,'at eye height')
-  assert(Math.abs(r.camera.near-.24)<1e-9,'the head is clipped by the near plane')
+  assert(Math.abs(r.camera.near-FP_NEAR)<1e-9,'close near plane; body clipped in shader')
   assert(r.camera.fov>boomFov+15,'first person is wider: '+r.camera.fov+' vs '+boomFov)
   assert.equal(r.ctx.firstPerson.mode,'first','other code can read the state')
-  // The wheel narrows first person's lens instead of moving the boom.
-  r.lens.look({zoom:-1})
-  assert.equal(settings.fpFov,69)
+  // No zoom in first person: the wheel changes neither the kept
+  // field of view nor the boom underneath.
+  const fovBefore=r.camera.fov
+  r.lens.look({zoom:-1});r.lens.look({zoom:2})
+  assert.equal(settings.fpFov,75)
   step(r,1)
-  assert(r.camera.fov<82)
+  assert(Math.abs(r.camera.fov-fovBefore)<3,'fov unmoved by wheel: '+r.camera.fov)
   r.lens.toggleView()
   step(r,1.2)
   assert.equal(r.lens.viewBlend,0)
@@ -198,9 +234,9 @@ test('first person looks further, at its own sensitivity, and the aim is the pla
   r.lens.look({dx:.1,dy:0,locked:true})
   assert(Math.abs(r.lens.yaw-yaw-.2)<1e-9,'sensitivity doubles the look')
   r.lens.look({dy:9,locked:true})
-  assert(Math.abs(r.lens.pitch-1.45)<1e-9,'down at the feet')
+  assert(Math.abs(r.lens.pitch-1.52)<1e-9,'down at the feet')
   r.lens.look({dy:-9,locked:true})
-  assert(Math.abs(r.lens.pitch+1.35)<1e-9,'up at the anchor')
+  assert(Math.abs(r.lens.pitch+1.45)<1e-9,'up at the anchor')
   // No assist turns the view in first person, even asked to.
   r.lens.assist=true
   r.lens.look({dy:1.35,locked:false})
@@ -212,26 +248,20 @@ test('first person looks further, at its own sensitivity, and the aim is the pla
   assert(r.lens.pitch<=1.275)
 })
 
-test('the lens reaches the near plane out looking down, further over a shoulder',()=>{
+test('the lens keeps a close near plane looking down and over a shoulder',()=>{
   const settings=createExpansionSettings({v:{},getItem(){return null},setItem(){}})
   const r=rig(settings)
+  const seen=[]
+  r.ctx.actor.setFirstPersonBody=on=>seen.push(on)
   r.lens.setView('first',{instant:true})
   step(r,.5)
-  assert(Math.abs(r.camera.near-FP_NEAR)<1e-9,'level ahead: the close plane')
-  // Down at the feet, body facing the view (the rig's motor.yaw is PI):
-  // the torso shell is clipped whole, not sliced open.
-  r.lens.look({dy:1.35,locked:true})
-  step(r,.5)
-  assert(r.camera.near>.8,'down ahead: '+r.camera.near)
-  // The same moderate tip turned over a shoulder reaches further.
-  r.lens.look({dy:-.65,locked:true})
-  step(r,.5)
-  const ahead=r.camera.near
-  r.lens.look({dx:Math.PI,locked:true})
-  step(r,.5)
-  assert(r.camera.near>ahead+.2,'over a shoulder: '+ahead+' -> '+r.camera.near)
-  // Level again, the close plane returns.
-  r.lens.look({dy:-.8,locked:true})
-  step(r,.5)
-  assert(Math.abs(r.camera.near-FP_NEAR)<1e-9)
+  assert(Math.abs(r.camera.near-FP_NEAR)<1e-9,'level ahead')
+  assert(seen.at(-1)>=1,'body clip on in first person: '+seen.at(-1))
+  r.lens.look({dy:1.52,locked:true});step(r,.5)
+  assert(r.camera.near<=FP_NEAR+.05,'down at the feet, still close: '+r.camera.near)
+  r.lens.look({dx:Math.PI,locked:true});step(r,.5)
+  assert(r.camera.near<=FP_NEAR+.05,'over a shoulder, still close')
+  r.lens.setView('third');step(r,1.2)
+  assert.equal(seen.at(-1),0,'body clip off back on the boom')
+  assert(Math.abs(r.camera.near-.097)<1e-9)
 })

@@ -4,7 +4,7 @@ import {register} from 'node:module'
 import {fileURLToPath} from 'node:url'
 import {readFileSync} from 'node:fs'
 import {outfits,outfit,dusk,slots,tailoring,dress,restain,garment,spiderCoverage,webCoverage,COAT,SHOE,CUFF,NONE,TRIM,UNDER,SUIT,SUITMETAL,SUITGLOSS,SUITLEG,SUITLEGWEB,EMBLEMDARK,EMBLEMRED,EMBLEMGOLD,EMBLEMWHITE,EMBLEMBOLD,MASK,MASKRED,MASKGOLD,MASKWHITE,GONE,GLOVE,BAKEDTORSO,BAKEDARM,BAKEDLEG,BAKEDGLOVE,BAKEDBOOT,BAKEDMASK} from '../src/player/wardrobe.js'
-import {closet,closetKey,earned,parse,goldTime,asks} from '../src/game/closet.js'
+import {closet,closetKey,earned,parse,goldTime,asks,v2Successor} from '../src/game/closet.js'
 
 import {webs,web,white,plain,swatch} from '../src/game/fiber/webs.js'
 import {people,person,rook} from '../src/player/people/index.js'
@@ -12,7 +12,7 @@ import {looks,lookOf} from '../src/game/look.js'
 
 // The panel imports its own style sheet, which Node does not read.
 register('data:text/javascript,export async function load(u,c,n){return u.endsWith(".css")?{format:"module",source:"",shortCircuit:true}:n(u,c)}')
-const {markup,webMarkup,personMarkup,step,COLUMNS,TABS,tabStep,coloursOf,torso,kindOf,orderedOutfits,hoodState}=await import('../src/game/input/outfits.js')
+const {markup,webMarkup,personMarkup,step,COLUMNS,TABS,tabStep,coloursOf,torso,kindOf,orderedOutfits,hoodState,previewHologram}=await import('../src/game/input/outfits.js')
 
 const INK=1,METAL=2,JACKET=9,HOOD=10,FACE=6
 const unit=hex=>[(hex>>16)/255,(hex>>8&255)/255,(hex&255)/255]
@@ -26,8 +26,8 @@ test('every outfit defines every garment, under a unique id and a name',()=>{
     assert.ok(o.unlock===undefined||o.unlock in asks)
     assert.equal(outfit(o.id),o)
   }
-  // One set for a finish and one for a fast finish; the rest are free.
-  assert.deepEqual(outfits.filter(o=>o.unlock).map(o=>o.unlock).sort(),['finish','gold'])
+  // Race locks (finish/gold) and progression level locks; the rest are free.
+  assert.deepEqual(outfits.filter(o=>o.unlock).map(o=>o.unlock).sort(),['finish','gold','lvl4','lvl9'])
   assert.equal(outfit('nothing'),undefined)
 })
 
@@ -107,7 +107,11 @@ test('without a finish, the locked sets stay locked and say what they ask',()=>{
   const store=storage()
   const c=closet({store})
   assert.equal(c.worn,start)
-  assert.deepEqual(c.list.filter(o=>!o.open).map(o=>o.ask).sort(),['Finish the race','Finish under 1:30'])
+  // Race locks plus the two progression-level locks (progression.test.mjs).
+  assert.deepEqual(c.list.filter(o=>!o.open).map(o=>o.ask).sort(),
+    ['Finish the race','Finish under 1:30',
+     'Reach level 4 — stop crimes, find backpacks, take photos',
+     'Reach level 9 — keep the city safe'].sort())
   assert.deepEqual(c.choose(goldSet.id),{set:start,locked:'Finish under 1:30'})
   assert.deepEqual(c.choose(finishSet.id),{set:start,locked:'Finish the race'})
   assert.equal(c.worn,start)
@@ -202,11 +206,15 @@ test('the Outfit swatches: suits then jackets in one grid, each labelled, locks 
   // The name and kind under every swatch, and the requirement in words under a locked one.
   assert.deepEqual([...html.matchAll(/<b>([^<]+)<\/b>/g)].map(m=>m[1]),ordered.map(o=>o.name))
   assert.deepEqual([...html.matchAll(/<span class="kind">([^<]+)<\/span>/g)].map(m=>m[1]),ordered.map(o=>kindOf(o)))
-  assert.deepEqual([...html.matchAll(/<small>([^<]+)<\/small>/g)].map(m=>m[1]),['Finish the race','Finish under 1:30'])
-  assert.equal((html.match(/class="lock"/g)||[]).length,2)
-  // Earned, the locks go.
+  assert.deepEqual([...html.matchAll(/<small>([^<]+)<\/small>/g)].map(m=>m[1]),
+    ['Finish the race','Finish under 1:30',
+     'Reach level 4 — stop crimes, find backpacks, take photos',
+     'Reach level 9 — keep the city safe'])
+  assert.equal((html.match(/class="lock"/g)||[]).length,4)
+  // Race-earned, the race locks go; the progression locks stay until
+  // the levels are earned (progression.test.mjs).
   c.finish(8000)
-  assert.equal((markup(c.list,c.worn.id).match(/aria-disabled|class="lock"|<small>/g)||[]).length,0)
+  assert.equal((markup(c.list,c.worn.id).match(/class="lock"/g)||[]).length,2)
   // Arrows: along the swatches and round the ends, a row up or down, up off the top to Back.
   assert.equal(COLUMNS,4)
   assert.equal(step(6,0,-1),5)
@@ -703,21 +711,40 @@ test('Dev mode hides FFH A-Q and the original suits; V2 is visible and worn migr
   assert.equal(c.worn.id,'ffhv2')
   assert(!c.list.some(o=>o.set.dev))
   for(const id of v2)assert(c.list.some(o=>o.set.id===id),id+' listed without Dev Mode')
-  assert(c.list.some(o=>o.set.id==='black-symbiote'))
+  // Black Symbiote is Dev Mode only too: Symbiote V2 is the only
+  // Symbiote a clean player is offered, and neither the original nor
+  // Black is deleted.
+  assert.equal(outfit('black-symbiote').dev,true)
+  assert(!c.list.some(o=>o.set.id==='black-symbiote'),'Black Symbiote hidden without Dev Mode')
+  assert.deepEqual(c.list.filter(o=>o.set.name.includes('Symbiote')).map(o=>o.set.id),
+    ['symbiotev2'],'only Symbiote V2 visible without Dev Mode')
+  assert.equal(c.choose('black-symbiote').locked,'Turn on Dev Mode')
+  assert.equal(c.choose('symbiote').locked,'Turn on Dev Mode')
+  assert.equal(v2Successor('black-symbiote').id,'symbiotev2')
+  assert.equal(v2Successor('symbiote').id,'symbiotev2')
   assert.equal(c.choose('ffhq').locked,'Turn on Dev Mode')
   assert.equal(c.choose('iron').locked,'Turn on Dev Mode','originals locked without Dev Mode')
   dev=true
   assert.deepEqual(c.list.filter(o=>o.set.dev).map(o=>o.set.id),
-    [...suits.map(o=>o.id),...variants.map(o=>o.id)])
+    [...suits.map(o=>o.id),...variants.map(o=>o.id),'black-symbiote'])
   assert.equal(c.choose('ffhq').set.id,'ffhq')
   assert.equal(c.choose('iron').set.id,'iron','originals wearable in Dev Mode')
+  assert.equal(c.choose('black-symbiote').set.id,'black-symbiote','Black Symbiote wearable in Dev Mode')
   // A stored worn original migrates to its own V2 successor on load.
   for(const [from,to] of [['homecoming','homecomingv2'],['upgraded','ffhv2'],
-    ['across','acrossv2'],['iron','ironv2'],['classic','classicv2'],['symbiote','symbiotev2']]){
+    ['across','acrossv2'],['iron','ironv2'],['classic','classicv2'],['symbiote','symbiotev2'],
+    ['black-symbiote','symbiotev2']]){
     const migrated=closet({store:storage({[closetKey]:JSON.stringify({outfit:from})})})
     assert.equal(migrated.worn.id,to,from+' migrates to '+to)
     assert(!migrated.worn.dev)
   }
+  const blackStore=storage({[closetKey]:JSON.stringify({outfit:'black-symbiote'})})
+  assert.equal(closet({store:blackStore}).worn.id,'symbiotev2',
+    'worn Black Symbiote migrates to Symbiote V2 with Dev Mode off')
+  assert.equal(JSON.parse(blackStore.data[closetKey]).outfit,'symbiotev2',
+    'the migration is stored, so it does not come back')
+  assert.equal(closet({store:storage({[closetKey]:JSON.stringify({outfit:'black-symbiote'})}),
+    devMode:()=>true}).worn.id,'black-symbiote','but stays worn in Dev Mode')
   // Peter's own outfit is the visible Classic V2, worn unpicked on cast.
   const cast=closet({store:storage()})
   cast.cast('peter')
@@ -757,4 +784,90 @@ test('Black Symbiote reference spider/rim/lenses and Iron Spider V2 gold',()=>{
   assert.match(layers,/ffhMethod>26\.5&&ffhMethod<27\.5/)
   assert.match(layers,/vec3 gold=vec3\(1\.02,\.70,\.20\)/)
   assert.match(layers,/spiderD\(vec2\(arcC,rest\.y-\(rest\.z>0\.\?1300\.:1258\.\)\)/)
+})
+
+test('customizer hologram holds only for an uncached suit load, then materializes',async()=>{
+  // A hand-cranked clock/timer queue, so the timing is exact.
+  let t=0,id=0;const jobs=new Map()
+  const clock={now:()=>t,
+    setTimeout:(fn,ms)=>{const i=++id;jobs.set(i,{at:t+ms,fn});return i},
+    clearTimeout:i=>jobs.delete(i),
+    advance(ms){t+=ms
+      for(const [i,j] of [...jobs].sort((a,b)=>a[1].at-b[1].at))
+        if(j.at<=t){jobs.delete(i);j.fn()}}}
+  const seen=[]
+  const holo=previewHologram({onChange:(state,name)=>seen.push(state+':'+name),
+    minShow:350,materialize:420,...clock})
+  const deferred=()=>{let resolve;const ready=new Promise(r=>resolve=r);return {cached:false,ready,resolve}}
+  const flush=async()=>{await null;await null}
+  // Cached (and jacket/procedural, painted at once): no hologram, ever.
+  holo.start({cached:true,ready:Promise.resolve(true)},'Symbiote V2')
+  holo.start(null,'Dusk')
+  assert.deepEqual(seen,['idle:Symbiote V2','idle:Dusk'])
+  // Uncached: loading at once, held to the minimum even when the
+  // load lands early, then a brief materialize, then clear.
+  const load=deferred()
+  holo.start(load,'Symbiote V2')
+  holo.start(load,'Symbiote V2') // mouseover within the card: no restart
+  assert.equal(seen.at(-1),'loading:Symbiote V2')
+  clock.advance(100);load.resolve(true);await flush()
+  clock.advance(249);assert.equal(holo.state,'loading','minimum hold, no flash')
+  clock.advance(1);assert.equal(holo.state,'materializing')
+  clock.advance(419);assert.equal(holo.state,'materializing')
+  clock.advance(1);assert.equal(holo.state,'idle')
+  // A stale load landing after another suit was hovered changes
+  // nothing; the current suit's own landing materializes it.
+  const stale=deferred(),current=deferred()
+  holo.start(stale,'Iron Spider V2');holo.start(current,'Classic V2')
+  stale.resolve(true);await flush();clock.advance(5000)
+  assert.equal(holo.state,'loading')
+  assert.equal(seen.at(-1),'loading:Classic V2')
+  current.resolve(true);await flush();clock.advance(0)
+  assert.equal(holo.state,'materializing')
+  clock.advance(420);assert.equal(holo.state,'idle')
+  // Stopping (another tab, panel close) clears it for good.
+  const stopped=deferred()
+  holo.start(stopped,'Across V2');holo.stop()
+  stopped.resolve(true);await flush();clock.advance(5000)
+  assert.equal(holo.state,'idle')
+  assert.equal(seen.at(-1),'idle:')
+})
+
+test('hologram overlay is wired to the real suit load, accessibly',()=>{
+  const panel=readFileSync(new URL('../src/game/input/outfits.js',import.meta.url),'utf8')
+  // Decorative projection, announced loading state, busy preview.
+  assert.match(panel,/class="cz-hologram" hidden aria-hidden="true"/)
+  assert.match(panel,/cz-holo-cone/)
+  assert.match(panel,/cz-holo-pedestal/)
+  assert.match(panel,/cz-holo-scan/)
+  assert.match(panel,/class="cz-holo-status" role="status" aria-live="polite"/)
+  assert.match(panel,/aria-busy="false"/)
+  assert.match(panel,/hologram\.start\(load, entry\.set\.name\)/)
+  assert.match(panel,/hologram\.stop\(\)/)
+  const css=readFileSync(new URL('../src/game/input/outfits.css',import.meta.url),'utf8')
+  assert.match(css,/\.cz-hologram \{[^}]*position:absolute;inset:0[^}]*pointer-events:none/,
+    'absolute overlay: no layout shift, drag still works')
+  assert.match(css,/\.cz-hologram\[hidden\] \{display:none\}/)
+  assert.match(css,/repeating-linear-gradient\(180deg,transparent 0 3px/,
+    'scanlines')
+  assert.match(css,/\.cz-holo-cone \{[^}]*clip-path:polygon/,
+    'light cone from the pedestal')
+  assert.match(css,/\.cz-holo-ring \{[^}]*border-radius:50%/,'pedestal rings')
+  assert.match(css,/is-materializing[^}]*cz-holo-materialize \.42s/)
+  assert.match(css,/@media \(prefers-reduced-motion:reduce\)/)
+  // The load state is the suit's own: preview returns wear()'s
+  // {cached, ready}, cached only when textures and shell are decoded.
+  const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8')
+  assert.match(main,/preview\(set\)\{previewSet=set;const load=game\.actor\.wear\(set\);refresh=true;return load\}/)
+  const player=readFileSync(new URL('../src/player/index.js',import.meta.url),'utf8')
+  assert.match(player,/cached:textures\.cached && shell\.cached/)
+  assert.match(player,/wearLoad && !wearLoad\.settled \? wearLoad/,
+    're-hovering the loading suit keeps its pending load')
+  const ffh=readFileSync(new URL('../src/player/ffh-suit.js',import.meta.url),'utf8')
+  assert.match(ffh,/if \(entry\?\.result\) \{\s+apply\(entry\.result\)/,
+    'cached textures re-apply at once')
+  assert.match(ffh,/uniforms\.ffhReady\.value = 0/,
+    'previous atlas not sampled while the new suit loads')
+  const shell=readFileSync(new URL('../src/player/suit-shell.js',import.meta.url),'utf8')
+  assert.match(shell,/export function suitShellReady/)
 })

@@ -8,7 +8,7 @@ import { print } from './print.js'
 import { denim, redye } from './denim.js'
 import { suitTextures } from './suit-material.js'
 import { loadFfh, ffhPlaceholder } from './ffh-suit.js'
-import { suitShell } from './suit-shell.js'
+import { suitShell, suitShellReady } from './suit-shell.js'
 import { dusk, outfit, dress } from './wardrobe.js'
 import { applyRaisedHood } from './hood.js'
 import { expansionSettings } from '../expansion/settings.js'
@@ -81,7 +81,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     suitLeather:u(suitTextures().leather),
     ffhMap:u(ffhPlaceholder()), ffhNorm:u(ffhPlaceholder()), ffhReady:u(0), ffhMethod:u(0),
     look:u(new T.Vector4()), motion:u(new T.Vector4()), recognition:u(new T.Vector3()),
-    expressiveLenses:u(0),
+    expressiveLenses:u(0), fpBody:u(0),
     flow:u(new T.Vector3()), curlLag:u(new T.Vector3()), damp:u(new T.Vector2(-1e4,0))
   }
   const {actor,bones,bind,exits} = assemble(asset,uniforms,look,sewn)
@@ -101,7 +101,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
   const where = new T.Vector3()
   const draft = new T.Vector3()
   const up = new T.Vector3(0,1,0)
-  let spray
+  let spray,eyesHeld=false
   const player={root,update,wear,setHood,feet,eyes,wrists,action:null,limits:null,wallContacts:wallContacts(table),cadence,pace:hold.pace,
     get outfit(){return worn},
     get hoodUp(){return hoodUp},
@@ -113,6 +113,14 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     // Dev-mode-gated expressive lenses (Nathan approval pending for
     // public use): default 0 keeps the shipped lens behaviour exact.
     setExpressiveLenses(on){uniforms.expressiveLenses.value=on?1:0},
+    setAnimSource(source){overlay.setSource(source)},
+    // Eyes Open intro: lenses open, gaze centred, while the drawn
+    // loading lenses land on them (main.js introFrame).
+    holdEyesOpen(on){eyesHeld=!!on;if(eyesHeld)uniforms.look.value.set(0,0,0,0)},
+    // First-person body clip (layers.js): 1 while the lens is in the
+    // head, so only forearms/hands/pelvis/legs/feet draw. The lens
+    // drives it from the blend; crowd copies get their own 0.
+    setFirstPersonBody(on){uniforms.fpBody.value=typeof on==='number'?on:on?1:0},
     get expressiveLenses(){return uniforms.expressiveLenses.value>0},
     toggleDance:groove.toggle,playDance:groove.play,get danceName(){return groove.current},
     get dancing(){return groove.active},get travel(){return groove.travel},
@@ -128,8 +136,8 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
   // cannot), the tailored figure's baked paint groups stand in. Every
   // other outfit -- jackets and procedural suits -- is the tailored
   // figure exactly as before, restored by visibility alone.
-  const shells = new Map()
-  let shellWanted = null
+  const shells = new Map(), shellJobs = new Map()
+  let shellWanted = null, wearLoad = null
   const applyShell = () => {
     let shown = false
     for (const [method, mesh] of shells) {
@@ -139,24 +147,44 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     }
     actor.visible = !shown
   }
+  // {cached, ready} for the shell half of wearing a baked suit:
+  // cached when its geometry is already decoded (this actor's mesh
+  // or the shared cache), ready once the mesh is in or has failed
+  // (the tailored figure then stands in, as before).
   function setShell(method) {
     shellWanted = method
-    if (method && !shells.has(method)) {
+    if (!method) {
+      applyShell()
+      return {cached:true, ready:Promise.resolve(true)}
+    }
+    const cached = !!shells.get(method) || suitShellReady(look.id, method)
+    if (!shells.has(method)) {
       shells.set(method, null)
-      suitShell(look.id, actor, method).then(mesh => {
-        if (!mesh) { shells.delete(method); applyShell(); return }
+      shellJobs.set(method, suitShell(look.id, actor, method).then(mesh => {
+        if (!mesh) { shells.delete(method); shellJobs.delete(method); applyShell(); return false }
         shells.set(method, mesh)
         actor.parent.add(mesh)
         figureShadows.add(mesh)
         applyShell()
-      })
+        return true
+      }))
     }
     applyShell()
+    return {cached, ready:shellJobs.get(method) ?? Promise.resolve(true)}
   }
+  // Wearing a set returns its load state, {cached, ready}, for the
+  // customizer's hologram placeholder: a jacket or procedural suit
+  // is painted at once (cached), a baked suit is cached only when
+  // its textures and shell geometry are both already decoded, and
+  // ready resolves when both have landed (or failed to the fallback).
+  // Re-wearing the set already on returns the same pending load, or
+  // cached once it has settled, so hovering it again shows nothing.
   function wear(set) {
     if (typeof set === 'string') set = outfit(set)
     set ||= dusk
-    if (set === worn) return
+    if (set === worn)
+      return wearLoad && !wearLoad.settled ? wearLoad
+        : {cached:true, ready:Promise.resolve(true)}
     const pigment = actor.geometry.getAttribute('pigment')
     cut ??= pigment.array.slice()
     dress(pigment.array,cut,actor.userData.parts,set,actor.geometry.getAttribute('position').array)
@@ -165,9 +193,15 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     if (own && !set.suit) for (const i of own.at) pigment.array.set(own.own,i)
     pigment.needsUpdate = true
     if (set.trousers !== worn?.trousers) redye(uniforms.twill.value,set)
-    if (set.suit?.baked) loadFfh(uniforms, set.suit.baked)
-    setShell(set.suit?.baked ?? null)
+    const textures = set.suit?.baked ? loadFfh(uniforms, set.suit.baked)
+      : {cached:true, ready:Promise.resolve(true)}
+    const shell = setShell(set.suit?.baked ?? null)
     worn = set
+    const load = {cached:textures.cached && shell.cached, settled:false,
+      ready:Promise.all([textures.ready, shell.ready]).then(() => true)}
+    load.ready.then(() => { load.settled = true })
+    wearLoad = load
+    return load
   }
   // Hood up/down at once, no re-cut and no reload: repaint only the
   // raised shell's paint group on the figure as dressed. Before the
@@ -204,6 +238,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     bounds.restore()
     hold.restore()
     animate(t,dt,speed,reset,action)
+    if(eyesHeld)uniforms.look.value.set(0,0,0,0)
     // G: dance in place. Any step, jump or swing hands the figure back.
     const dancing=groove(dt,!action || action.mode==='ground',speed,reset)
     // Free-movement/swing pose overlay (crouch, emotes, vault, catch...):

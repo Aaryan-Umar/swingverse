@@ -5,6 +5,7 @@
 // the marked spot. Neutral module: neither the game nor the
 // expansion imports the other through it.
 let places = []
+const dynamic = new Map()
 
 // Street datum in world metres: the city's roads/sidewalks sit at
 // y=-19.2, not y=0. Ground floors, street doors, lift triggers and
@@ -12,7 +13,7 @@ let places = []
 // above the street. (landmarks.js exports the same value.)
 export const STREET_Y = -19.2
 
-// Each place: {name, kind:'building'|'subway'|'exit'|'landmark', x, z}
+// Each place: {name, kind:'building'|'subway'|'exit'|'landmark'|'crime', x, z}
 // in world metres. Explorable landmarks publish x/z at their actual
 // street door, and may also carry door:{x,y,z} / entry:{...} so
 // guidance can target the door itself.
@@ -52,7 +53,16 @@ export function setMapPlaces(list) {
   return places
 }
 
-export function mapPlaces() { return places }
+export function mapPlaces() { return dynamic.size ? [...places,...dynamic.values()] : places }
+
+// A transient place (a crime in progress) marked on both maps while
+// it lasts, without disturbing the static registry a city rebuild
+// replaces. Pass null to clear that kind.
+export function setDynamicMapPlace(kind,place) {
+  if (!place) dynamic.delete(kind)
+  else dynamic.set(kind,Number.isFinite(place.y) ? place : {...place,y:STREET_Y})
+  return dynamic.get(kind) ?? null
+}
 
 // The place the player picked on the big map to be guided to.
 let waypoint = null

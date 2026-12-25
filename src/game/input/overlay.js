@@ -5,9 +5,9 @@ import { fill } from './stub.js'
 import { markup as menuCard, key, SETTINGS, spoken, offered } from './menu.js'
 import { keeper } from './keep.js'
 
-const touch = (role, label) => `
+const touch = (role, label, short='') => `
   <button data-hold="${role}" type="button" aria-label="${label}">
-    ${ring}${icon(role)}
+    ${ring}${icon(role)}${short ? `<span class="pad-label" aria-hidden="true">${short}</span>` : ''}
   </button>`
 
 function markup(options) {
@@ -20,6 +20,7 @@ function markup(options) {
           <span>${key('E')} Hold to swing</span>
           <span>${key('Space')} Jump</span>
           <span>${key('Q')} Dive</span>
+          <span class="roomy">${key('J')} Attack · ${key('K')} Web · ${key('L')} Heavy</span>
           <span class="roomy">${key('F')}/${key('B')} Flip in the air</span>
           <span class="menu-key">${key('Esc')} Menu</span>
         </div>
@@ -31,13 +32,14 @@ function markup(options) {
       </div>
       <div class="pad">
         <div class="stick" aria-hidden="true">${ring}<i></i></div>
-        ${touch('jump','Jump')}${touch('dive','Dive')}${touch('grip','Hold and drag to swing')}
+        ${touch('jump','Jump')}${touch('dive','Dive')}${touch('attack','Attack','Attack')}${touch('grip','Hold and drag to swing')}
+        ${touch('dodge','Dodge','Dodge')}${touch('webShot','Web-shot','Web')}${touch('throwProp','Throw','Throw')}${touch('gadget','Impact web gadget','Impact')}${touch('tripWeb','Trip web gadget','Trip')}
       </div>
       <output></output>
     </div>
     <div class="corner" role="group" aria-label="Game">
       <button class="pause" type="button" data-nopad data-do="togglePause" aria-label="Pause" title="Pause (Esc)"
-              aria-keyshortcuts="P Escape" aria-haspopup="dialog">${ring}${icon('pause')}</button>
+              aria-keyshortcuts="P Escape /" aria-haspopup="dialog">${ring}${icon('pause')}</button>
     </div>
     <dialog class="card" aria-labelledby="pause-title">
       <article>${menuCard(options)}

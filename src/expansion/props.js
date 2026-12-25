@@ -2,6 +2,8 @@ import * as T from 'three'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
 import {densityScale} from './settings.js'
 import {suitTextures} from '../player/suit-material.js'
+import {poseFigure,envTexture} from './npc-figure.js'
+export {envTexture}
 
 // Street props layered over the native cities: bus stops with waiting
 // people, simple parked cars (static, deliberately outside the native
@@ -51,38 +53,6 @@ const unitSphere = new T.SphereGeometry(1,14,10)
 const unitCyl = new T.CylinderGeometry(1,1,1,14)
 const unitPlane = new T.PlaneGeometry(1,1)
 
-// The scene has no environment map, so paint/glass/metal shaded flat
-// (and metalness just went black). One tiny generated equirect sky
-// (zenith, warm horizon, dark ground, sun blob) shared as envMap by
-// every prop/people material gives real reflections for ~zero cost:
-// it is a 128x64 DataTexture, no download, no PMREM pass.
-let envTex = null
-export function envTexture() {
-  if (envTex) return envTex
-  const w = 128, h = 64, data = new Uint8Array(w*h*4)
-  for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
-    const v = y/(h-1) // 0 zenith .. 1 nadir
-    let r,g,b
-    if (v < .48) { const k = v/.48
-      r = .34+.5*k; g = .47+.38*k; b = .68+.24*k }
-    else if (v < .54) { r = 1.15; g = .92; b = .68 } // warm horizon
-    else { const k = (v-.54)/.46
-      r = .30-.16*k; g = .27-.14*k; b = .24-.11*k }
-    // Sun blob so glossy paint/glass has something to catch.
-    const dx = Math.min(Math.abs(x/w-.72),1-Math.abs(x/w-.72))
-    const sun = Math.exp(-(dx*dx*90+(v-.42)**2*260))*1.6
-    const i = (y*w+x)*4
-    data[i] = Math.min(255,(r+sun)*255)
-    data[i+1] = Math.min(255,(g+sun*.82)*255)
-    data[i+2] = Math.min(255,(b+sun*.55)*255)
-    data[i+3] = 255
-  }
-  envTex = new T.DataTexture(data,w,h)
-  envTex.mapping = T.EquirectangularReflectionMapping
-  envTex.colorSpace = T.SRGBColorSpace
-  envTex.needsUpdate = true
-  return envTex
-}
 
 // Tileable micro-grain (normal + roughness) generated once on a canvas:
 // breaks up flat CG surfaces (tyres, concrete, cloth, dirty paint)
@@ -459,11 +429,29 @@ function posterTexture() {
     ]
     for (const [bg,fg,big,small] of designs)
       posterTexCache.push(canvasTexture(256,384,(ctx,w,h) => {
-        ctx.fillStyle = bg; ctx.fillRect(0,0,w,h)
+        const grad = ctx.createLinearGradient(0,0,0,h)
+        grad.addColorStop(0,bg); grad.addColorStop(1,'#101216')
+        ctx.fillStyle = grad; ctx.fillRect(0,0,w,h)
         ctx.fillStyle = fg
         ctx.beginPath(); ctx.arc(w*.72,h*.26,58,0,7); ctx.fill()
+        // Skyline silhouette with lit windows.
+        ctx.fillStyle = 'rgba(8,10,16,.72)'
+        let px = 0, seed = bg.length*7919
+        const rnd = () => (seed=(seed*16807)%2147483647)/2147483647
+        while (px < w) {
+          const bw = 18+rnd()*44, bh = 40+rnd()*110
+          ctx.fillRect(px,h*.62-bh,bw,bh)
+          ctx.fillStyle = 'rgba(255,232,175,.85)'
+          for (let wy=h*.62-bh+8; wy<h*.62-8; wy+=12)
+            for (let wx=px+5; wx<px+bw-5; wx+=11)
+              if (rnd()<.45) ctx.fillRect(wx,wy,4,6)
+          ctx.fillStyle = 'rgba(8,10,16,.72)'
+          px += bw+3
+        }
         ctx.fillStyle = 'rgba(255,255,255,.16)'
         for (let i=0;i<5;i++) ctx.fillRect(0,h*.52+i*16,w,5)
+        ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 4
+        ctx.strokeRect(6,6,w-12,h-12)
         ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'
         ctx.font = '900 54px system-ui,sans-serif'
         ctx.fillText(big,20,h*.72)
@@ -503,6 +491,12 @@ export function makeBusStop() {
     }
     ctx.fillStyle = 'rgba(0,0,0,.55)'
     ctx.fillRect(0,h/3,w,3); ctx.fillRect(0,2*h/3,w,3)
+    ctx.fillStyle = 'rgba(255,220,175,.28)'
+    ctx.fillRect(0,h/3+3,w,2); ctx.fillRect(0,2*h/3+3,w,2)
+    ctx.fillStyle = 'rgba(30,20,12,.6)'
+    for (const x of [24,w/2,w-24]) for (const y of [h/6,h/2,5*h/6]) {
+      ctx.beginPath(); ctx.arc(x,y,3,0,7); ctx.fill()
+    }
   })
   const bench = new T.Mesh(unitRound,new T.MeshStandardMaterial({
     map:woodTex,color:0xb99b78,roughness:.82,envMap:envTexture(),
@@ -730,7 +724,7 @@ export function birdReaction({dist,threatHeight=0,landed=false}) {
 // scripts/nyc-props.mjs). Geometry is a lazy chunk so the initial
 // download is unchanged; pools fill in when it arrives.
 let nycGeos = null, nycLoading = null
-function loadNycProps() {
+export function loadNycProps() {
   nycLoading ??= Promise.all([import('./nyc-props-data.js'),
     import('./sketchfab-lod-data.js').catch(()=>({SKETCHFAB_LOD:{}}))])
     .then(([{NYC_PROPS},{SKETCHFAB_LOD}]) => {
@@ -818,6 +812,8 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
     // Static props frustum-cull normally (people/pigeons do not: their
     // parts move around the group origin).
     group.traverse(o => { if (o.isMesh) o.frustumCulled = true })
+    // Local transforms are built once; placement moves the root only.
+    ctx.freezeStatic?.(group)
     ctx.scene.add(group)
     const item = {kind,group,placed:false,retry:rand(0,1.5),...extra}
     pools[kind].push(item)
@@ -854,7 +850,7 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
         item.lodSwapped = true
         const lod = makeNycProp('lodCompact')
         lod.scale.set(1.15,1,1.35)
-        item.group.clear(); item.group.add(lod)
+        item.group.clear(); item.group.add(lod); ctx.freezeStatic?.(item.group)
       })
     while (ensureBudget > 0 && pools.coneClusters.length < counts.coneClusters)
       addItem('coneClusters',makeConeCluster(3+Math.floor(Math.random()*3)))
@@ -968,8 +964,8 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
     const kind = {busStops:'busstop',parked:'parked',
       coneClusters:'cones',lamps:'lamp',pigeonFlocks:'pigeons',
       carts:'cart',newsstands:'newsstand',scaffolds:'scaffold',
-      steamVents:'steam',dumpsters:'cart',hydrants:'cart',
-      trashcans:'cart'}[item.kind]
+      steamVents:'steam',dumpsters:'dumpster',hydrants:'hydrant',
+      trashcans:'trashcan'}[item.kind]
     const spot = place(kind,player)
     if (!spot) { item.retry = rand(.8,2.2); return }
     // Props keep their distance from their own kind: placement only
@@ -994,7 +990,7 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
     }
   }
 
-  function stepWaiters(item,dt,player) {
+  function stepWaiters(item,dt,player,action,heli) {
     const spot = item.spot
     const cos = Math.cos(spot.yaw), sin = Math.sin(spot.yaw)
     for (const w of item.waiters) {
@@ -1005,8 +1001,9 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
         spot.y+(w.sitting?.34:0),
         spot.z-w.slotX*sin+localZ*cos)
       w.group.rotation.y = spot.yaw+Math.sin(elapsed*.24+w.phase)*.14
-      w.group.rotation.z = Math.sin(elapsed*.7+w.phase)*.022 // weight shift
-      w.group.scale.setScalar(w.spec.height/1.72)
+      w.group.rotation.z = 0 // poseFigure owns weight shift/breathing
+      // Group scale (height/build) is set by makeFigure; overriding
+      // it here flattened every waiter's build to the same body.
       const dist = Math.hypot(w.group.position.x-player.x,
         w.group.position.z-player.z)
       const showDetail = dist < 42
@@ -1018,34 +1015,39 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
         for (const m of w.detailParts || []) m.visible = showDetail
       }
       const watching = dist < 20
-      // Idle life: phone, looking down the road for the bus, head turns;
-      // a close player gets looked at instead.
+      // A hard landing beside the stop startles the queue; the
+      // helicopter draws eyes up. Otherwise idle life: phone,
+      // looking down the road for the bus, head turns.
+      const landed = action?.mode === 'land' && action.age < .3 &&
+        action.impact > 6
+      if (landed && dist < 14) w.react = .8
+      w.react = Math.max(0,(w.react || 0)-dt)
+      const heliNear = heli?.present && Math.hypot(
+        w.group.position.x-heli.position.x,
+        w.group.position.z-heli.position.z) < 90
+      const onPhone = w.usesPhone && !watching && w.react <= 0 && !heliNear
+      // Full figure pose (breathing, sit/phone/idle) instead of the
+      // old hand-set arm/leg angles that left torsos frozen. Far
+      // waiters keep their last pose: nobody reads breathing at 60 m.
+      if (dist < 55 || w.react > 0)
+        poseFigure(w,w.react > 0 ? 'flinch'
+          : w.sitting ? 'sit' : onPhone ? 'phone' : 'idle',
+          elapsed*.9+w.phase,1)
       w.look -= dt
       if (w.look <= 0) w.look = rand(2.5,6)
-      const headYaw = watching
-        ? clamp(Math.atan2(player.x-w.group.position.x,
-            player.z-w.group.position.z)-spot.yaw,-1,1)
+      const headYaw = watching || heliNear
+        ? clamp(Math.atan2((heliNear ? heli.position.x : player.x)-
+            w.group.position.x,(heliNear ? heli.position.z : player.z)-
+            w.group.position.z)-spot.yaw,-1,1)
         : Math.sin(elapsed*.35+w.phase)*.55
       w.head.rotation.y += clamp(headYaw-w.head.rotation.y,-3*dt,3*dt)
-      w.head.rotation.x = w.usesPhone && !watching ? .42 : watching ? -.08 : .04
-      const armBend = w.usesPhone && !watching ? -1.15 : -.18
-      for (const arm of w.arms) {
-        arm.shoulder.rotation.x +=
-          clamp(armBend-arm.shoulder.rotation.x,-4*dt,4*dt)
-        if (arm.elbow) arm.elbow.rotation.x = w.usesPhone && !watching ? -.75 : -.25
-      }
-      if (w.sitting) for (const leg of w.legs) {
-        leg.hip.rotation.x = -1.45
-        if (leg.knee) leg.knee.rotation.x = 1.4
-      } else {
-        for (const leg of w.legs) {
-          leg.hip.rotation.x = Math.sin(elapsed*.7+w.phase)*.03
-          if (leg.knee) leg.knee.rotation.x = .04
-        }
-      }
+      if (!onPhone) w.head.rotation.x = heliNear ? -.55
+        : watching ? -.08 : w.head.rotation.x
       if (w.phone) {
-        w.phone.visible = !!w.usesPhone && !watching
-        w.phone.position.set(0,1.22,.3)
+        w.phone.visible = !!onPhone
+        w.phone.position.set(w.sitting ? 0 : .07,
+          w.sitting ? .82 : 1.21,.3)
+        w.phone.rotation.x = .5
       }
     }
   }
@@ -1143,7 +1145,7 @@ export function createStreetProps(ctx,{settings,makePerson,place}) {
             s.material.opacity = Math.sin(t*Math.PI)*.34
           }
         }
-        else if (kind === 'busStops') stepWaiters(item,dt,player)
+        else if (kind === 'busStops') stepWaiters(item,dt,player,action,heli)
         else if (kind === 'pigeonFlocks') stepFlock(item,dt,player,action,heli)
         else if (kind === 'lamps') {
           const lamp = item.lamp

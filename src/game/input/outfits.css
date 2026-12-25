@@ -223,20 +223,131 @@ body:has(.ink-controls dialog[open] .customizer)::after {
 }
 .ink-controls .cz-preview:active {cursor:grabbing}
 .ink-controls .cz-preview-name {
-  position:absolute;left:50%;bottom:14px;transform:translateX(-50%);white-space:nowrap;
+  position:absolute;z-index:3;left:50%;bottom:14px;transform:translateX(-50%);white-space:nowrap;
   padding:5px 16px;background:#04121fcc;border:1px solid var(--cz-line);
   color:var(--cz-cyan);font:italic 800 16px/1 'Barlow Condensed',sans-serif;
   letter-spacing:.07em;text-transform:uppercase;
   clip-path:polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%);
 }
 .ink-controls .cz-preview .spin {
-  position:absolute;top:50%;width:44px;height:64px;transform:translateY(-50%);
+  position:absolute;z-index:3;top:50%;width:44px;height:64px;transform:translateY(-50%);
   color:var(--cz-cyan);background:#04121f99;border:1.5px solid var(--cz-line);
   font-size:30px;line-height:1;
 }
 .ink-controls .cz-preview .spin[data-spin="-1"] {left:4px}
 .ink-controls .cz-preview .spin[data-spin="1"] {right:4px}
 .ink-controls .cz-preview .spin:hover {border-color:var(--cz-cyan);color:#fff}
+/* ---- Hologram placeholder: a blue scanlined figure in a light cone
+   over a ringed pedestal, holding the preview window only while a
+   hovered suit actually loads (outfits.js previewHologram). Absolute
+   and pointer-events:none, so no layout shift and the drag/spin
+   controls keep working under it; a cached suit never shows it. ---- */
+.ink-controls .cz-hologram {
+  position:absolute;inset:0;z-index:2;overflow:hidden;pointer-events:none;
+  background:
+    radial-gradient(ellipse 62% 46% at 50% 88%,#19e3e038,transparent 70%),
+    linear-gradient(180deg,#03101d66,#03101d99);
+}
+.ink-controls .cz-hologram[hidden] {display:none}
+/* Scanlines over the whole projection, and one brighter scan band
+   travelling down it while the suit loads. */
+.ink-controls .cz-hologram::after {
+  content:'';position:absolute;inset:0;
+  background:repeating-linear-gradient(180deg,transparent 0 3px,#7df3ff0d 3px 4px);
+}
+.ink-controls .cz-hologram::before {
+  content:'';position:absolute;left:6%;right:6%;height:64px;top:-64px;z-index:1;
+  background:linear-gradient(180deg,transparent,#7df3ff21 55%,#bffcff40 82%,transparent);
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 20% 80%,transparent);
+  mask-image:linear-gradient(90deg,transparent,#000 20% 80%,transparent);
+}
+.ink-controls .cz-hologram.is-loading::before {animation:cz-holo-scan 1.5s linear infinite}
+@keyframes cz-holo-scan {to {transform:translateY(120vh)}}
+/* The light cone: narrow at the pedestal, widening up around the figure. */
+.ink-controls .cz-holo-cone {
+  position:absolute;left:50%;bottom:9%;width:74%;height:80%;
+  transform:translateX(-50%);
+  clip-path:polygon(39% 100%,61% 100%,93% 0,7% 0);
+  background:
+    repeating-linear-gradient(180deg,transparent 0 5px,#7df3ff17 5px 6px),
+    linear-gradient(0deg,#19e3e059,#19e3e01f 55%,transparent);
+}
+.ink-controls .cz-holo-figure {
+  position:absolute;left:50%;bottom:11%;height:72%;max-width:82%;
+  transform:translateX(-50%);
+  filter:drop-shadow(0 0 10px #19e3e099) drop-shadow(0 0 30px #19e3e04d);
+}
+.ink-controls .cz-hologram.is-loading .cz-holo-figure {
+  animation:cz-holo-flicker 1.6s ease-in-out infinite;
+}
+@keyframes cz-holo-flicker {
+  0%,100% {opacity:.92;transform:translateX(-50%) translateY(0)}
+  48% {opacity:1;transform:translateX(-50%) translateY(-4px)}
+  52% {opacity:.78}
+  56% {opacity:1}
+}
+/* The pedestal: concentric glowing rings the figure stands in. */
+.ink-controls .cz-holo-pedestal {
+  position:absolute;left:50%;bottom:6.5%;width:min(64%,350px);height:66px;
+  transform:translateX(-50%);
+  background:radial-gradient(ellipse 50% 50% at 50% 50%,#19e3e04d,transparent 72%);
+}
+.ink-controls .cz-holo-ring {
+  position:absolute;inset:0;border:2px solid #4deef2;border-radius:50%;
+  box-shadow:0 0 14px #19e3e080,inset 0 0 18px #19e3e04d;
+}
+.ink-controls .cz-holo-ring:nth-child(2) {inset:17% 15%;border-style:dashed;opacity:.75}
+.ink-controls .cz-holo-ring:nth-child(3) {inset:32% 30%;opacity:.55}
+.ink-controls .cz-hologram.is-loading .cz-holo-ring {animation:cz-holo-pulse 1.5s ease-in-out infinite}
+.ink-controls .cz-hologram.is-loading .cz-holo-ring:nth-child(2) {animation-delay:.25s}
+.ink-controls .cz-hologram.is-loading .cz-holo-ring:nth-child(3) {animation-delay:.5s}
+@keyframes cz-holo-pulse {
+  0%,100% {box-shadow:0 0 8px #19e3e059,inset 0 0 12px #19e3e033}
+  50% {box-shadow:0 0 20px #19e3e0b3,inset 0 0 24px #19e3e066}
+}
+.ink-controls .cz-holo-label {
+  position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:2;
+  display:flex;flex-direction:column;align-items:center;gap:1px;
+  max-width:92%;padding:6px 18px;text-align:center;white-space:nowrap;
+  background:#04121fd9;border:1px solid var(--cz-line);
+  clip-path:polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%);
+}
+.ink-controls .cz-holo-name {
+  overflow:hidden;text-overflow:ellipsis;max-width:100%;
+  color:#bffcff;font:italic 800 19px/1.1 'Barlow Condensed',sans-serif;
+  letter-spacing:.07em;text-transform:uppercase;
+}
+.ink-controls .cz-holo-sub {
+  max-width:100%;overflow:hidden;text-overflow:ellipsis;
+  color:var(--cz-cyan);font:700 11px/1.2 Barlow,sans-serif;
+  letter-spacing:.14em;text-transform:uppercase;
+}
+@media (max-width:760px) {
+  .ink-controls .cz-holo-label {padding:5px 10px}
+  .ink-controls .cz-holo-name {font-size:15px}
+  .ink-controls .cz-holo-sub {font-size:9.5px;letter-spacing:.08em}
+  .ink-controls .cz-holo-pedestal {width:82%}
+}
+/* Materialize: the projection flares, the rings throw out, and the
+   whole placeholder dissolves over the landed suit (JS hides it at
+   the end of the same 420ms; reduced motion skips both). */
+.ink-controls .cz-hologram.is-materializing {animation:cz-holo-materialize .42s ease-out forwards}
+.ink-controls .cz-hologram.is-materializing::before {animation:cz-holo-scan .42s linear forwards}
+.ink-controls .cz-hologram.is-materializing .cz-holo-ring {animation:cz-holo-throw .42s ease-out forwards}
+@keyframes cz-holo-materialize {
+  0% {opacity:1;filter:brightness(1.7)}
+  45% {opacity:.85;filter:brightness(1.25)}
+  100% {opacity:0;filter:brightness(1)}
+}
+@keyframes cz-holo-throw {
+  to {transform:scale(1.28);opacity:0}
+}
+/* The loading announcement for assistive tech; the hologram itself
+   is decorative (aria-hidden in outfits.js). */
+.ink-controls .cz-holo-status {
+  position:absolute;width:1px;height:1px;margin:-1px;padding:0;
+  overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0;
+}
 /* ---- Detail panel ---- */
 .ink-controls .cz-detail {
   grid-area:detail;align-self:start;margin:26px 26px 0 0;padding:0 0 16px;

@@ -7,6 +7,7 @@ import {contactInk,wallShade} from './touch.js'
 import {shadowCode} from './shadows.js'
 import {scatter as streetLight} from './scatter.js'
 import {edgeActor} from '../player/edge.js'
+import {detachRoots} from '../perf.js'
 
 const quad=/* glsl */`
 varying vec2 point;
@@ -161,8 +162,11 @@ export function film(ctx){
     }
     if(batch.children.length){
       r.setRenderTarget(hdr)
+      // Batch roots still live in the scene; compile would count
+      // their lights twice (perf.js detachRoots).
+      const restore=detachRoots(batch,[...batch.children])
       r.compile(batch,camera,scene)
-      batch.children.length=0
+      restore()
       r.getContext().flush()
     }
     r.setRenderTarget(target)
@@ -183,10 +187,12 @@ export function film(ctx){
         seen.add(o)
       }
       r.setRenderTarget(hdr)
-      if(r.compileAsync)await r.compileAsync(batch,camera,scene)
-      else r.compile(batch,camera,scene)
+      const restore=detachRoots(batch,[...batch.children])
+      const pending=r.compileAsync?r.compileAsync(batch,camera,scene):null
+      if(!pending)r.compile(batch,camera,scene)
+      restore()
+      if(pending)await pending
       r.getContext().flush()
-      batch.children.length=0
       await tick('prime:'+Math.min(fresh.length,i+3)+'/'+fresh.length)
     }
     r.setRenderTarget(target)

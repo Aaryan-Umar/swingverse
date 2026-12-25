@@ -6,6 +6,24 @@ import * as T from 'three'
 // suit design, so there is no blank or broken frame. Crowd actors share
 // the player's uniform objects, so one load dresses everyone.
 const loading = new Map()
+// Decoded sets kept: the worn suit and the last few previewed. A 2048
+// albedo + 1024 normal is ~28 MB on the card, and the customizer can
+// walk all 29 methods (Dev variants included), which held every set
+// for the session. Evicted sets dispose their textures and reload
+// from the HTTP cache if worn again, through the same placeholder
+// path as a first wear; the applied set is never evicted.
+const KEEP = 4
+let applied = null
+function evict() {
+  const ready = [...loading].filter(([,e]) => e.result)
+  while (ready.length > KEEP) {
+    const at = ready.findIndex(([method]) => method !== applied)
+    if (at < 0) return
+    const [method,entry] = ready.splice(at,1)[0]
+    loading.delete(method)
+    entry.result.map.dispose(); entry.result.norm.dispose()
+  }
+}
 const dataLoaders = { ffh: () => import('./ffh-data.js') }
 const methodIndex = {ffh:0, a:1, b:2, c:3, d:4, e:5, f:6, g:7, h:8, i:9, j:10, k:11, l:12, m:13, n:14, o:15, p:16, q:17, homecoming:18, across:19, iron:20, classic:21, symbiote:22, ffhv2:23, homecomingv2:24, classicv2:25, acrossv2:26, ironv2:27, symbiotev2:28}
 
@@ -47,33 +65,64 @@ function decodeUrl(url, srgb) {
   })
 }
 
+// Load a method's baked textures onto these uniforms. Returns
+// {cached, ready}: cached when the textures were already decoded and
+// are applied at once (no placeholder needed in the customizer), and
+// ready resolving true once they are on, false if they could not load
+// (the procedural fallback then stays). Until an uncached set lands
+// ffhReady is 0, so the previous suit's atlas is never sampled under
+// the new method; a cached set re-applies synchronously when the
+// player comes back to it.
 export function loadFfh(uniforms, method = 'ffh') {
   uniforms.ffhMethod.value = methodIndex[method] ?? 0
-  if (method === 'a' || method === 'e') { uniforms.ffhReady.value = 1; return Promise.resolve(true) }
-  if (!loading.has(method)) loading.set(method, (async () => {
-    const small = navigator.connection?.saveData || innerWidth < 900
-    const detail = ['homecoming','across','iron','classic','symbiote',
-      'ffhv2','homecomingv2','classicv2','acrossv2','ironv2','symbiotev2'].includes(method)
-    const size = small ? '512' : detail ? '2048' : '1024'
-    let map, norm
-    if (method === 'ffh') {
-      const {FFH_DATA} = await dataLoaders.ffh()
-      ;[map, norm] = await Promise.all([
-        decode(FFH_DATA['albedo' + size], true),
-        decode(FFH_DATA['normal' + size], false),
-      ])
-    } else {
-      ;[map, norm] = await Promise.all([
-        decodeUrl(`suit/ffh-${method}-albedo${size}.webp`, true),
-        decodeUrl(`suit/ffh-${method}-normal${detail && !small ? '1024' : size}.webp`, false),
-      ])
-    }
-    if ((methodIndex[method] ?? 0) === uniforms.ffhMethod.value) {
-      uniforms.ffhMap.value = map
-      uniforms.ffhNorm.value = norm
-      uniforms.ffhReady.value = 1
-    }
-    return true
-  })().catch(() => { loading.delete(method); return false }))
-  return loading.get(method)
+  // A and E are shader-drawn: nothing to fetch, ready at once.
+  if (method === 'a' || method === 'e') {
+    uniforms.ffhReady.value = 1
+    return {cached:true, ready:Promise.resolve(true)}
+  }
+  const apply = ({map, norm}) => {
+    if ((methodIndex[method] ?? 0) !== uniforms.ffhMethod.value) return
+    uniforms.ffhMap.value = map
+    uniforms.ffhNorm.value = norm
+    uniforms.ffhReady.value = 1
+    applied = method
+    // Refresh recency: Map order is the eviction order.
+    const entry = loading.get(method)
+    if (entry) { loading.delete(method); loading.set(method,entry) }
+    evict()
+  }
+  let entry = loading.get(method)
+  if (entry?.result) {
+    apply(entry.result)
+    return {cached:true, ready:Promise.resolve(true)}
+  }
+  uniforms.ffhReady.value = 0
+  if (!entry) {
+    entry = {result:null, promise:null}
+    entry.promise = (async () => {
+      const small = navigator.connection?.saveData || innerWidth < 900
+      const detail = ['homecoming','across','iron','classic','symbiote',
+        'ffhv2','homecomingv2','classicv2','acrossv2','ironv2','symbiotev2'].includes(method)
+      const size = small ? '512' : detail ? '2048' : '1024'
+      let map, norm
+      if (method === 'ffh') {
+        const {FFH_DATA} = await dataLoaders.ffh()
+        ;[map, norm] = await Promise.all([
+          decode(FFH_DATA['albedo' + size], true),
+          decode(FFH_DATA['normal' + size], false),
+        ])
+      } else {
+        ;[map, norm] = await Promise.all([
+          decodeUrl(`suit/ffh-${method}-albedo${size}.webp`, true),
+          decodeUrl(`suit/ffh-${method}-normal${detail && !small ? '1024' : size}.webp`, false),
+        ])
+      }
+      entry.result = {map, norm}
+      evict()
+      return true
+    })().catch(() => { loading.delete(method); return false })
+    loading.set(method, entry)
+  }
+  return {cached:false,
+    ready:entry.promise.then(ok => { if (ok && entry.result) apply(entry.result); return ok })}
 }

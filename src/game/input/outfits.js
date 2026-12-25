@@ -44,6 +44,49 @@ export const orderedOutfits = list =>
 export const hoodState = (worn,up) =>
   worn?.suit ? {up:false,disabled:true} : {up:!!up,disabled:false}
 
+// The preview hologram's timing, tied to a suit's actual load state
+// ({cached, ready} from player/index.js wear(), via main.js preview):
+// a cached suit (or a jacket/procedural suit, painted at once) shows
+// nothing at all, however often it is hovered. An uncached baked suit
+// shows the hologram at once and holds it until its textures and
+// shell have landed -- at least minShow, so a fast load does not
+// flash -- then materializes briefly and clears. Starting another
+// suit, or stopping, supersedes a pending one: a stale load landing
+// late never brings its hologram back. Re-starting the very load
+// already showing (mouseover bubbles within a card) is a no-op.
+export function previewHologram({onChange = ()=>{}, minShow = 350,
+    materialize = 420, now = ()=>Date.now(),
+    setTimeout:setT = setTimeout, clearTimeout:clearT = clearTimeout} = {}) {
+  let token = 0, timer = null, state = 'idle', name = '', current = null
+  const set = (next, nextName = name) => {
+    state = next; name = nextName; onChange(state, name)
+  }
+  const clear = () => { if (timer !== null) clearT(timer); timer = null }
+  return {
+    get state() { return state },
+    start(load, nextName = '') {
+      if (load && load === current && state !== 'idle') return
+      const mine = ++token
+      clear()
+      current = load ?? null
+      if (!load || load.cached || !load.ready) { set('idle', nextName); return }
+      const began = now()
+      set('loading', nextName)
+      const done = () => {
+        if (mine !== token) return
+        const wait = Math.max(0, minShow-(now()-began))
+        timer = setT(() => {
+          if (mine !== token) return
+          set('materializing', nextName)
+          timer = setT(() => { if (mine === token) set('idle', nextName) }, materialize)
+        }, wait)
+      }
+      Promise.resolve(load.ready).then(done, done)
+    },
+    stop() { token++; clear(); current = null; set('idle', '') },
+  }
+}
+
 // The colours a set's card and detail block are painted with.
 export function coloursOf(set) {
   const suit = set.suit
@@ -157,7 +200,37 @@ export function outfitPanel({wardrobe, name = null}) {
       '<h3 class="cz-sub">Rope color</h3><div class="webs" role="group" aria-label="Rope color"></div>'+
       '<div class="cz-name"></div></section>'+
     '</main>'+
-    '<div class="cz-preview" aria-label="Character preview: drag to rotate">'+
+    '<div class="cz-preview" aria-label="Character preview: drag to rotate" aria-busy="false">'+
+      // The hologram placeholder (outfits.css): a blue scanlined
+      // figure in a light cone over a ringed pedestal, shown only
+      // while a hovered suit is actually loading. Decorative -- the
+      // loading state is announced by the status span after it --
+      // and absolutely positioned, so it never shifts the layout or
+      // blocks dragging the preview.
+      '<div class="cz-hologram" hidden aria-hidden="true">'+
+        '<div class="cz-holo-cone"></div>'+
+        '<svg class="cz-holo-figure" viewBox="0 0 200 360" aria-hidden="true">'+
+          '<defs><pattern id="cz-holo-scan" width="4" height="5" patternUnits="userSpaceOnUse">'+
+            '<rect width="4" height="2" fill="#8df6ff" opacity=".5"/></pattern></defs>'+
+          '<g id="cz-holo-body" fill="#19c8e8" fill-opacity=".30" stroke="#6fe9f7" stroke-opacity=".5" stroke-width="2">'+
+            '<ellipse cx="100" cy="39" rx="22" ry="29"/>'+
+            '<path d="M66 82 Q100 68 134 82 L124 172 Q100 182 76 172 Z"/>'+
+            '<path d="M69 90 L47 154 L42 218" fill="none" stroke-width="18" stroke-linecap="round"/>'+
+            '<path d="M131 90 L153 154 L158 218" fill="none" stroke-width="18" stroke-linecap="round"/>'+
+            '<path d="M87 172 L79 262 L75 334" fill="none" stroke-width="22" stroke-linecap="round"/>'+
+            '<path d="M113 172 L121 262 L125 334" fill="none" stroke-width="22" stroke-linecap="round"/>'+
+          '</g>'+
+          '<use href="#cz-holo-body" fill="url(#cz-holo-scan)" stroke="none"/>'+
+          '<g fill="#e8fdff"><ellipse cx="89" cy="38" rx="7" ry="4.5" transform="rotate(-18 89 38)"/>'+
+          '<ellipse cx="111" cy="38" rx="7" ry="4.5" transform="rotate(18 111 38)"/></g>'+
+          '<g stroke="#c9fbff" stroke-width="3" stroke-linecap="round" fill="none">'+
+            '<path d="M94 112 76 98M93 122 72 120M94 132 78 146M106 112 124 98M107 122 128 120M106 132 122 146"/></g>'+
+          '<ellipse cx="100" cy="124" rx="7" ry="15" fill="#c9fbff"/>'+
+        '</svg>'+
+        '<div class="cz-holo-pedestal"><i class="cz-holo-ring"></i><i class="cz-holo-ring"></i><i class="cz-holo-ring"></i></div>'+
+        '<div class="cz-holo-label"><b class="cz-holo-name"></b><span class="cz-holo-sub"></span></div>'+
+      '</div>'+
+      '<span class="cz-holo-status" role="status" aria-live="polite"></span>'+
       '<span class="cz-preview-name"></span>'+
       '<button type="button" class="spin" data-spin="-1" aria-label="Rotate preview left">&#8249;</button>'+
       '<button type="button" class="spin" data-spin="1" aria-label="Rotate preview right">&#8250;</button>'+
@@ -178,7 +251,30 @@ export function outfitPanel({wardrobe, name = null}) {
     '</footer>'
   const $ = q => node.querySelector(q)
   const grid = $('.outfits'), cast = $('.people'), lines = $('.webs')
-  const say = $('.outfit-say'), detail = $('.cz-detail')
+  const say = $('.outfit-say'), detail = $('.cz-detail'), preview = $('.cz-preview')
+  // The hologram placeholder over the preview window. Reduced motion
+  // keeps the static placeholder while loading but drops the minimum
+  // hold and the materialize sweep.
+  const holo = $('.cz-hologram'), holoName = $('.cz-holo-name')
+  const holoSub = $('.cz-holo-sub'), holoStatus = $('.cz-holo-status')
+  const reducedMotion = typeof matchMedia === 'function' &&
+    matchMedia('(prefers-reduced-motion: reduce)').matches
+  const hologram = previewHologram({
+    minShow:reducedMotion ? 0 : 350, materialize:reducedMotion ? 0 : 420,
+    onChange(state, name) {
+      holo.hidden = state === 'idle'
+      holo.classList.toggle('is-loading', state === 'loading')
+      holo.classList.toggle('is-materializing', state === 'materializing')
+      preview.setAttribute('aria-busy', String(state === 'loading'))
+      if (name) holoName.textContent = name
+      holoSub.textContent = state === 'materializing' ? 'Materialized' : 'Loading suit preview'
+      // Announce an actual load and its landing; a cached hover
+      // changes nothing here, so it announces nothing.
+      if (state === 'loading') holoStatus.textContent = 'Loading '+name+' suit preview'
+      else if (state === 'materializing') holoStatus.textContent = name+' suit preview ready'
+      else if (!name) holoStatus.textContent = ''
+    },
+  })
   if (name) $('.cz-name').append(name.node)
   let drawn = '', back = () => {}, tab = 'outfits', open_ = false
   // The highlighted choice per kind; browsing previews it, selecting equips.
@@ -334,6 +430,10 @@ export function outfitPanel({wardrobe, name = null}) {
   // Highlight a choice: detail panel updates and the figure tries it on.
   let asked = null
   function select(kind, id) {
+    // Hover and focus both browse, and mouseover bubbles within a
+    // card: re-selecting the highlighted choice changes nothing (and
+    // must not restart its hologram or repaint the figure).
+    if (selected.kind === kind && selected.id === id) return
     selected = {kind,id}
     for (const b of node.querySelectorAll('.card.focused')) b.classList.remove('focused')
     const card = kind === 'outfit' ? node.querySelector(`[data-outfit="${id}"]`) :
@@ -342,13 +442,20 @@ export function outfitPanel({wardrobe, name = null}) {
     card?.classList.add('focused')
     if (kind === 'outfit') {
       const entry = entryOf(id)
-      if (entry?.open) wardrobe.preview?.(entry.set)
+      if (entry?.open) {
+        // The hologram holds the preview until this suit's own load
+        // lands; a cached suit shows none (previewHologram above).
+        const load = wardrobe.preview?.(entry.set)
+        hologram.start(load, entry.set.name)
+      } else hologram.stop()
     } else if (kind === 'person') {
+      hologram.stop()
       asked = id
       wardrobe.previewPerson?.(id).then(who=>{
         if (asked === id && who && who.id !== id) tell('That character could not load',true)
       })
-    } else if (kind === 'web') wardrobe.previewWeb?.(id)
+    } else if (kind === 'web') { hologram.stop(); wardrobe.previewWeb?.(id) }
+    else hologram.stop()
     paintDetail()
   }
 
@@ -408,8 +515,8 @@ export function outfitPanel({wardrobe, name = null}) {
   node.addEventListener('focusin',browse)
   node.addEventListener('mouseover',browse)
 
-  // Dragging the preview window turns the live figure.
-  const preview = $('.cz-preview')
+  // Dragging the preview window turns the live figure (the hologram
+  // overlay is pointer-events:none, so a drag still turns it).
   let dragX = null
   preview.addEventListener('pointerdown',e=>{
     if (e.target.closest('[data-spin]')) return
@@ -470,6 +577,7 @@ export function outfitPanel({wardrobe, name = null}) {
     paint()
     tell('')
     wardrobe.framePreview?.(true)
+    selected = {kind:'outfit', id:null}
     showTab('outfits',true)
   }
   // Leaving by any route: the equipped look goes back on and the camera
@@ -477,6 +585,7 @@ export function outfitPanel({wardrobe, name = null}) {
   function close() {
     if (!open_) return
     open_ = false
+    hologram.stop()
     wardrobe.restorePreview?.()
     wardrobe.framePreview?.(false)
   }

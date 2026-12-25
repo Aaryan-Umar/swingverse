@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {LANDMARK_INTERIORS, INTERIOR_TYPES, INTERIOR_LOD, CELL_Y,
-  SLICE_PLACEMENTS, guideState, STREET_Y} from '../src/expansion/interiors.js'
+import {LANDMARK_INTERIORS, INTERIOR_TYPES, INTERIOR_LOD,
+  SLICE_PLACEMENTS, guideState, roomWorld, STREET_Y} from '../src/expansion/interiors.js'
 import {entryPrompt, ENTRY_TOAST} from '../src/hud.js'
 import {SUNSET_LANDMARKS} from '../src/expansion/landmarks.js'
 
@@ -21,16 +21,50 @@ test('exactly five key landmark interiors, no generic buildings', () => {
   assert.ok(byId['grand-central'].W >= 80 && byId['grand-central'].H >= 28)
   assert.ok(byId.nypl.W >= 85)
   assert.ok(INTERIOR_LOD.marker < INTERIOR_LOD.porch)
+  assert.ok(INTERIOR_LOD.porch < INTERIOR_LOD.room)
 })
 
-test('street doors sit on the sidewalk in front of each facade, both cities', () => {
+const inFootprint = (f, x, z) => {
+  if (!f.polygon)
+    return x >= f.minX && x <= f.maxX && z >= f.minZ && z <= f.maxZ
+  let inside = false
+  const poly = f.polygon
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, zi] = poly[i], [xj, zj] = poly[j]
+    if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi)
+      inside = !inside
+  }
+  return inside
+}
+
+test('rooms sit at ground floor inside the footprint, doors on the sidewalk', () => {
   for (const l of LANDMARK_INTERIORS) {
     for (const city of ['sunset', 'manhattan']) {
       const site = l[city]
       assert.ok(site, `${l.id} ${city}`)
-      const dx = site.door[0] - site.centre[0], dz = site.door[1] - site.centre[1]
-      assert.ok(dx * site.dir[0] + dz * site.dir[1] > 8, `${l.id} ${city} door offset`)
-      assert.equal(Math.hypot(...site.dir), 1)
+      assert.ok(Math.abs(Math.hypot(...site.dir) - 1) < .01, `${l.id} dir unit`)
+      // Ground floor: street datum, library terrace excepted. No
+      // underground cell, no teleport threshold.
+      const doorY = site.doorY ?? STREET_Y
+      assert.ok(doorY >= STREET_Y && doorY <= STREET_Y + 1.8,
+        `${l.id} ${city} floor ${doorY}`)
+      // Door point is outside the room's front wall, on the dir axis.
+      const yaw = Math.atan2(site.dir[0], site.dir[1])
+      const cell = {cx: site.room[0], cz: site.room[1], yaw}
+      const dx = site.door[0] - site.room[0], dz = site.door[1] - site.room[1]
+      const along = dx * site.dir[0] + dz * site.dir[1]
+      assert.ok(along > l.D / 2, `${l.id} ${city} door outside front wall`)
+      assert.ok(Math.abs(dx * site.dir[1] - dz * site.dir[0]) < 1.5,
+        `${l.id} ${city} door on axis`)
+      // Every room corner (walls included, tapered front) stays
+      // inside the building footprint in both cities.
+      const fw = l.W * (l.taper ?? 1)
+      for (const [u, v] of [[-fw / 2 - .6, l.D / 2 + .6], [fw / 2 + .6, l.D / 2 + .6],
+          [-l.W / 2 - .6, -l.D / 2 - .6], [l.W / 2 + .6, -l.D / 2 - .6]]) {
+        const at = roomWorld(cell, u, v)
+        assert.ok(inFootprint(site.footprint, at.x, at.z),
+          `${l.id} ${city} corner ${at.x.toFixed(1)},${at.z.toFixed(1)} in footprint`)
+      }
     }
     const placed = SUNSET_LANDMARKS.find(s => s.id === l.id)
     assert.ok(placed?.explorable, `${l.id} marked explorable in skyline`)
@@ -40,27 +74,20 @@ test('street doors sit on the sidewalk in front of each facade, both cities', ()
     LANDMARK_INTERIORS.map(l => l.id).sort())
 })
 
-test('interior cells sit beneath the landmark, below the subway', () => {
-  assert.equal(STREET_Y, -19.2)
-  // Subway ceiling/track are y=-25.65/-31.55; even the tallest vault
-  // (Grand Central, 30 m) stays underneath them.
-  assert.ok(CELL_Y + 30 < -32, `vault top ${CELL_Y + 30}`)
-})
-
 const fakeBuilding = () => ({
   name: 'Grand Central Terminal', room: 'Main Concourse',
-  cell: {cx: 175, cz: -750, floorY: CELL_Y, W: 84, D: 40, H: 30},
+  cell: {cx: 175, cz: -749.6, floorY: STREET_Y, W: 84, D: 32, H: 30, yaw: 0},
   entry: {streetDoor: {x: 175, y: STREET_Y, z: -731}},
-  exit: {x: 175, y: CELL_Y, z: -731},
+  exit: {x: 175, y: STREET_Y, z: -734.6},
 })
 test('guide state picks the prompt for where the player stands', () => {
   const b = [fakeBuilding()]
   assert.equal(guideState(b, {x: 175, y: STREET_Y, z: -725}).kind, 'streetDoor')
   assert.equal(guideState(b, {x: 175, y: STREET_Y, z: -690}).kind, 'near')
-  assert.equal(guideState(b, {x: 175, y: CELL_Y, z: -750}).kind, 'inside')
-  assert.equal(guideState(b, {x: 175, y: CELL_Y, z: -733}).kind, 'exit')
-  assert.equal(guideState(b, {x: 175, y: STREET_Y, z: -750}).kind, 'near') // over the cell, not inside it
-  assert.equal(guideState(b, {x: 175, y: 0, z: -725}), null)
+  // Inside is the real ground floor now, same y as the sidewalk.
+  assert.equal(guideState(b, {x: 175, y: STREET_Y, z: -749.6}).kind, 'inside')
+  assert.equal(guideState(b, {x: 175, y: STREET_Y, z: -736}).kind, 'exit')
+  assert.equal(guideState(b, {x: 175, y: STREET_Y + 45, z: -749.6}), null) // over the roof
   assert.equal(guideState(b, {x: 900, y: STREET_Y, z: 900}), null)
 })
 
@@ -69,6 +96,14 @@ test('prompt wording tells the player how to get in and out', () => {
     room: 'Main Concourse'}), /walk through the glowing street door/)
   assert.match(entryPrompt({kind: 'inside', name: 'New York Public Library',
     room: 'Rose Main Reading Room'}), /leave through the glowing doorway/)
+  // The exit direction is the doorway's own compass end, never a
+  // hard-coded south; without one the wording is direction-neutral.
+  assert.match(entryPrompt({kind: 'inside', name: 'Grand Central Terminal',
+    exitDir: 'west'}), /doorway at the west end/)
+  assert.match(entryPrompt({kind: 'inside', name: 'Empire State Building',
+    exitDir: 'east'}), /doorway at the east end/)
+  assert.doesNotMatch(entryPrompt({kind: 'inside', name: 'Chrysler Building'}),
+    /south/)
   assert.match(entryPrompt({kind: 'exit', name: 'Chrysler Building'}), /sidewalk/)
   assert.match(entryPrompt({kind: 'near', name: 'Flatiron Building'}), /explorable/)
   assert.equal(entryPrompt(null), null)
@@ -91,7 +126,7 @@ test('sourced slices fit their rooms and the lazy chunk stays in budget', async 
   assert.ok(PALAU_POINTS.count > 10000 && PALAU_POINTS.count <= 15000,
     `palau ${PALAU_POINTS.count} points`)
   // Every room gets slices, and every placement's rotated footprint
-  // stays inside its cell (the hand-built shell is never pierced).
+  // stays inside its room (the shell is never pierced).
   for (const l of LANDMARK_INTERIORS) {
     const list = SLICE_PLACEMENTS[l.id]
     assert.ok(list?.length, `${l.id} has slice placements`)

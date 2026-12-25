@@ -14,7 +14,7 @@ test('the keyboard page lists each key the game binds, and only those',()=>{
   // The game's own bindings, as controls.js has them.
   for (const [code, said] of [['KeyP','P'],['Escape','Esc'],['KeyR','R'],['KeyV','V'],['KeyF','F'],['KeyB','B'],['KeyT','T'],['KeyH','H'],
     ['KeyM','M'],['KeyU','U'],['KeyG','G'],['KeyE','E'],['Space','Space'],['KeyQ','Q'],['ControlLeft','Ctrl'],['KeyC','C'],
-    ['KeyX','X'],['KeyZ','Z'],['KeyY','Y'],['AltLeft','Alt'],['Digit1','1'],['Digit2','2'],['Digit3','3'],['Digit4','4']]) {
+    ['KeyX','X'],['KeyZ','Z'],['KeyY','Y'],['KeyI','I / O'],['KeyO','I / O'],['AltLeft','Alt'],['Digit1','1'],['Digit2','2'],['Digit3','3'],['Digit4','4']]) {
     assert.match(controls,new RegExp(code+"[:'\\s,]"),code)
     assert(keysOf('keyboard').includes(said),said)
   }
@@ -24,9 +24,15 @@ test('the keyboard page lists each key the game binds, and only those',()=>{
   assert.deepEqual(row('keyboard','Move'),['W','A','S','D'])
   assert.deepEqual(row('keyboard','Swing (hold)'),['E'])
   assert.deepEqual(row('keyboard','Leaderboard'),['Tab'])
-  assert.deepEqual(row('keyboard','Pause'),['Esc','P'])
+  assert.deepEqual(row('keyboard','Pause'),['Esc','P','/'])
+  assert.match(controls,/Slash:'togglePause'/)
+  // Mouse combat (captured) and hold-Web heal are listed as bound.
+  assert.match(read('src/game/input/pointers.js'),/button === 0 \? 'attack' : 'webShot'/)
+  assert.ok(GUIDE.keyboard.rows.some(([w,...k])=>/Focus heal/.test(w)&&k.includes('K hold / X+L')))
+  assert.ok(GUIDE.touch.rows.some(([w,...k])=>/Focus heal/.test(w)&&k.some(x=>/Hold Web to heal/.test(x))))
+  assert.deepEqual(row('gamepad','Focus heal (50 focus)'),['~Hold RB'])
   // Nothing bound that the game does not have.
-  for (const key of keysOf('keyboard')) assert(!/^(K|L|O|I|J)$/.test(key),key)
+  for (const key of keysOf('keyboard')) assert(!/^(K|L|J)$/.test(key),key)
 })
 
 test('the gamepad page follows the standard pad as gamepad.js reads it',()=>{
@@ -46,13 +52,30 @@ test('the gamepad page follows the standard pad as gamepad.js reads it',()=>{
   assert.deepEqual(row('gamepad','Big map'),['Y'])
   assert.deepEqual(row('gamepad','Restart'),['View'])
   assert.deepEqual(row('gamepad','Pause'),['Menu'])
-  assert.deepEqual(row('gamepad','Zoom'),['LB','RB'])
+  assert.deepEqual(row('gamepad','Zoom'),['~Hold right stick + LB / RB'])
+  // Bare LB/RB are crouch/web-shot; zoom only on the RS chord, so
+  // crouching or webbing cannot drift the camera.
+  assert.match(pad,/const zoomChord = !!\(bits & RS\)/)
+  assert.match(pad,/pad\.zoom = zoomChord/)
+  assert.match(pad,/pad\.crouch = !!\(bits & LB\) && !zoomChord/)
 })
 
 test('the touch page names the buttons on the screen and the gestures, no keys',()=>{
   const overlay = read('src/game/input/overlay.js')
-  for (const [role,label] of [['jump','Jump'],['dive','Dive'],['grip','Hold and drag to swing']])
-    assert.match(overlay,new RegExp("touch\\('"+role+"','"+label+"'\\)"))
+  for (const [role,label] of [['jump','Jump'],['dive','Dive'],['grip','Hold and drag to swing'],
+      ['attack','Attack'],['dodge','Dodge'],['webShot','Web-shot'],
+      ['throwProp','Throw'],['gadget','Impact web gadget'],['tripWeb','Trip web gadget']])
+    assert.match(overlay,new RegExp("touch\\('"+role+"','"+label+"'"))
+  // Every touch button's role is a held button controls.js reads.
+  const controls = read('src/game/controls.js')
+  for (const role of ['attack','dodge','webShot','throwProp','gadget','tripWeb'])
+    assert.match(controls,new RegExp(role+' = button\\(\\)|'+role+','),role)
+  assert.match(controls,/tripDown/)
+  for (const what of ['Dodge (at the last moment: slow-mo, then Attack counters)',
+      'Web-shot (webbed enemies take more damage; Attack yanks them in)',
+      'Throw a ringed crate/can or a webbed enemy',
+      'Impact web gadget (webs a group)','Trip web gadget (floors whoever crosses the line)'])
+    assert(GUIDE.touch.rows.some(([w])=>w===what),what)
   for (const key of keysOf('touch')) assert(key.startsWith('~'),key)
   assert(GUIDE.touch.rows.some(([what])=>what === 'Take a corner'))
 })
@@ -70,7 +93,7 @@ test('the page: a tab for each device, the one in use chosen, its list a table o
   assert.match(html,/data-device="touch" aria-selected="true"/)
   assert.match(html,/data-device="keyboard" aria-selected="false"/)
   assert.match(list('keyboard'),/<dt>Radio on or off<\/dt><dd><kbd>M<\/kbd><\/dd>/)
-  assert.match(list('keyboard'),/<dt>Pause<\/dt><dd><kbd>Esc<\/kbd><i>or<\/i><kbd>P<\/kbd><\/dd>/)
+  assert.match(list('keyboard'),/<dt>Pause<\/dt><dd><kbd>Esc<\/kbd><i>or<\/i><kbd>P<\/kbd><i>or<\/i><kbd>\/<\/kbd><\/dd>/)
   assert.match(list('touch'),/<dt>Big map<\/dt><dd><span>Tap the map<\/span><\/dd>/)
   // Offered to the menu, opened on the device in use.
   assert.match(read('src/main.js'),/ui\.menu\.offer\(controlsPanel\(\{device:\(\)=>ui\.device,sense:cameraSettings\}\),'controls'\)/)

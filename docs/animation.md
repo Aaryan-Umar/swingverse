@@ -28,10 +28,19 @@ swim) and the free-movement layer added 2026-12-23:
 Controls: WASD move (camera-relative), C walk, Shift sprint, X crouch
 (hold, tap to latch, sprint+X to slide), Z dodge roll, Alt strafe
 facing, 1–4 emotes (wave/point/selfie/thumbs up), Y+WASD emote wheel,
-G dance. Gamepad: X crouch, left-stick click dodge, D-pad emotes.
-Vault, perch, idle variations, wall run/crawl, climb and swim poses
-are contextual. Touch has no crouch/emote buttons yet; the contextual
-poses still apply.
+G dance. Combat: J attack combo (hold to launch/finish), K web-shot
+(hold to focus-heal), L heavy, I throw, O impact web (X+O trip web);
+mouse left/right captured are attack/web-shot. Gamepad: X attack
+(hold = heavy), RB web-shot (hold = heal), LB crouch, LT+X throw,
+LT+RB impact web, left-stick click dodge, D-pad emotes, zoom on
+right-stick-hold + LB/RB (bare LB/RB are crouch/web, so they no
+longer drift the camera). Touch has Attack/Dodge/Web/Throw/Impact/
+Trip buttons but no crouch/emote buttons yet; the contextual poses
+still apply. Combat move timings (windup/strike/recovery/chain
+windows, enemy tells) are sheeted in `docs/combat-timing.md`,
+generated from the move tables by
+`scripts/combat-timing-sheets.mjs`; enemy stride phase is
+speed-matched through `gaitRate` (streetlife.js) as pedestrians are.
 
 ## Mixamo clips
 

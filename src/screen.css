@@ -36,14 +36,57 @@ input,textarea,[contenteditable]:not([contenteditable="false"]){
 }
 #scene{position:fixed;inset:0;display:block;width:100%;height:100%}
 #dawn{
-  position:fixed;inset:0;z-index:6;
-  display:grid;place-content:center;justify-items:center;
-  background:#18152f;
+  position:fixed;inset:0;z-index:30;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:2vh 0;box-sizing:border-box;
   font:500 16px/1.45 Barlow,sans-serif;
-  transition:opacity .56s,visibility .56s;
 }
+/* The mask close-up background fades on its own layer, so the drawn
+   lenses can stay opaque while they morph onto the real face. */
+#dawn::before{
+  content:"";position:absolute;inset:0;z-index:-1;
+  background:radial-gradient(ellipse 90% 75% at 50% 40%,#6b1220 0%,#3d0812 52%,#160309 100%);
+  /* Clears before the drawn lenses start fading (morph ~1.15s,
+     fade from ~0.9s), so they sit opaque on the real face first. */
+  transition:opacity .7s ease;
+}
+#dawn.eyes-out::before{opacity:0}
 #dawn[hidden]{display:none}
-#dawn.ready{visibility:hidden;opacity:0;pointer-events:none}
+/* Eyes Open, the one transition: the drawn lenses blink while the
+   city loads, then open and crossfade onto the character's real face
+   as the camera arcs out (.eyes-out). Health bar waits under it. */
+#dawn-eyes{
+  width:min(94vw,980px);height:min(42vh,302px);flex:none;
+  filter:drop-shadow(0 0 26px #cfe8f255);
+  transform-origin:0 0;
+  /* No CSS transition: main.js drives the morph transform and
+     opacity every frame, tracking the projected real lenses. */
+}
+#dawn-eyes .lens{
+  transform-box:fill-box;transform-origin:50% 50%;
+  animation:dawn-blink 3.6s ease-in-out infinite;
+  transition:transform .25s ease;
+}
+/* One single blink, evenly spaced: no double-blink, no half-blink. */
+@keyframes dawn-blink{
+  0%,86%,100%{transform:scaleY(1)}
+  92%{transform:scaleY(.05)}
+}
+/* During the morph the SVG is transformed every frame; the glow's
+   drop-shadow would repaint the whole lens pair each time. */
+#dawn.eyes-out #dawn-eyes{filter:none;will-change:transform,opacity}
+#dawn.eyes-out .lens{animation:none;transform:scaleY(1)}
+#dawn.error #dawn-eyes .lens{animation:none;transform:scaleY(.3)}
+#dawn.eyes-out{pointer-events:none}
+#dawn.eyes-out :is(#dawn-title,#dawn-progress,#dawn-percent,#dawn-stage,#dawn-by,#dawn-made,#dawn-message){
+  opacity:0;transition:opacity .45s ease;
+}
+#dawn.done{visibility:hidden;opacity:0;pointer-events:none}
+body:has(#dawn:not(.done,[hidden])) :is(.ink-controls,#made-with){visibility:hidden}
+@media(prefers-reduced-motion:reduce){
+  #dawn-eyes .lens{animation:none}
+  #dawn::before,#dawn-eyes{transition-duration:.2s;transition-delay:0s}
+}
 #dawn-progress{display:block;width:clamp(190px,24vw,325px)}
 #dawn-progress .progress{transform-origin:23px 82px;transform:scaleX(var(--fraction,.01));transition:transform .26s ease-out}
 #dawn-progress .sun{animation:sunrise 4.2s ease-out backwards}

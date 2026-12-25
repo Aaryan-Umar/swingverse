@@ -114,3 +114,77 @@ test('landmarks: createLandmarks wires scene, movers and step', () => {
   assert.equal(mapi.shapes.length, 0)
   mapi.step(0, {x:0, y:0, z:0}, 1) // must not throw
 })
+
+test('landmarks: backdrop blocks under Sunset landmarks stay clear', async () => {
+  // The south backdrop grid (world/manhattan/island.js) must not
+  // build masses on a landmark's block: a shop row across the
+  // street door made Grand Central and NYPL unwalkable (QA probe).
+  const {landmarkSlots} = await import('../src/world/manhattan/island.js')
+  for (const p of SUNSET_LANDMARKS) {
+    const k = Math.floor((p.x + 920) / 118)
+    const n = Math.floor((-703 - p.z) / 96)
+    if (k < 0 || k > 15 || n < 0 || n > 5) continue // off the grid
+    assert.ok(landmarkSlots.has(16 * n + k),
+      `${p.id} block ${k},${n} reserved`)
+  }
+})
+
+test('landmarks: reserved plazas dressed, doors and footprints clear', async () => {
+  const {PLAZA_SPECS, plazaPlacements} =
+    await import('../src/expansion/landmarks.js')
+  const {LANDMARK_INTERIORS} = await import('../src/expansion/interiors.js')
+  const placements = plazaPlacements()
+  assert.ok(placements.length >= 60, 'plazas dressed: '+placements.length)
+  const kinds = new Set(placements.map(p => p.kind))
+  // Sourced props only (Polyfork/Sketchfab LOD), no hand-built boxes.
+  for (const k of kinds)
+    assert.ok(['cart','newsstand','lodTrash','lodHydrant',
+      'lodDumpster','scaffold'].includes(k), k)
+  for (const id of ['grand-central','nypl','empire-state','flatiron',
+      'brownstones','brownstones-e','one-wtc'])
+    assert.ok(placements.some(p => p.plaza === id), id+' dressed')
+  for (const spec of PLAZA_SPECS) {
+    const mine = placements.filter(p => p.plaza === spec.id)
+    assert.ok(mine.length >= 6, spec.id+' cluster count')
+    for (const p of mine) {
+      // South of the footprint front, clear of the door axis, so
+      // the walk-in the reservation exists for stays walkable.
+      assert.ok(p.z - p.size[2]/2 > spec.frontZ + 1,
+        `${spec.id} ${p.kind} inside footprint z=${p.z}`)
+      assert.ok(Math.abs(p.x - spec.doorX) > 7,
+        `${spec.id} ${p.kind} on door axis x=${p.x}`)
+      assert.ok(Math.abs(p.x - spec.doorX) < spec.halfW + 6,
+        `${spec.id} ${p.kind} off its plaza`)
+    }
+    // Specs mirror the interiors' Sunset door/footprint data.
+    const interior = LANDMARK_INTERIORS.find(l => l.id === spec.id)
+    if (interior) {
+      assert.equal(spec.doorX, interior.sunset.door[0], spec.id+' doorX')
+      assert.equal(spec.doorZ, interior.sunset.door[1], spec.id+' doorZ')
+      const fp = interior.sunset.footprint
+      if (fp.maxZ !== undefined)
+        assert.ok(spec.frontZ >= fp.maxZ - 1, spec.id+' frontZ')
+    }
+  }
+  // createLandmarks: colliders from the start, meshes fill in from
+  // the lazy sourced chunk, visibility distance-gated.
+  const ctx = {scene:{add:() => {}}, movers:() => []}
+  const api = createLandmarks(ctx, {})
+  assert.equal(api.stats.plazaProps, placements.length)
+  const plazaShapes = api.shapes.filter(s => s.tag === 'nyc-prop')
+  assert.equal(plazaShapes.length, placements.length)
+  assert.ok(plazaShapes.every(s => s.roof && s.player))
+  api.step(0, {x:175, y:-19, z:-700}, .45)
+  const gc = api.plaza.group.children.find(g => g.name === 'plaza:grand-central')
+  assert.equal(gc.visible, true, 'plaza drawn when near')
+  api.step(0, {x:94, y:460, z:294}, .45)
+  assert.equal(gc.visible, false, 'plaza culled from the summit')
+  for (let i = 0; i < 50 && api.plaza.placed < placements.length; i++)
+    await new Promise(r => setTimeout(r, 20))
+  assert.equal(api.plaza.placed, placements.length,
+    'sourced plaza props placed')
+  // Manhattan: no expansion plazas (native squares dress themselves).
+  const mapi = createLandmarks({scene:{add:() => {}}, island:{}}, {})
+  assert.equal(mapi.stats.plazaProps, 0)
+  assert.equal(mapi.plaza.placements.length, 0)
+})

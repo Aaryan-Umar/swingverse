@@ -12,7 +12,9 @@ const shortcuts = {
 }
 const actions = {
   KeyE:'grip', Space:'jump', KeyQ:'dive', ControlLeft:'dive', ControlRight:'dive',
-  KeyF:'flipFront', KeyB:'flipBack'
+  KeyF:'flipFront', KeyB:'flipBack',
+  KeyJ:'attack', KeyK:'webShot', KeyL:'heavy',
+  KeyI:'throwProp', KeyO:'gadget'
 }
 const directions = new Set([
   'KeyW','KeyA','KeyS','KeyD','KeyC','ShiftLeft','ShiftRight',
@@ -57,7 +59,7 @@ export function controls(canvas, config) {
   // under a pressed button, and `multiplayer` others in the city.
   const state = { paused:false, sound:false, music:false, night:false, hide:false, boundary:false, summit:false,
     board:false, quality:'auto', assist:false, view:'third', haptics:false, multiplayer:false, health:true,
-    weather:'auto', sky:'cycle', traffic:'full', people:'full', style:'real', devMode:false, freezeHitches:0, freezeCopied:false }
+    weather:'auto', sky:'cycle', traffic:'full', people:'full', style:'real', devMode:false, animLab:'mixamo', freezeHitches:0, freezeCopied:false }
   // The saved settings, so the first frame does not announce them.
   state.sound = !!config.sound?.on
   state.music = !!config.sound?.music
@@ -67,9 +69,11 @@ export function controls(canvas, config) {
   const keys = new Set()
   const jump = button(), grip = button(), dive = button()
   const flipFront = button(), flipBack = button(), dodge = button()
+  const attack = button(), webShot = button(), heavy = button()
+  const throwProp = button(), gadget = button(), tripWeb = button()
   let prevRun = false, flipFrontWas = false, flipBackWas = false
   let gripWins = false
-  const held = {jump, grip, dive, flipFront, flipBack, dodge}
+  const held = {jump, grip, dive, flipFront, flipBack, dodge, attack, webShot, heavy, throwProp, gadget, tripWeb}
   let emoteQueued = null
   const ui = overlay(on, state, invoke, !!config.haptics?.able)
   const pointer = pointers(on, canvas, state, held, ui, invoke, role=>config.haptics?.tap(role))
@@ -155,7 +159,8 @@ export function controls(canvas, config) {
     dive.reset()
     flipFront.reset()
     flipBack.reset()
-    dodge.reset()
+    dodge.reset(); attack.reset(); webShot.reset(); heavy.reset()
+    throwProp.reset(); gadget.reset(); tripWeb.reset()
     emoteQueued = null
     prevRun = false
     gripWins = false
@@ -168,7 +173,7 @@ export function controls(canvas, config) {
     for (const key in state) {
       if (next[key] === undefined) continue
       // Every option is a switch except the graphics mode, which has a name.
-      const value = ['quality','weather','sky','traffic','people','style','view','freezeHitches'].includes(key) ? next[key] : !!next[key]
+      const value = ['quality','weather','sky','traffic','people','style','view','animLab','freezeHitches'].includes(key) ? next[key] : !!next[key]
       if (value === state[key]) continue
       state[key] = value
       dirty = true
@@ -201,6 +206,11 @@ export function controls(canvas, config) {
     const flipNow = front && !flipFrontWas ? 'front' : backFlip && !flipBackWas ? 'back' : null
     flipFrontWas = front; flipBackWas = backFlip
     const emoteNow = emoteQueued || pad.emote; emoteQueued = null; pad.emote = null
+    const atkWas = attack.value, webWas = webShot.value, heavyWas = heavy.value
+    const atkNow = attack.tick(), webNow = webShot.tick(), heavyNow = heavy.tick()
+    const throwWas = throwProp.value, gadgetWas = gadget.value
+    const throwNow = throwProp.tick(), gadgetNow = gadget.tick()
+    const tripWas = tripWeb.value, tripNow = tripWeb.tick()
     return {
       x:x/length, y:y/length,
       walk:keys.has('KeyC'),
@@ -214,6 +224,15 @@ export function controls(canvas, config) {
       jump:jump.tick(), jumpDown:jump.value && !jumped,
       grip:swing, gripDown:swing && !gripped, gripUp:!swing && gripped,
       dive:plunge && !(swing && gripWins),
+      attack:atkNow, attackDown:atkNow && !atkWas,
+      webShot:webNow, webDown:webNow && !webWas,
+      heavy:heavyNow, heavyDown:heavyNow && !heavyWas,
+      throwProp:throwNow, throwDown:throwNow && !throwWas,
+      gadget:gadgetNow, gadgetDown:gadgetNow && !gadgetWas,
+      tripWeb:tripNow, tripDown:tripNow && !tripWas,
+      // Which device is in use, so combat prompts name the right
+      // button (J / Attack button / X) in the first-crime tutorial.
+      device:ui.device,
       // The swing button thrown sideways: -1 left, 1 right.
       whip:pointer.whip,
       // A thumb on the swing button aims the swing with the view.

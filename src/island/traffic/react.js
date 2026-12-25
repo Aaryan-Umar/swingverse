@@ -52,6 +52,29 @@ export function nativeReaction({gap,across,speed=0,playerHeight,wid=1.9,len=4.6,
   }
 }
 
+// Obstacle a driver brakes for when a pedestrian is crossing ahead:
+// bumper gap to the nearest crosser in (or about to enter) the lane,
+// checking where they are and where they will be in half a second so
+// a driver yields at the zebra instead of driving through people.
+// `peds` is the expansion's pooled crossing list {x,z,vx,vz}; empty
+// (the common case) costs one length check. Returns Infinity clear.
+export function pedObstacle({x,z,dx,dz,len=4.6,wid=1.9},peds) {
+  if (!peds?.length) return Infinity
+  let best = Infinity
+  for (const ped of peds) {
+    const rx = ped.x-x, rz = ped.z-z
+    if (rx*rx+rz*rz > 55*55) continue
+    for (const t of [0,.5]) {
+      const px = rx+(ped.vx||0)*t, pz = rz+(ped.vz||0)*t
+      const gap = px*dx+pz*dz-len/2
+      const across = px*-dz+pz*dx
+      if (gap > -1.5 && gap < best && Math.abs(across) < wid/2+.55)
+        best = Math.max(0,gap)
+    }
+  }
+  return best
+}
+
 // The speed a driver wants: their native pace, plus a catch-up margin
 // while they are behind it (hold = metres behind the native pose, lag =
 // seconds), limited by an obstacle ahead. The closing profile brakes

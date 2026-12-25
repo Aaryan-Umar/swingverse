@@ -2,8 +2,8 @@
 // each a slightly different grey, with a dark joint and a pale worn lip
 // at every edge, and a little lighter and warmer than the roadway, so a
 // pavement reads as paving beside the road and not as more of it. Only
-// the stone tops a hand's height above the street (the pavements around
-// the buildings, the plazas' paving and its kerb).
+// the stone tops at the street (the pavement band around the buildings,
+// laid under the road sheet, the plazas' paving and its kerb).
 import {kinds} from '../build.js'
 import {TINT} from '../landmarks/times.js'
 
@@ -27,7 +27,7 @@ export const pavingGlaze = /* glsl */`
     float ironGrey=gray(lit);
     lit=mix(lit,vec3(ironGrey)*vec3(.92,.95,1.02)*.52,real*.85);
   }
-  if(k==${kinds.stone} && N.y>.9 && p.y>-19.16 && p.y<-18.9){
+  if(k==${kinds.stone} && N.y>.9 && p.y>-19.21 && p.y<-18.9){
     // Paving is never a lamp. The boards' tint on Times Square's paving
     // (landmarks/times.js, its glow TINT) glows by day as it always has,
     // brighter in the street's shade, and gives the glow up as the evening
@@ -67,6 +67,21 @@ export const pavingGlaze = /* glsl */`
     float lip=(1.-smoothstep(.016,.03+fw.x+fw.y,min(f.x,f.y)))*(1.-joint);
     lit=mix(lit,lit*mix(vec3(.5,.43,.5),vec3(.34,.34,.36),real),joint*wide*.9);
     lit=mix(lit,lit*vec3(1.22,1.13,1.02),lip*wide*.7);
+    if(real>.001&&wide>.01){
+      // Close-up street wear: gum spots, a hairline crack wandering
+      // across some flags, faint utility paint on the rare flag.
+      vec2 gumCell=floor(p.xz*2.6);
+      float gumHash=fract(sin(dot(gumCell,vec2(12.9898,78.233)))*43758.5453);
+      vec2 gumAt=fract(p.xz*2.6)-vec2(fract(gumHash*7.13),fract(gumHash*3.71));
+      float gum=(1.-smoothstep(.03,.075,length(gumAt)))*step(.86,gumHash);
+      lit*=1.-gum*wide*real*.42;
+      float crackAt=abs(f.y-.5-.22*sin(f.x*9.+tone*40.));
+      float crack=(1.-smoothstep(.004,.012,crackAt))*step(.78,fract(tone*5.37));
+      lit*=1.-crack*wide*real*.35;
+      float utility=step(.965,fract(tone*9.17))
+        *(1.-smoothstep(.01,.03,abs(f.x-.5)))*step(.2,f.y)*step(f.y,.8);
+      lit=mix(lit,vec3(.75,.42,.10),utility*wide*real*.5);
+    }
   }
 `
 

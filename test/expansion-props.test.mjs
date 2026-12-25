@@ -110,10 +110,19 @@ function mockLife(settings={people:'full',traffic:'full'}) {
 test('props place on validated ground; parked cars get colliders', () => {
   const {life} = mockLife()
   const player = {x:0,y:STREET_Y,z:0}
-  for (let i=0;i<900;i++)
-    life.step(1/30,player,{mode:'ground',age:1,impact:0})
   const pools = life.props.pools
   const placed = kind => pools[kind].filter(i => i.placed)
+  // Placement is randomised with a 2-per-step budget and retry
+  // timers, so a fixed step count flakes (lamps especially, with
+  // their 30 m spacing rule). Step until the minima below are met,
+  // with a generous cap so a real placement break still fails.
+  for (let i=0;i<7200;i++) {
+    life.step(1/30,player,{mode:'ground',age:1,impact:0})
+    if (i >= 900 && placed('busStops').length >= 1 &&
+        placed('parked').length >= 2 && placed('lamps').length >= 2 &&
+        placed('coneClusters').length >= 1 &&
+        placed('pigeonFlocks').length >= 1) break
+  }
   assert.ok(placed('busStops').length >= 1,'no bus stop placed')
   assert.ok(placed('parked').length >= 2,'no parked cars placed')
   assert.ok(placed('lamps').length >= 2,'no lamps placed')

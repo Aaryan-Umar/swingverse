@@ -284,6 +284,16 @@ export function carSky(elevation=0,lamp=.55) {
   return base
 }
 
+// Driver head yaw: a glance toward the turn being signalled or steered
+// into, instead of staring through the windscreen mid-corner. Hazards
+// keep the look-around. Bounded so it reads as a check, not a swivel.
+export function driverGlance(live,time=0) {
+  if (!live) return 0
+  if (live.hazards) return Math.sin(time*2.2)*.4
+  const want=(live.steer ?? 0)*.85+(live.indicator ?? 0)*.3
+  return Math.max(-.55,Math.min(.55,want))
+}
+
 export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
   const low = !!ctx.low
   // Native models by default (see header): this module is then the
@@ -419,16 +429,31 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
   // Beams/glow through ctx.beam when the stage provides it, so their
   // alpha encodes shaft strength for the finish pass instead of
   // additive alpha > 1 blooming a halo round the whole car.
+  // Vertex colours fade the beam/glow geometry to black at its
+  // edges (additive black is invisible). Uniform opacity gave
+  // hard-edged cones and discs on the asphalt.
   const beamMat = new T.MeshBasicMaterial({color:0xffe2a8,transparent:true,
     opacity:.07,blending:T.AdditiveBlending,depthWrite:false,
-    side:T.DoubleSide,fog:false})
+    side:T.DoubleSide,fog:false,vertexColors:true})
   const glowMat = new T.MeshBasicMaterial({color:0xffd9a0,transparent:true,
-    opacity:.06,blending:T.AdditiveBlending,depthWrite:false,fog:false})
+    opacity:.06,blending:T.AdditiveBlending,depthWrite:false,fog:false,
+    vertexColors:true})
   const beamCustom = !!ctx.beam
   if (beamCustom) { ctx.beam(beamMat); ctx.beam(glowMat) }
   const beamBase = new T.Color(0xffe2a8), glowBase = new T.Color(0xffd9a0)
   const shadowMat = new T.MeshBasicMaterial({color:0x0a0c14,transparent:true,
     opacity:.3,depthWrite:false})
+  // Per-vertex alpha (aFade) so the contact shadow melts into the
+  // road instead of ending in a hard ellipse.
+  shadowMat.onBeforeCompile = shader => {
+    shader.vertexShader = 'attribute float aFade;\nvarying float vFade;\n'+
+      shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\nvFade = aFade;')
+    shader.fragmentShader = 'varying float vFade;\n'+
+      shader.fragmentShader.replace('#include <color_fragment>',
+        '#include <color_fragment>\ndiffuseColor.a *= vFade;')
+  }
+  shadowMat.customProgramCacheKey = () => 'car-shadow-fade'
   const checker = checkerTex()
   if (checker) { checker.wrapS = T.RepeatWrapping; checker.repeat.set(10,1) }
   const checkerMat = new T.MeshBasicMaterial({...(checker?{map:checker}:{}),
@@ -577,13 +602,40 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
     {geo:new T.TorusGeometry(1.13,.07,6,18,Math.PI),
      matrix:mat4(0,0,0,0,Math.PI/2,0)}
   ]),trimMat,SLOTS*4)
-  // Shadow blob, headlight beams and road glow.
+  // Shadow blob, headlight beams and road glow, all edge-faded:
+  // beam colour dies along its length, glow/shadow die radially.
   const shadowGeo = new T.CircleGeometry(1,24); shadowGeo.rotateX(-Math.PI/2)
+  {
+    const pos = shadowGeo.attributes.position, fade = new Float32Array(pos.count)
+    for (let i = 0;i < pos.count;i++) {
+      const r = Math.min(1,Math.hypot(pos.getX(i),pos.getZ(i)))
+      fade[i] = (1-r*r)**1.4
+    }
+    shadowGeo.setAttribute('aFade',new T.BufferAttribute(fade,1))
+  }
   part('shadow',shadowGeo,shadowMat,SLOTS,1)
-  const cone = x => ({geo:new T.ConeGeometry(.42,6.5,18,1,true),
+  const cone = x => ({geo:new T.ConeGeometry(.42,6.5,18,3,true),
     matrix:mat4(x,0,3.25,-Math.PI/2,0,0)})
-  part('beam',mergeGeos([cone(-.62),cone(.62)]),beamMat,SLOTS,3)
+  const beamGeo = mergeGeos([cone(-.62),cone(.62)])
+  {
+    const pos = beamGeo.attributes.position, col = beamGeo.attributes.color
+    for (let i = 0;i < pos.count;i++) {
+      const f = clamp(1-pos.getZ(i)/6.5,0,1)**1.6
+      col.setXYZ(i,f,f,f)
+    }
+  }
+  part('beam',beamGeo,beamMat,SLOTS,3)
   const glowGeo = new T.CircleGeometry(1,24); glowGeo.rotateX(-Math.PI/2)
+  {
+    const pos = glowGeo.attributes.position
+    const col = new Float32Array(pos.count*3)
+    for (let i = 0;i < pos.count;i++) {
+      const r = Math.min(1,Math.hypot(pos.getX(i),pos.getZ(i)))
+      const f = (1-r*r)**1.6
+      col.set([f,f,f],i*3)
+    }
+    glowGeo.setAttribute('color',new T.BufferAttribute(col,3))
+  }
   part('glow',glowGeo,glowMat,SLOTS,3)
   // Far models: paint body and fixed-colour trim as separate
   // instanced meshes. (One mesh meant the instance paint multiplied
@@ -816,9 +868,9 @@ export function createOwnTraffic(ctx,{cars,positions,parked=[],shared}) {
         'sign','destSign','stripe','spoiler','rails','fin','truckBox',
         'roofPod','plateF','plateR','shadow','beam','glow'])
       put(parts[name],slot,loc[name])
-    // Driver head (looks around while hazards are on) and the wheel.
+    // Driver head (glances into the turn; looks around on hazards).
     write(parts.head,slot,carMat,loc.seatX,loc.headY,loc.seatZ+.02,0,
-      live?.hazards ? Math.sin(time*2.2)*.4 : 0,0,
+      driverGlance(live,time),0,
       spec.driver ? 1 : 0,spec.driver ? 1 : 0,spec.driver ? 1 : 0)
     write(parts.wheel,slot,carMat,loc.seatX,loc.headY-.3,loc.seatZ+.58,0,0,
       (live?.steer ?? 0)*2.2,spec.driver ? 1 : 0,spec.driver ? 1 : 0,

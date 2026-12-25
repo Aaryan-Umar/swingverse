@@ -15,7 +15,7 @@ const rays=[[1,0],[-1,0],[0,1],[0,-1],[.707,.707],[-.707,.707],[.707,-.707],[-.7
 const lowest=-1.02,highest=1.275,faceTime=.3
 // First person looks further both ways: up at the anchor, down at the
 // body and feet below.
-const fpLowest=-1.35,fpHighest=1.45
+const fpLowest=-1.45,fpHighest=1.52
 
 // The yaw and pitch that put a point in the middle of the picture from an eye.
 export function bearing(eye,point){
@@ -175,12 +175,11 @@ export function createLens(camera,motor,ctx={}){
       heldPitch+=clamp(from+pointer.dy,low,high)-from
     }
     if(span)spread=span
-    if(fp.first&&change){
-      // The wheel widens or narrows first person's lens, and is kept.
-      const fov=clamp((viewSettings.fpFov??75)+change*6,60,100)
-      if(typeof viewSettings.set==='function')viewSettings.set('fpFov',fov)
-      else viewSettings.fpFov=fov
-    }else zoom=clamp(zoom+change,1.11,9.5)
+    // No zoom in first person (Nathan): wheel/pinch/pad zoom is
+    // ignored whole while in (or stepping into) the eyes -- it
+    // neither changes the kept field of view nor moves the boom
+    // underneath. Field of view is a settings slider only.
+    if(change&&!fp.first&&fp.blend<=.5)zoom=clamp(zoom+change,1.11,9.5)
     // The grapple immediately sees the player's aim.
     lens.yaw=yaw
     lens.pitch=pitch
@@ -967,10 +966,10 @@ export function createLens(camera,motor,ctx={}){
     // First person, blended over the boom's pose above. The boom keeps
     // running underneath -- its state stays warm for the step back, and
     // the blend is the whole transition -- so the cost is this arithmetic.
-    // The body stays drawn: the near plane clips the head the eye sits
-    // in -- and, tipped down or turned from the body's facing, the whole
-    // torso shell with it, so its hollow inside never fills the frame
-    // (first-person.js fpNear) -- while the arms, web and legs remain.
+    // The body is clipped in its own shader once the blend is mostly
+    // in (layers.js fpBody): head/chest/shoulders/upper arms are not
+    // drawn, forearms/hands/pelvis/legs/feet are -- a real first-person
+    // body, not a camera parked inside a hollow shell.
     if(dt>0){
       // The sideways pull in the world, not the view's frame: turning
       // the head alone must not lean it.
@@ -984,12 +983,32 @@ export function createLens(camera,motor,ctx={}){
       lateralAccel,inputX:input.x??0,handRest,impact:a.impact??0,load:sag,
       catchSpeed:a.catchSpeed??0,yawRate:panRate,
       wallSide:wallNormal?clamp(-(wallNormal.x*cy-wallNormal.z*sy),-1,1):0})
+    ctx.actor?.setFirstPersonBody?.(fpEase>.55?1+fp.state.momentum:0)
     let wantFov=framing,fpNearPlane=0
     if(fpEase>0){
       eyeAt(eyeGoal,p,ctx.actor?.eyes,{swim,wall:!!a.wall||a.move==='wallrun'})
       // Off a wall the face is close to, and never inside the masonry
       // the rig leans into: one short cast keeps the eye in the room.
-      if(wallNormal)eyeGoal.addScaledVector(wallNormal,.1)
+      if(wallNormal)eyeGoal.addScaledVector(wallNormal,.16)
+      // A few centimetres in front of the rig's eyes, toward where
+      // the player is looking: the kept forearms and legs sit at a
+      // natural arm's/leg's length instead of filling the frame,
+      // and the cast below keeps that offset out of walls.
+      // Momentum lead: at swing speed the pose drives forward
+      // into a lagging eye (Nathan's screenshot), so the eye
+      // leads along the velocity as well as the look, putting
+      // the kept limbs back at arm's length. The cast below
+      // still keeps the whole offset out of walls.
+      const lead=.07+.17*fp.state.momentum
+      eyeGoal.x+=-sin(drawYaw)*lead
+      eyeGoal.z+=-cos(drawYaw)*lead
+      const vPlanar=Math.hypot(v.x,v.z)
+      if(vPlanar>4){
+        const vLead=.2*fp.state.momentum
+        eyeGoal.x+=v.x/vPlanar*vLead
+        eyeGoal.z+=v.z/vPlanar*vLead
+      }
+      eyeGoal.y+=.015
       boomPos.copy(p);boomPos.y+=1.62
       const eyeAway=boomPos.distanceTo(eyeGoal)
       if(eyeAway>.02){
@@ -998,7 +1017,7 @@ export function createLens(camera,motor,ctx={}){
       }
       eyeGoal.sub(p)
       if(instant||!eyeReady){eyeOffset.copy(eyeGoal);eyeReady=true}
-      else eyeOffset.lerp(eyeGoal,1-exp(-dt*(aerial?24:15)))
+      else eyeOffset.lerp(eyeGoal,1-exp(-dt*(aerial?80:26))) // aerial: near-rigid, no momentum lag
       eye.copy(p).add(eyeOffset)
       eye.y+=fp.state.bobY+fp.state.dip
       eye.x+=cy*fp.state.bobSide

@@ -10,7 +10,9 @@ export const closetKey = 'swing-character'
 // Hundredths of a second, as the race keeps time: 1:30.00.
 export const goldTime = 9000
 // What a locked set asks for, in words.
-export const asks = {finish:'Finish the race', gold:'Finish under 1:30'}
+export const asks = {finish:'Finish the race', gold:'Finish under 1:30',
+  lvl4:'Reach level 4 — stop crimes, find backpacks, take photos',
+  lvl9:'Reach level 9 — keep the city safe'}
 
 // What a best time earns. `best` is in hundredths, or null without a finish.
 export function earned(best) {
@@ -23,9 +25,11 @@ export function earned(best) {
 }
 export const open = (set,won) => !set.unlock || won.has(set.unlock)
 // The visible V2 successor of a dev-only set: each original suit moves
-// to its own rebuild; the FFH A-Q variants (and Far From Home) to FFH V2.
+// to its own rebuild; the FFH A-Q variants (and Far From Home) to FFH
+// V2; Black Symbiote, like the original Symbiote, to Symbiote V2 --
+// the only Symbiote shown with Dev Mode off.
 const successors = {homecoming:'homecomingv2',upgraded:'ffhv2',across:'acrossv2',
-  iron:'ironv2',classic:'classicv2',symbiote:'symbiotev2'}
+  iron:'ironv2',classic:'classicv2',symbiote:'symbiotev2','black-symbiote':'symbiotev2'}
 export const v2Successor = id => outfit(successors[id] ?? 'ffhv2')
 
 // The stored record, made safe: known ids or none, and known unlocks.
@@ -52,7 +56,12 @@ const browser = {
 // `best()` gives the fastest finish this browser knows of, in hundredths, or
 // null. A stored outfit that is not, or no longer, open falls back to the
 // person's own.
-export function closet({store = browser, best = ()=>null, devMode = ()=>false} = {}) {
+// `extraUnlocks()` gives unlock keys earned outside the race (progression
+// levels, progression.js). They open sets exactly like race wins but
+// are never written into this record, and Dev Mode neither grants
+// them nor is granted by them.
+export function closet({store = browser, best = ()=>null, devMode = ()=>false,
+    extraUnlocks = ()=>new Set()} = {}) {
   let text = null
   try { text = store.get(closetKey) } catch { /* Storage blocked: the defaults. */ }
   const saved = parse(text)
@@ -60,6 +69,11 @@ export function closet({store = browser, best = ()=>null, devMode = ()=>false} =
   let fastest = null
   try { fastest = best() } catch { /* No record to read. */ }
   for (const w of earned(fastest)) won.add(w)
+  const wonNow = () => {
+    let extra = new Set()
+    try { extra = extraUnlocks() ?? new Set() } catch { /* no progression */ }
+    return new Set([...won,...extra])
+  }
   let line = web(saved.rope) || plain, dyed = !!saved.rope
   // Spidermiles is who a fresh player starts as; anyone picked stays picked.
   const fallback = person('spidermiles') || rook
@@ -69,10 +83,10 @@ export function closet({store = browser, best = ()=>null, devMode = ()=>false} =
   const own = p => {
     let set = outfit(p.outfit)
     if (set?.dev && !devMode()) set = v2Successor(set.id)
-    return set && open(set,won) ? set : dusk
+    return set && open(set,wonNow()) ? set : dusk
   }
   let worn = outfit(saved.outfit)
-  let picked = !!worn && open(worn,won)
+  let picked = !!worn && open(worn,wonNow())
   if (!picked) worn = own(who)
   // A hidden dev-only suit cannot remain the clean player's worn suit:
   // move to its own V2 successor. Turning Dev Mode on makes it selectable again.
@@ -120,13 +134,13 @@ export function closet({store = browser, best = ()=>null, devMode = ()=>false} =
     },
     get won() { return new Set(won) },
     // Every set, in order, with whether it is open and what it asks.
-    get list() { return visibleOutfits(outfits,devMode()).map(set=>({set,open:open(set,won),ask:set.unlock ? asks[set.unlock] : ''})) },
+    get list() { const now=wonNow(); return visibleOutfits(outfits,devMode()).map(set=>({set,open:open(set,now),ask:set.unlock ? asks[set.unlock] : ''})) },
     // Choose a set. A locked one changes nothing and says what it asks.
     choose(id) {
       const set = outfit(id)
       if (!set) return {set:worn}
       if (set.dev && !devMode()) return {set:worn,locked:'Turn on Dev Mode'}
-      if (!open(set,won)) return {set:worn,locked:asks[set.unlock]}
+      if (!open(set,wonNow())) return {set:worn,locked:asks[set.unlock]}
       if (set !== worn || !picked) {
         worn = set
         picked = true

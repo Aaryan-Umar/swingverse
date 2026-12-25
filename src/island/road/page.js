@@ -16,6 +16,7 @@ import {TILE} from '../format.js'
 import {PAVEMENT} from '../dress/streets.js'
 import {random} from '../style.js'
 import {atlas,sheetUV,tileCorners} from '../../world/street/paving.js'
+import {contains} from '../park/shapes.js'
 
 // The roadway's lanes pick the sheet's part: a one-way street by its
 // lanes (one, two, three, four and more), a two-way street the wide part
@@ -119,6 +120,12 @@ export function roadPlan(plan,bounds) {
   const tone = r => { const t = .916+r()*.084; return [t,.992*t,.96*t] }
   for (const g of plan.segments) {
     if (!g.own) continue
+    // A no-traffic street whose middle lies in a park (E 9 St through
+    // Tompkins Square, Jefferson St through Seward Park) is a park path
+    // in the centreline data, not a carriageway: no road sheet, and no
+    // crosswalk head, across the lawn. Its junction mouths still get
+    // their fans below, where the crossing streets run.
+    if (g.oneway === 2 && contains(...middle(g.points))) continue
     const p = g.points, n = p.length, legs = []
     let total = 0
     for (let i = 2; i < n; i += 2) {
@@ -169,7 +176,7 @@ export function roadPlan(plan,bounds) {
     // opens in the middle of the road.
     if (b-a < .5) {
       const [p0] = PLAIN[part]
-      lay(0,total,p0,1,.007)
+      lay(0,total,p0,1,LIFT-.008)
       continue
     }
     // Half a block of the sheet from each crossing (32 m at most), the
@@ -276,8 +283,20 @@ export function roadPlan(plan,bounds) {
 }
 
 // Lay the tiles into a layer (build.js Layer with a 'lane' of 4) at the
-// street y, a little above the land so the two never fight.
-export const LIFT = .015
+// street y, a little above the land so the two never fight. The sheet
+// also stands above every unclipped ground polygon: the parks' lawns
+// (LAWN_LIFT, park/ground.js and build.js buildBase) and the pavement
+// band round each building (build.js), whose outlines in the data run
+// across carriageways and junction corners — 73 of the 216 named parks
+// overlap a drawn carriageway, the High Line's polygon over 10 Ave among
+// them. At the old heights (lawn .06 over sheet .015) that grass
+// covered the junction and its crosswalks; now the asphalt and its
+// markings win wherever a carriageway is drawn, and the grass shows
+// only where no road is. Raised paving that is trimmed clear of
+// carriageways (the pavement slabs, the lot strips, the median) stays
+// above the sheet, as a kerb should.
+export const LIFT = .02
+export const LAWN_LIFT = .008
 export function layRoad(layer,tiles,y) {
   const up = [0,1,0]
   for (const t of tiles) {

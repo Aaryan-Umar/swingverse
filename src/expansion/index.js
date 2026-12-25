@@ -8,19 +8,24 @@ import {createParkour} from './parkour.js'
 import {createInteriors} from './interiors.js'
 import {createSubway} from './subway.js'
 import {createLandmarks,SUNSET_LANDMARKS} from './landmarks.js'
+import {createCombat,lensAimYaw} from './combat.js'
+import {createProgress} from './progress.js'
 import {setMapPlaces, STREET_Y} from '../map-places.js'
+import {rigLight} from '../render/light-rig.js'
 
 // Free-roam expansion systems that sit beside the motor rather than inside
 // it: health/damage/death, the helicopter, weather, day/night,
 // pedestrians, interiors, and native-traffic reactions (no expansion
 // cars). Races and multiplayer are left alone: these only act in free roam.
-export async function createExpansion(ctx,{motor,routes,respawn,summit,tick=async()=>{}}) {
+export async function createExpansion(ctx,{motor,lens=null,routes,respawn,summit,tick=async()=>{}}) {
   const settings = expansionSettings
   const health = createHealth()
   // Lights for standard-material props (helicopter, interiors, people).
   // The city's custom shaders ignore these; atmosphere moves them.
-  const hemi = new T.HemisphereLight(0xbfd4ff,0x4a3b32,.85)
-  const sunLight = new T.DirectionalLight(0xffe3c0,1.6)
+  const hemi = rigLight(ctx,'hemi',()=>new T.HemisphereLight(),l=>{
+    l.color.set(0xbfd4ff); l.groundColor.set(0x4a3b32); l.intensity=.85 })
+  const sunLight = rigLight(ctx,'dir',()=>new T.DirectionalLight(),l=>{
+    l.color.set(0xffe3c0); l.intensity=1.6 })
   sunLight.position.copy(ctx.u.sun.value).multiplyScalar(500)
   ctx.scene.add(hemi,sunLight)
 
@@ -33,6 +38,23 @@ export async function createExpansion(ctx,{motor,routes,respawn,summit,tick=asyn
     hurt:(amount,kind) => hurt(amount,kind),kill:kind => kill(kind)})
   await tick('subway')
   const landmarks = createLandmarks(ctx,{motor}); await tick('landmarks')
+  // Progression: XP/levels from crimes + style, gadget upgrades,
+  // backpacks, photo spots and the district tracker. Level-ups hand
+  // back full gadget charges at the new maximum.
+  let combatRef = null
+  const progress = createProgress(ctx,{motor,
+    onLevelUp:()=>combatRef?.refillGadgets()})
+  await tick('progression')
+  const combat = createCombat(ctx,{motor,settings,
+    // Soft lock reads the camera aim (FP crosshair / TP camera),
+    // not the body yaw the motor turns toward movement intent.
+    aim:lens?()=>lensAimYaw(lens.yaw):null,
+    hurt:(a,k)=>hurt(a,k),
+    heal:amount=>settings.health&&freeRoam()&&!health.dead?health.heal(amount):0,
+    onCrimeStopped:info=>progress.crimeStopped(info),
+    gadgets:base=>progress.gadgetStats(base)})
+  combatRef = combat
+  combat.revealed=false; await tick('combat')
   // Mark explorable landmarks (at their street doors) and subway
   // entrances on the minimap and big map, so they are easy to travel
   // to; the atlas pick-to-travel does the moving.
@@ -58,10 +80,17 @@ export async function createExpansion(ctx,{motor,routes,respawn,summit,tick=asyn
   ctx.streetLifeTraffic ??= {player:null,density:1,honk:null}
   ctx.streetLifeTraffic.honk = streetLife.honk
   const moversBefore = ctx.movers
-  ctx.movers = (t,p) => [
-    ...streetLife.offsetNativeCars(
-      moversBefore ? moversBefore(t,p) : [],t,freeRoam() ? p : null),
-    ...helicopter.shapes(t),...interiors.shapes(p),...subway.shapes(p)]
+  const moversOut = [] // reused: geometry.update copies synchronously
+  ctx.movers = (t,p) => {
+    moversOut.length = 0
+    for (const sh of streetLife.offsetNativeCars(
+      moversBefore ? moversBefore(t,p) : [],t,freeRoam() ? p : null))
+      moversOut.push(sh)
+    for (const sh of helicopter.shapes(t)) moversOut.push(sh)
+    for (const sh of interiors.shapes(p)) moversOut.push(sh)
+    for (const sh of subway.shapes(p)) moversOut.push(sh)
+    return moversOut
+  }
   ctx.swingAnchor = (origin,aim) => freeRoam() ? helicopter.swingAnchor(origin,aim) : null
 
   // HUD: health bar, damage vignette and a little blood on death/rotor.
@@ -70,7 +99,9 @@ export async function createExpansion(ctx,{motor,routes,respawn,summit,tick=asyn
     hud = document.createElement('div')
     hud.id = 'expansion-health'
     hud.setAttribute('aria-hidden','true')
-    hud.style.cssText = 'position:fixed;left:18px;bottom:18px;z-index:6;width:min(240px,42vw);'+
+    // Hidden until the game is fully loaded and the title transition
+    // has finished (revealHealth): it must not sit over the title screen.
+    hud.style.cssText = 'display:none;position:fixed;left:18px;bottom:18px;z-index:6;width:min(240px,42vw);'+
       'font:700 11px/1.2 system-ui,sans-serif;letter-spacing:.14em;color:#fff;'+
       'text-shadow:0 1px 4px #0009;pointer-events:none'
     hud.innerHTML = '<div>HEALTH</div><div style="height:9px;margin-top:4px;'+
@@ -88,8 +119,9 @@ export async function createExpansion(ctx,{motor,routes,respawn,summit,tick=asyn
     document.body.append(flash,hud,note)
   }
 
+  let loaded = false
   let prevMode = 'ground', prevSpeed = 0, hurtCooldown = 0, carCooldown = 0, prevPos = null
-  let deadFor = 0, flashLevel = 0, bloodLevel = 0
+  let deadFor = 0, flashLevel = 0, bloodLevel = 0, prevFramePos = null
   const nearby = []
 
   function showDamage(amount, lethal=false) {
@@ -138,8 +170,9 @@ export async function createExpansion(ctx,{motor,routes,respawn,summit,tick=asyn
   function before(t,dt,input) {
     // Copy: parkour.before may consume grip/jump for crawl/vault, but
     // interiors (inspection) and subway (boarding) still need the press.
-    lastInput = {...input}
+    Object.assign(lastInput,input)
     atmosphere.step(dt)
+    combat.before(dt,input,freeRoam() && !health.dead)
     if (freeRoam()) parkour.before(dt,input)
     helicopter.update(t,motor.position)
     if (health.dead && settings.health && freeRoam()) {
@@ -158,8 +191,10 @@ export async function createExpansion(ctx,{motor,routes,respawn,summit,tick=asyn
       flashLevel = bloodLevel = 0
       if (note) note.style.opacity = 0
     }
-    const prevFramePos = prevPos
-    prevPos = {x:p.x,y:p.y,z:p.z}
+    prevFramePos ??= {x:0,y:0,z:0}
+    const hadPrev = !!prevPos
+    if (prevPos) { prevFramePos.x=prevPos.x; prevFramePos.y=prevPos.y; prevFramePos.z=prevPos.z }
+    prevPos ??= {x:0,y:0,z:0}; prevPos.x=p.x; prevPos.y=p.y; prevPos.z=p.z
     hurtCooldown -= dt; carCooldown -= dt
     if (settings.health && freeRoam() && !health.dead) {
       // Landing / splash.
@@ -193,7 +228,7 @@ export async function createExpansion(ctx,{motor,routes,respawn,summit,tick=asyn
       }
       // Helicopter rotor is lethal; the body damages and pushes away.
       const heli = helicopter.state
-      const impact = helicopterImpact(p,heli,motor.velocity,prevFramePos)
+      const impact = helicopterImpact(p,heli,motor.velocity,hadPrev?prevFramePos:null)
       if (impact?.lethal) kill(impact.kind)
       else if (impact && hurtCooldown <= 0) {
         if (hurt(impact.damage,'helicopter')) {
@@ -206,13 +241,17 @@ export async function createExpansion(ctx,{motor,routes,respawn,summit,tick=asyn
       if (health.dead && !note?.style.opacity) kill(health.lastKind || 'impact')
     }
     if (freeRoam()) parkour.after(dt,lastInput)
-    ctx.streetLifeTraffic.player = freeRoam()
-      ? {x:p.x,y:p.y,z:p.z,vy:motor.velocity.y} : null
+    if (freeRoam()) {
+      const tp = ctx.streetLifeTraffic.player ??= {x:0,y:0,z:0,vy:0}
+      tp.x=p.x; tp.y=p.y; tp.z=p.z; tp.vy=motor.velocity.y
+    } else ctx.streetLifeTraffic.player = null
     ctx.streetLifeTraffic.density = densityScale(settings.traffic)
     streetLife.step(dt,p,action)
     interiors.step(dt,p,action,lastInput,atmosphere.current.lamp)
     if (freeRoam()) subway.step(dt,p,action,lastInput)
     landmarks.step(dt,p,atmosphere.current.lamp)
+    combat.step(dt,p,freeRoam())
+    progress.step(dt,p,freeRoam() && !health.dead)
     health.step(dt)
     if (health.dead && settings.health && freeRoam()) {
       deadFor += dt
@@ -225,15 +264,23 @@ export async function createExpansion(ctx,{motor,routes,respawn,summit,tick=asyn
     flashLevel = Math.max(0,flashLevel-dt*1.5)
     bloodLevel = Math.max(0,bloodLevel-dt*.22)
     if (hud) {
-      const on = settings.health && freeRoam()
+      const on = loaded && settings.health && freeRoam()
       hud.style.display = on ? '' : 'none'
-      if (bar) bar.style.width = (health.hp/MAX_HEALTH*100)+'%'
+      const hpPct = Math.round(health.hp/MAX_HEALTH*100)
+      if (bar && bar._hp !== hpPct) { bar._hp = hpPct; bar.style.width = hpPct+'%' }
       if (flash) flash.style.opacity = Math.min(1,flashLevel+bloodLevel*.75)
     }
   }
 
-  const frame = () => { const a = atmosphere.frame(ctx.camera); parkour.frame(); return a }
-  const api = {settings,health,helicopter,atmosphere,streetLife,parkour,interiors,subway,places,before,after,frame,freeRoam,
+  const frame = () => { const a = atmosphere.frame(ctx.camera); parkour.frame(); combat.frame(); return a }
+  // Fully loaded (and the title transition done): the health bar may show.
+  function revealHealth() {
+    loaded = true
+    combat.revealed = true
+    progress.revealed = true
+    if (hud) hud.style.display = settings.health && freeRoam() ? '' : 'none'
+  }
+  const api = {settings,health,helicopter,atmosphere,streetLife,parkour,interiors,subway,landmarks,combat,progress,places,before,after,frame,freeRoam,revealHealth,
     hurt,kill,revive,lights:{hemi,sunLight}}
   ctx.expansion = api
   return api

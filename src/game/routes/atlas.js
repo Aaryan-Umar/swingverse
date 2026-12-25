@@ -15,6 +15,7 @@ import { band, colours } from './minimap.js'
 import { project, unproject, matrix, fit, keep, zoom, pan, named, place, ranks, measureBar, runs, onward, squares, CELL, mapKey, goWords, howWords } from './plot.js'
 import { mapName, cityName } from '../../map.js'
 import { mapPlaces, setWaypoint } from '../../map-places.js'
+import { createProgression } from '../../progression.js'
 import { perf } from '../../perf.js'
 
 const { paper, ink, cool, ground, river, arrow, roofs } = colours
@@ -401,6 +402,7 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
     // The race under the names, so every name reads whole.
     course()
     places()
+    tracker()
     const fading = names(dt)
     marker()
     you()
@@ -606,27 +608,34 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
     for (const place of list) {
       const [x,y] = project(v,place.x,place.z)
       if (x < -40 || y < -40 || x > size[0]+40 || y > size[1]+40) continue
-      const subway = place.kind === 'subway', exit = place.kind === 'exit'
-      const s = subway ? 9 : exit ? 6 : 8
+      const subway = place.kind === 'subway', exit = place.kind === 'exit', crime = place.kind === 'crime'
+      const collectible = place.kind === 'backpack' || place.kind === 'photo'
+      const s = subway||crime ? 9 : exit||collectible ? 6.5 : 8
       c.beginPath()
-      if (subway || exit) c.arc(x,y,s,0,2*Math.PI)
+      if (subway || exit || crime || collectible) c.arc(x,y,s,0,2*Math.PI)
       else {
         c.moveTo(x,y-s); c.lineTo(x+s,y); c.lineTo(x,y+s); c.lineTo(x-s,y)
         c.closePath()
       }
-      c.fillStyle = subway ? '#2fbf71' : exit ? '#f2c230' : place.kind === 'landmark' ? '#7fd4ff' : '#ffb03a'
+      c.fillStyle = subway ? '#2fbf71' : exit ? '#f2c230' : crime ? '#ff2a3c'
+        : place.kind === 'backpack' ? '#ffc24d'
+        : place.kind === 'photo' ? '#7fd4ff'
+        : place.kind === 'landmark' ? '#7fd4ff' : '#ffb03a'
       c.fill()
       c.lineWidth = 2.2
       c.strokeStyle = ink
       c.stroke()
       c.textAlign = 'center'
       c.textBaseline = 'middle'
-      if (subway) {
-        c.font = "800 11px Barlow,sans-serif"
-        c.fillStyle = '#06281a'
-        c.fillText('M',x,y+.5)
+      if (subway || crime || collectible) {
+        c.font = "800 10px Barlow,sans-serif"
+        c.fillStyle = crime ? '#fff' : '#06281a'
+        c.fillText(crime ? '!' : place.kind === 'backpack' ? 'B'
+          : place.kind === 'photo' ? '◉' : 'M',x,y+.5)
       }
-      if (!exit) {
+      // Collectibles are many: their names wait for a close zoom,
+      // where the marker is a destination rather than clutter.
+      if (!exit && (!collectible || v.s > .12)) {
         c.font = "700 12px Barlow,sans-serif"
         if ('letterSpacing' in c) c.letterSpacing = '0px'
         c.lineWidth = 3.5
@@ -637,7 +646,7 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
       }
     }
     // Legend, bottom centre clear of the scale bar.
-    const label = '◆ explorable landmark    ● subway station    ◆ landmark — pick a marker to travel'
+    const label = '◆ landmark    ● subway    ● crime    ● backpack    ● photo spot — pick a marker to travel'
     c.font = "700 12px Barlow,sans-serif"
     const w = c.measureText(label).width+24
     const x = size[0]/2-w/2, y = size[1]-34
@@ -648,6 +657,46 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
     c.fillStyle = paper
     c.textAlign = 'center'; c.textBaseline = 'middle'
     c.fillText(label,size[0]/2,y+11.5)
+  }
+
+  // District crime tracker: level, next unlock, and per-district
+  // crimes stopped / backpacks / photo, read fresh from the saved
+  // progression each draw so a crime stopped since opening shows.
+  function tracker() {
+    if (size[0] < 560) return
+    let prog
+    try { prog = createProgression({city:mapName}) } catch { return }
+    const rows = prog.tracker()
+    const rowH = rows.length > 10 ? 15 : 17
+    const w = 248, h = 52+rows.length*rowH+8
+    if (h > size[1]-90) return
+    const x = 10, y = 48
+    c.globalAlpha = 1
+    c.beginPath(); c.roundRect(x,y,w,h,10)
+    c.fillStyle = 'rgba(20,15,40,.78)'; c.fill()
+    c.lineWidth = 1.4; c.strokeStyle = 'rgba(255,237,207,.35)'; c.stroke()
+    c.textAlign = 'left'; c.textBaseline = 'middle'
+    c.font = "800 14px Barlow,sans-serif"; c.fillStyle = paper
+    const p = prog.progress
+    c.fillText(`LVL ${p.level} · ${prog.title}`,x+12,y+16)
+    c.font = "600 11px Barlow,sans-serif"; c.fillStyle = '#ffd98a'
+    const next = prog.nextUnlock
+    c.fillText((p.need ? `${p.into}/${p.need} XP` : 'MAX LEVEL')+
+      (next ? ` · Next LVL ${next.level}: ${next.label}` : ''),x+12,y+34)
+    rows.forEach((row,i) => {
+      const ry = y+52+i*rowH+rowH/2
+      c.font = "700 11.5px Barlow,sans-serif"
+      c.fillStyle = row.complete ? '#7be495' : paper
+      c.fillText((row.complete ? '✓ ' : '')+row.name,x+12,ry)
+      c.textAlign = 'right'
+      c.fillStyle = '#ff8a94'
+      c.fillText(`!${row.crimes}`,x+w-92,ry)
+      c.fillStyle = '#ffc24d'
+      c.fillText(`🎒${row.backpacks}/${row.backpacksTotal}`,x+w-44,ry)
+      c.fillStyle = row.photo ? '#7be495' : '#7fd4ff'
+      c.fillText(row.photo ? '◉✓' : '◉○',x+w-12,ry)
+      c.textAlign = 'left'
+    })
   }
 
   // The spot picked to go to: a pin of sunlight standing on it.

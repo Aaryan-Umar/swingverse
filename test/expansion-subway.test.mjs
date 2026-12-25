@@ -70,7 +70,7 @@ test('walking down the entrance stair reaches the mezzanine, and back up', () =>
   // flights and a landing from the street to the mezzanine floor.
   setUndergroundZones([
     {x:100,z:300,yaw:0,hu:339,hv:46,y0:-34,y1:-17},
-    {x:100,z:334.8,yaw:0,hu:3.4,hv:5.8,y0:-34,y1:-17,kind:'shaft'}])
+    {x:100,z:336.85,yaw:0,hu:1.6,hv:3.65,y0:-34,y1:-17,kind:'shaft'}])
   const shapes = [
     {id:1,x:100,y:-21.35,z:337.05,w:5.2,h:.44,d:6.9,yaw:0,slope:.601,tag:'subway'},
     {id:2,x:100,y:-23.45,z:332.6,w:5.6,h:.5,d:2.4,yaw:0,tag:'subway'},
@@ -93,6 +93,48 @@ test('walking down the entrance stair reaches the mezzanine, and back up', () =>
   assert.ok(Math.abs(down.y-(-27.3))<.05,`down to ${down.y}`)
   const up = walk(new Vector3(100,-27.3,320),1,6)
   assert.ok(up.y>-19.6,`up to ${up.y}`)
+  setUndergroundZones([])
+})
+
+test('street above the line holds: no falling through beside entrances', () => {
+  // The underground volume spans the whole line; it must not exempt
+  // the street clamp, and the shaft zone is only the railed opening.
+  setUndergroundZones([
+    {x:100,z:300,yaw:0,hu:339,hv:46,y0:-34,y1:-17},
+    {x:100,z:336.85,yaw:0,hu:1.6,hv:3.65,y0:-34,y1:-17,kind:'shaft'}])
+  const geo = geometry({shapes:[],movers:()=>[]})
+  const feet = body(geo,null)
+  const drop = (x,z) => {
+    const p = new Vector3(x,-10,z), v = new Vector3(0,0,0)
+    let walking = null
+    for (let i=0;i<180;i++) {
+      geo.update(i/60,p,1/60)
+      v.y -= 22/60
+      walking = feet.move(p,v,1/60,walking,{x:0,z:0}).support
+    }
+    return p.y
+  }
+  // On the road above the tunnel, and on pavement beside the shaft.
+  assert.ok(Math.abs(drop(100,300)-(-19.2))<.05,'road above line holds')
+  assert.ok(Math.abs(drop(102.5,337)-(-19.2))<.05,'pavement beside shaft holds')
+  assert.ok(Math.abs(drop(90,340.5)-(-19.2))<.05,'street by stair head holds')
+  setUndergroundZones([])
+})
+
+test('separation out of a solid cannot shove the body under the street', () => {
+  setUndergroundZones([
+    {x:100,z:300,yaw:0,hu:339,hv:46,y0:-34,y1:-17}])
+  const shapes = [{id:1,x:110,y:10,z:300,w:56,h:58,d:54,yaw:0,tag:'building'}]
+  const geo = geometry({shapes:[],movers:()=>shapes})
+  const feet = body(geo,null)
+  const p = new Vector3(100,-19.05,300), v = new Vector3(0,0,0)
+  let walking = null
+  for (let i=0;i<180;i++) {
+    geo.update(i/60,p,1/60)
+    v.y -= 22/60
+    walking = feet.move(p,v,1/60,walking,{x:0,z:0}).support
+  }
+  assert.ok(p.y>=-19.25,`stays at street level, got ${p.y}`)
   setUndergroundZones([])
 })
 

@@ -101,7 +101,7 @@ test('the lawn glaze is kept to lawn at street level', () => {
 
 import {pavingGlaze,paveFinish} from '../src/island/look/paving.js'
 test('the paving glaze keeps to stone tops at pavement height', () => {
-  assert.ok(pavingGlaze.includes(`k==${kinds.stone} && N.y>.9 && p.y>-19.16 && p.y<-18.9`))
+  assert.ok(pavingGlaze.includes(`k==${kinds.stone} && N.y>.9 && p.y>-19.21 && p.y<-18.9`))
   assert.ok(!/PAVE_/.test(paveFinish()))
 })
 

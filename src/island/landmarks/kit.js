@@ -217,6 +217,34 @@ export function prism(L,ring,y0,y1,st,{face,glow,top=st,cap=true} = {}) {
   if (cap) lid(L,[ring],y1,top,{glow:glow?.[1]})
 }
 
+// One straight wall run from (ax,az) to (bx,bz), facing away from
+// (cx,cz): a segment of a ring wall, for facades cut around an
+// opening where the whole edge cannot be drawn.
+export function wallSegment(L,ax,az,bx,bz,y0,y1,st,cx,cz) {
+  const len = Math.hypot(bx-ax,bz-az)
+  if (len < .05) return
+  let nx = (bz-az)/len, nz = -(bx-ax)/len
+  if (((ax+bx)/2-cx)*nx+((az+bz)/2-cz)*nz < 0) { nx = -nx; nz = -nz }
+  L.quad([ax,y0,az],[bx,y0,bz],[bx,y1,bz],[ax,y1,az],[nx,0,nz],st)
+}
+
+// A prism hollowed at ground level for an explorable interior
+// (src/expansion/interiors.js): below cutY the walls and colliders
+// follow `notch`, the footprint ring with the room's cavity cut into
+// its facade edge, so the room's own glazed front and open doorway
+// fill the opening and the player walks in off the sidewalk; above
+// cutY the full ring stands as before, lid and all, so the upper
+// mass is retained and nothing floats. Colliders match the drawing:
+// the notched footprint below the cut, the whole footprint above it
+// (colliderTop above y1 where a parapet or balustrade rides on top).
+export function hollowPrism(L,shapes,ring,notch,y0,cutY,y1,st,
+    {face,glow,colliderTop = y1} = {}) {
+  walls(L,notch,y0,cutY,st,{face,glow})
+  prism(L,ring,cutY,y1,st,{face,glow})
+  footprint(shapes,[notch],WATER,cutY)
+  footprint(shapes,[ring],cutY,colliderTop)
+}
+
 // A ring pushed out (positive) or in by d along its edge normals.
 export function grow(ring,d) {
   const n = ring.length/2, out = []

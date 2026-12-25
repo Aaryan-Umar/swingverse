@@ -42,9 +42,11 @@ export function createHud(quality,renderer,governor){
 }
 
 // ---- entry guidance: prompt chip, first-time toast, map legend ----
-// Pure wording, so tests can pin it: state is {kind, name, room}
-// from the landmark interiors guide (streetDoor / inside / exit /
-// near), or null when nothing should show.
+// Pure wording, so tests can pin it: state is {kind, name, room,
+// exitDir} from the landmark interiors guide (streetDoor / inside /
+// exit / near), or null when nothing should show. exitDir is the
+// compass end the doorway is at, per building and city; without it
+// the wording stays direction-neutral.
 export function entryPrompt(state) {
   if (!state?.kind) return null
   const name = state.name ?? 'this landmark'
@@ -55,7 +57,9 @@ export function entryPrompt(state) {
     case 'streetDoor':
       return `Enter ${name}${room} — walk through the glowing street door${away}`
     case 'inside':
-      return `Inside ${name}${room} — leave through the glowing doorway at the south end`
+      return state.exitDir
+        ? `Inside ${name}${room} — leave through the glowing doorway at the ${state.exitDir} end`
+        : `Inside ${name}${room} — leave through the glowing doorway you came in by`
     case 'exit':
       return `Walk through the doorway to leave ${name} for the sidewalk`
     case 'near':

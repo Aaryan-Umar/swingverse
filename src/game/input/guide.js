@@ -13,6 +13,15 @@ export const GUIDE = {
     ['Sprint / timed pull on a swing', 'Shift'],
     ['Walk (hold)', 'C'],
     ['Crouch (hold, tap to latch, sprint to slide)', 'X'],
+    ['Attack combo (far: web-strike, webbed: web-yank) / Web-shot / Launcher-finisher', 'J / K / L', '~Left / right mouse, captured'],
+    ['Hold attack to launch or finish · Crouch + attack sweeps · Air + heavy ground-pounds', 'J hold / X+J / L'],
+    ['Focus heal (50 focus: hold Web, or crouch + heavy) · Shield: web-yank, sweep or hit from behind', 'K hold / X+L'],
+    ['Throw a ringed crate/can or a webbed enemy · Impact web (crouch for trip web)', 'I / O'],
+    ['Air combo spins · Heavy uppercuts · Crouch + attack meteors · Wall/ceiling attack kicks/drops', 'J / L / X+J'],
+    ['Varied moves build STYLE rank (D–SSS); repeats decay it', 'J K L I O'],
+    ['Stopping crimes pays XP (style rank boosts it): levels upgrade gadgets and unlock outfits', 'N for district tracker'],
+    ['Gold B markers are rooftop backpacks; blue ◉ rings are photo spots — stand in one', 'N'],
+    ['Dodge at the last moment: perfect dodge slow-mo, then J counter', 'Z'],
     ['Dodge roll', 'Z'],
     ['Strafe / backpedal facing (hold)', 'Alt'],
     ['Emotes (wave, point, selfie, thumbs up)', '1', '2', '3', '4'],
@@ -22,9 +31,9 @@ export const GUIDE = {
     ['Dive', 'Q', 'Ctrl'],
     ['Look', 'Mouse', '← → ↑ ↓'],
     ['Zoom', 'Mouse wheel'],
-    ['Front flip in the air', 'F'],
+    ['Front flip in the air (on the ground: face the checkpoint)', 'F'],
     ['Back flip in the air (hood on the ground)', 'B'],
-    ['Face the checkpoint', 'T'],
+    ['Face the checkpoint', 'T', 'F', '~Middle click'],
     ['Big map', 'N'],
     ['Leaderboard', 'Tab'],
     ['First / third person', 'V'],
@@ -33,7 +42,7 @@ export const GUIDE = {
     ['Radio tuner', 'U'],
     ['Dance, and change it', 'G', '← →'],
     ['Hide the HUD', 'H'],
-    ['Pause', 'Esc', 'P']
+    ['Pause', 'Esc', 'P', '/']
   ], note:'Click the game to steer the view with the mouse; Esc lets the mouse go. Green SUBWAY signs mark station entrances — the K line runs underground between Harbor, Summit Central and Foundry.'},
   touch: {name:'Touch', rows:[
     ['Move', '~Drag low on the left'],
@@ -45,6 +54,14 @@ export const GUIDE = {
     ['Take a corner', '~Throw Swing sideways'],
     ['Jump', '~Jump button'],
     ['Dive', '~Dive button'],
+    ['Attack (tap combo, hold to launch/finish)', '~Attack button'],
+    ['Dodge (at the last moment: slow-mo, then Attack counters)', '~Dodge button'],
+    ['Web-shot (webbed enemies take more damage; Attack yanks them in)', '~Web button'],
+    ['Throw a ringed crate/can or a webbed enemy', '~Throw button'],
+    ['Impact web gadget (webs a group)', '~Impact button'],
+    ['Trip web gadget (floors whoever crosses the line)', '~Trip button'],
+    ['Focus heal (50 focus) / finisher (full focus)', '~Hold Web to heal · hold Attack to finish'],
+    ['Stopping crimes pays XP: levels upgrade gadgets, unlock outfits; gold B = backpack, blue ring = photo spot', '~Tap the map for the district tracker'],
     ['First / third person', '~Pause, then View'],
     ['Face the checkpoint', '~Tap the arrow'],
     ['Big map', '~Tap the map'],
@@ -53,16 +70,20 @@ export const GUIDE = {
   gamepad: {name:'Gamepad', rows:[
     ['Move', 'Left stick'],
     ['Look', 'Right stick'],
-    ['Zoom', 'LB', 'RB'],
+    ['Zoom', '~Hold right stick + LB / RB'],
     ['Sprint', 'LT'],
-    ['Crouch (hold)', 'X'],
-    ['Dodge roll', '~Click the left stick'],
+    ['Attack combo (hold to launch/finish) / Web-shot', 'X', 'RB'],
+    ['Dodge (perfect dodge, then X counter)', '~Click the left stick'],
+    ['Crouch (hold; crouch + X sweeps)', 'LB'],
+    ['Throw · Impact web (LB + that = trip web)', '~LT+X / LT+RB'],
+    ['Focus heal (50 focus)', '~Hold RB'],
+    ['Stopping crimes pays XP: levels upgrade gadgets, unlock outfits; gold B = backpack, blue ring = photo spot', 'Y for district tracker'],
     ['Emotes', '~D-pad'],
     ['Swing (hold)', 'RT'],
     ['Jump', 'A'],
     ['Dive', 'B'],
     ['First / third person', '~Pause, then View'],
-    ['Face the checkpoint', '~Click the right stick'],
+    ['Face the checkpoint', '~Tap the right stick'],
     ['Big map', 'Y'],
     ['Restart', 'View'],
     ['Pause', 'Menu']
@@ -86,7 +107,7 @@ export const times = speed => `${+speed.toFixed(2)}×`
 
 // The camera's settings under the lists (sense.js), the same on every tab:
 // the vertical look the other way round, and how fast every look turns.
-export const camera = ({invert = false, speed = 1, view, fpFov, fpSensitivity, fpBob} = {}) =>
+export const camera = ({invert = false, speed = 1, view, fpFov, fpSensitivity, fpBob, reducedShake} = {}) =>
   `<section class="camera" aria-labelledby="camera-title"><h3 id="camera-title">Camera</h3>`+
   `<div class="row"><span id="invert-label">Invert vertical look</span>`+
   `<button type="button" class="flip" data-act="invert" aria-pressed="${invert}" aria-labelledby="invert-label">${invert ? 'On' : 'Off'}</button></div>`+
@@ -94,6 +115,10 @@ export const camera = ({invert = false, speed = 1, view, fpFov, fpSensitivity, f
   `<input type="range" id="look-speed" data-act="speed" min="${SLOWEST}" max="${FASTEST}" step="${STEP}" value="${speed}" aria-valuetext="${times(speed)}">`+
   `<output for="look-speed">${times(speed)}</output></div>`+
   `<p class="note">For the mouse, touch, the arrow keys and a gamepad's stick. 1× is the game's own.</p>`+
+  (reducedShake === undefined ? '' :
+  `<div class="row"><span id="shake-label">Reduced camera shake</span>`+
+  `<button type="button" class="flip" data-act="reducedShake" aria-pressed="${!!reducedShake}" aria-labelledby="shake-label">${reducedShake ? 'On' : 'Off'}</button></div>`+
+  `<p class="note">Softens combat camera shake, kick and the spider-sense flash. Follows your system reduced-motion setting until you change it here.</p>`)+
   (view === undefined ? '' :
   `<div class="row"><span id="view-label">First person</span>`+
   `<button type="button" class="flip" data-act="view" aria-pressed="${view === 'first'}" aria-labelledby="view-label">${view === 'first' ? 'On' : 'Off'}</button></div>`+
@@ -105,7 +130,7 @@ export const camera = ({invert = false, speed = 1, view, fpFov, fpSensitivity, f
   `<output for="fp-sensitivity">${times(fpSensitivity)}</output></div>`+
   `<div class="row"><span id="fp-bob-label">Head bob</span>`+
   `<button type="button" class="flip" data-act="fpBob" aria-pressed="${!!fpBob}" aria-labelledby="fp-bob-label">${fpBob ? 'On' : 'Off'}</button></div>`+
-  `<p class="note">V steps between first and third person. In first person the wheel or a pinch widens or narrows the field of view, and Auto cam rests.</p>`)+
+  `<p class="note">V steps between first and third person. There is no zoom in first person; field of view is set here, and Auto cam rests.</p>`)+
   `</section>`
 
 // The page, on `device` ('keyboard', 'touch' or 'gamepad'). `direct`: opened
@@ -155,6 +180,12 @@ export function controlsPanel({device, sense = null}) {
       sense.setView(sense.view === 'first' ? 'third' : 'first')
       hit.setAttribute('aria-pressed',String(sense.view === 'first'))
       hit.textContent = sense.view === 'first' ? 'On' : 'Off'
+      return
+    }
+    if (hit.dataset.act === 'reducedShake' && sense?.setReducedShake) {
+      sense.setReducedShake(!sense.reducedShake)
+      hit.setAttribute('aria-pressed',String(!!sense.reducedShake))
+      hit.textContent = sense.reducedShake ? 'On' : 'Off'
       return
     }
     if (hit.dataset.act === 'fpBob' && sense?.setFpBob) {

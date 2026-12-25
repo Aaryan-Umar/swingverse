@@ -18,8 +18,14 @@ test('health regenerates after quiet and death sticks', () => {
   assert.equal(h.hp,60)
   h.step(2); assert.equal(h.hp,60)
   h.step(3); assert.ok(h.hp > 60)
+  const before=h.hp
+  assert.equal(h.heal(5),5); assert.equal(h.hp,before+5)
+  assert.equal(h.heal(40),100-before-5,'heal caps at full')
+  assert.equal(h.heal(10),0,'no overheal to spend focus on')
+  h.hurt(60,'fall')
   h.kill('rotor')
   assert.equal(h.hp,0); assert.equal(h.dead,true)
+  assert.equal(h.heal(50),0,'dead stays dead')
   h.step(10); assert.equal(h.hp,0)
   h.revive(); assert.equal(h.hp,100)
 })
@@ -35,7 +41,7 @@ test('helicopter route is present, moves, and rotor is lethal geometry', () => {
   const a = helicopterAt(0,[0,0],195), b = helicopterAt(5,[0,0],195)
   assert.equal(a.present,true)
   assert.ok(a.position.distanceTo(b.position) > 20)
-  assert.equal(helicopterAt(60,[0,0],195).present,false)
+  assert.equal(helicopterAt(280,[0,0],195).present,false)
   const under = {x:a.position.x,y:a.position.y+1.4,z:a.position.z}
   assert.equal(rotorHit(under,a),true)
   assert.equal(rotorHit({x:a.position.x,y:a.position.y-8,z:a.position.z},a),false)

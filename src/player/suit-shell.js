@@ -242,19 +242,34 @@ async function decode({verts, tris, data, bytes: packedBytes}) {
 }
 
 const cache = new Map()
+const Q_METHODS = new Set(['q','homecoming','across','iron','classic','symbiote',
+  'ffhv2','homecomingv2','classicv2','acrossv2','ironv2','symbiotev2'])
+const shellKey = (personId, method) => {
+  const table = loaders[method] ?? loaders.ffh
+  const id = table[personId] ? personId : (table.spidermiles ? 'spidermiles' : 'rook')
+  // Q-family suits share one geometry file; cache it once, not per alias.
+  return {table, id, key:(Q_METHODS.has(method)?'q':method) + ':' + id}
+}
+// Whether this person's shell geometry is already decoded, so wearing
+// the suit needs no placeholder while it loads (customizer hologram).
+export function suitShellReady(personId, method = 'ffh') {
+  return !!cache.get(shellKey(personId, method).key)?.geometry
+}
 
 // The shell mesh for a person, sharing the actor's skeleton and
 // materials. Resolves null if the chunk cannot load: the tailored
 // figure (with the baked paint groups) stands in, as before.
 export function suitShell(personId, actor, method = 'ffh') {
-  const table = loaders[method] ?? loaders.ffh
-  const id = table[personId] ? personId : (table.spidermiles ? 'spidermiles' : 'rook')
-  const key = method + ':' + id
-  if (!cache.has(key)) {
-    cache.set(key, table[id]().then(({SHELL}) => decode(SHELL))
-      .catch(() => { cache.delete(key); return null }))
+  const {table, id, key} = shellKey(personId, method)
+  let entry = cache.get(key)
+  if (!entry) {
+    entry = {geometry:null, promise:null}
+    entry.promise = table[id]().then(({SHELL}) => decode(SHELL))
+      .then(geometry => { entry.geometry = geometry; return geometry })
+      .catch(() => { cache.delete(key); return null })
+    cache.set(key, entry)
   }
-  return cache.get(key).then(geometry => {
+  return entry.promise.then(geometry => {
     if (!geometry) return null
     const mesh = new T.SkinnedMesh(geometry, actor.material)
     mesh.name = 'Suit shell'

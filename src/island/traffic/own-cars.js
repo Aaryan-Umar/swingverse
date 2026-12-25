@@ -16,8 +16,8 @@
 // admitted to the detailed pool dispersed and with hysteresis, the
 // rest drawn as far silhouettes. Pure arithmetic: no three.js, so the
 // conflicts, headway and dispersion are unit-testable headless.
-import {nativeReaction,densityKeep,stepHeldCar,newHeldCar,STOP_GAP,STREET_Y}
-  from './react.js'
+import {nativeReaction,pedObstacle,densityKeep,stepHeldCar,newHeldCar,
+  STOP_GAP,STREET_Y} from './react.js'
 
 export {STOP_GAP,STREET_Y}
 const clamp = (v,a,b) => Math.min(b,Math.max(a,v))
@@ -456,6 +456,16 @@ export function createOwnSim({cars,positions,shared,detailedCap=64,
           const pAcross = px*-pose.dz+pz*pose.dx
           if (Math.abs(pAcross) < dims.w/2+.85 && pGap > -1 && pGap < obstacleGap)
             obstacleGap = Math.max(0,pGap)
+        }
+        // Yield to pedestrians on the zebra: the expansion publishes
+        // who is in the road (shared.crossers, usually empty), and a
+        // driver brakes to a stop short of them like for the player,
+        // minus the honking. Followers queue behind via the leader
+        // rule once this car is held.
+        const pedGap = pedObstacle({x:pose.x,z:pose.z,dx:pose.dx,
+          dz:pose.dz,len:dims.len,wid:dims.w},shared.crossers)
+        if (pedGap < obstacleGap) {
+          obstacleGap = pedGap; obstacleSpeed = 0; stopGap = 2.4
         }
         const me = {id,x:pose.x,z:pose.z,dx:pose.dx,dz:pose.dz,
           len:dims.len,wid:dims.w,speed:s ? s.speed : nativeSpeed}

@@ -34,7 +34,7 @@ const streetsOf = (t,wide = false) => {
     return d <= 7 && kerbDistance(streets,x-nx*3,z-nz*3) >= d
   }
 }
-import {streetPlan,roadPlan,layRoad} from './road/page.js'
+import {streetPlan,roadPlan,layRoad,LIFT,LAWN_LIFT} from './road/page.js'
 
 // The street the game's movement stands on, and the water.
 export const STREET = -19.2, WATER = -22.2
@@ -435,10 +435,14 @@ function building(L,shapes,b,band,city,engine) {
     }
   }
   if (dresses) engine.addRoof(b,st,band,tiers,penthouse)
-  // A pavement around the footprint.
+  // A pavement around the footprint. The offset is a full pavement
+  // wide whatever the fronts' distance to the kerb, so at a narrow
+  // street or an acute corner the band runs out over the carriageway:
+  // it lies under the road sheet (road/page.js LIFT), above the lawns,
+  // and the trimmed pavement slabs stand on it at the kerb height.
   if (b.family !== SMALL || b.height > 3) {
     const kerb = offset(rings[0],PAVEMENT,1.6)
-    if (area(kerb) > 0) lid(L.solid,[kerb],STREET+.11,{color:[.52,.48,.53],kind:'stone',ao:.95})
+    if (area(kerb) > 0) lid(L.solid,[kerb],STREET+LIFT-.008,{color:[.52,.48,.53],kind:'stone',ao:.95})
   }
 }
 
@@ -524,7 +528,7 @@ export function buildTile(t,bands,{parks = [],low = false,plain = false,detail =
   // The open ground beside streets that keep their width (the dressing
   // has measured their kerbs and lots): paved, the roadway stopping at
   // the kerb.
-  pave(L.solid,lotStrips(t),STREET)
+  pave(L.solid,lotStrips(t,plan),STREET)
   // The roadway: the city's road sheet, laid from the island's street plan.
   const road = new Layer({lane:4}), bounds = [t.i*TILE,t.j*TILE,(t.i+1)*TILE,(t.j+1)*TILE]
   try { if (plan) layRoad(road,roadPlan(streetPlan(plan,bounds),bounds),STREET) }
@@ -601,7 +605,8 @@ export function buildBase(shapes) {
   const rnd = random(7), replaced = parkFilter()
   for (const s of shapes) if (s.kind === 1 && !replaced?.(s.rings)) {
     const g = .85+.3*rnd()
-    lid(parks,s.rings,STREET+.06,{color:[.17*g,.3*g,.08*g],kind:'leaf'})
+    // Under the road sheet, as the named parks' lawns are (LAWN_LIFT).
+    lid(parks,s.rings,STREET+LAWN_LIFT,{color:[.17*g,.3*g,.08*g],kind:'leaf'})
   }
   return {ground:ground.geometry(true),parks:parks.geometry(true)}
 }

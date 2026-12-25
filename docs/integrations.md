@@ -131,9 +131,12 @@ node scripts/textures.mjs pull --res 2k --size 1024 polyhaven-search:concrete wa
   here: textures from [Poly Haven](https://polyhaven.com) and
   [ambientCG](https://ambientcg.com), via their public APIs).
 
-The default set pulled on 2026-12-22 (4 textures, 615 KiB kept):
-Poly Haven Asphalt 03 and Dark Brick Wall, ambientCG Paving Stones 036
-and Bricks 097 — roads, sidewalks and walls. They are assets on disk,
-ready for the render/street code to adopt; nothing loads them yet, so
-they cost no performance until used. Colour maps are sRGB; normal and
-roughness maps are linear data, as usual.
+The set on disk is now ten textures (see `art/textures/manifest.json`
+for the pinned list): the original Poly Haven Asphalt 03 and Dark
+Brick Wall plus ambientCG Paving Stones 036 and Bricks 097, and
+later pulls for interiors and landmarks (marble/terrazzo/interior
+tiles, wooden floor, concrete wall, carpet). They are adopted:
+landmark and interior materials load them as PBR sets
+(`src/expansion/landmarks.js`, `src/expansion/interiors.js`), so
+they ship in the build. Colour maps are sRGB; normal and roughness
+maps are linear data, as usual.

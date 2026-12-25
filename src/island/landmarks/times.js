@@ -578,25 +578,42 @@ function plaza() {
   for (let i = 0; i < BROADWAY.length-1; i++) {
     const [ax,az] = BROADWAY[i], [bx,bz] = BROADWAY[i+1]
     const len = Math.hypot(bx-ax,bz-az), yaw = Math.atan2(bx-ax,bz-az)
+    // Where the cross streets run through the plaza, along the segment:
+    // 42nd and 47th at its ends, the rest at the bends, so a cut may
+    // fall just past either end of a segment and still break it.
+    const cuts = [690,...CROSS,1089].map(cx => (cx-ax)/((bx-ax)/len))
+      .filter(t => t > -13 && t < len+13).sort((p,q) => p-q)
+    // Half a cross street and its kerb, along Broadway: 42nd's drawn
+    // kerb stands 10.75 m from its centreline, the widest of them.
+    const GAP = 12
     b.push(ax,0,az,yaw)
-    // Paving, overlapping a little into the bends.
-    b.quad([PLAZA_HALF,y,-1],[-PLAZA_HALF,y,-1],[-PLAZA_HALF,y,len+1],[PLAZA_HALF,y,len+1],granite)
-    for (let z = 1.5; z < len; z += 3) for (let x = -PLAZA_HALF+1.5; x < PLAZA_HALF; x += 3) {
-      const q = .22
-      b.quad([x+q,y+.01,z-q],[x-q,y+.01,z-q],[x-q,y+.01,z+q],[x+q,y+.01,z+q],disc)
+    // Paving, overlapping a little into the bends, and broken where a
+    // cross street passes: one quad the segment's whole length lay
+    // raised granite over the junctions and their crosswalks.
+    let p0 = -1
+    for (const c of [...cuts,Infinity]) {
+      const p1 = c === Infinity ? len+1 : Math.min(c-GAP,len+1)
+      if (p1 > p0) b.quad([PLAZA_HALF,y,p0],[-PLAZA_HALF,y,p0],[-PLAZA_HALF,y,p1],[PLAZA_HALF,y,p1],granite)
+      p0 = c+GAP
+    }
+    for (let z = 1.5; z < len; z += 3) {
+      if (cuts.some(c => Math.abs(c-z) < GAP+.5)) continue
+      for (let x = -PLAZA_HALF+1.5; x < PLAZA_HALF; x += 3) {
+        const q = .22
+        b.quad([x+q,y+.01,z-q],[x-q,y+.01,z-q],[x-q,y+.01,z+q],[x+q,y+.01,z+q],disc)
+      }
     }
     for (const s of [-1,1]) {
       // Kerbs, broken where a cross street passes.
       let z0 = 0
-      const cuts = CROSS.map(cx => (cx-ax)/((bx-ax)/len)).filter(t => t > 0 && t < len).sort((p,q) => p-q)
-      for (const c of [...cuts,len]) {
-        const z1 = c === len ? len : c-9
+      for (const c of [...cuts,Infinity]) {
+        const z1 = c === Infinity ? len : Math.min(c-GAP,len)
         if (z1 > z0+1) b.box(s*PLAZA_HALF,STREET+.08,(z0+z1)/2,.4,.16,z1-z0,kerb)
-        z0 = c+9
+        z0 = c+GAP
       }
       // Planters and bollards along the edges.
       for (let z = 6+r()*4; z < len-4; z += 16+r()*8) {
-        if (cuts.some(c => Math.abs(c-z) < 12)) continue
+        if (cuts.some(c => Math.abs(c-z) < GAP+2)) continue
         const x = s*(PLAZA_HALF-1.4)
         b.box(x,STREET+.45,z,1.6,.9,4,{color:0x6a6474,kind:'stone'})
         b.box(x,STREET+.92,z,1.4,.06,3.8,{color:0x4e6e3a,kind:'leaf'})
@@ -604,7 +621,7 @@ function plaza() {
         shapes.push({x:0,y:0,z:0,local:[x,z,1.6,4],seg:i})
       }
       for (let z = 2; z < len; z += 4.5) {
-        if (cuts.some(c => Math.abs(c-z) < 9.5)) continue
+        if (cuts.some(c => Math.abs(c-z) < GAP+.5)) continue
         b.box(s*(PLAZA_HALF-.5),STREET+.5,z,.25,1,.25,steel)
       }
     }
@@ -617,11 +634,21 @@ function plaza() {
       delete sh.local
       delete sh.seg
     }
-    // The plaza's edges are its frame's local x = ±PLAZA_HALF.
-    const e = [[ax+c*PLAZA_HALF,az-sn*PLAZA_HALF],[bx+c*PLAZA_HALF,bz-sn*PLAZA_HALF],[bx-c*PLAZA_HALF,bz+sn*PLAZA_HALF],[ax-c*PLAZA_HALF,az+sn*PLAZA_HALF]]
-    const fq = e.map(([px,pz]) => [px,y,pz])
-    if ((fq[1][2]-fq[0][2])*(fq[2][0]-fq[0][0])-(fq[1][0]-fq[0][0])*(fq[2][2]-fq[0][2]) < 0) fq.reverse()
-    F.quad(...fq,[0,1,0],paint(0x4a4656,'stone'))
+    // The plaza's edges are its frame's local x = ±PLAZA_HALF, in the
+    // same pieces the near paving is broken into at the cross streets.
+    const ux = (bx-ax)/len, uz = (bz-az)/len
+    let f0 = 0
+    for (const cut of [...cuts,Infinity]) {
+      const f1 = cut === Infinity ? len : Math.min(cut-GAP,len)
+      if (f1 > f0) {
+        const e = [[ax+ux*f0+c*PLAZA_HALF,az+uz*f0-sn*PLAZA_HALF],[ax+ux*f1+c*PLAZA_HALF,az+uz*f1-sn*PLAZA_HALF],
+          [ax+ux*f1-c*PLAZA_HALF,az+uz*f1+sn*PLAZA_HALF],[ax+ux*f0-c*PLAZA_HALF,az+uz*f0+sn*PLAZA_HALF]]
+        const fq = e.map(([px,pz]) => [px,y,pz])
+        if ((fq[1][2]-fq[0][2])*(fq[2][0]-fq[0][0])-(fq[1][0]-fq[0][0])*(fq[2][2]-fq[0][2]) < 0) fq.reverse()
+        F.quad(...fq,[0,1,0],paint(0x4a4656,'stone'))
+      }
+      f0 = cut+GAP
+    }
   }
   // The boards' light on the ground in front of them, after dark.
   for (const [ax,az,bx,bz] of FACES) {

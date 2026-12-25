@@ -1,8 +1,20 @@
 # swingverse
 
-**[Play it in your browser: swingverse.app](https://swingverse.app/)**
+**[Play the original in your browser: swingverse.app](https://swingverse.app/)**
 
 An open-world, third-person rope-swinging game in a painterly Brooklyn at dusk. Swing between towers, dive down avenues, climb walls, ride the trains, ferries and aerial tram, and race the clock from the summit through checkpoints of light, round the city and across the bridge. The whole city is built in code and painted by custom shaders in Three.js.
+
+This fork adds a free-roam expansion on top of the original: selectable
+characters and suits with a full outfit customizer, first person,
+dynamic weather and day/night, health and fall damage, helicopters,
+explorable landmark interiors, a rideable subway, street life and
+traffic reactions, PS5-style crime combat (combos, web gadgets,
+throws, style ranks, perfect-dodge counters), and progression —
+XP levels from stopping crimes, gadget upgrades, suit unlocks,
+rooftop backpacks, photo spots and a district tracker. Sourced
+third-party assets and their licences are recorded in
+[`ASSET-LICENCES.md`](ASSET-LICENCES.md); combat move timings are
+reviewed in [`docs/combat-timing.md`](docs/combat-timing.md).
 
 [![Leaping off a Brooklyn rooftop at sunset](docs/screenshot.jpg)](https://swingverse.app/)
 
@@ -26,15 +38,20 @@ A **camera assist** can turn the view for you, on a keyboard, a touch screen or 
 | --- | --- | --- | --- |
 | Move (camera-relative) | WASD | Drag from lower left | Left stick |
 | Slow walk / sprint | Hold C / Shift | Push farther to run | Tilt gently / hold LT |
-| Crouch / slide | Hold X (tap to latch; sprint + X slides) | — | Hold X |
-| Dodge roll | Z (with WASD for direction) | — | Click the left stick |
+| Crouch / slide | Hold X (tap to latch; sprint + X slides) | — | Hold LB (tap to latch) |
+| Dodge roll / perfect dodge | Z (with WASD for direction; at the last moment for slow-mo, then J counters) | Dodge button | Click the left stick |
+| Attack combo (far: web-strike, webbed: web-yank) | J, or left mouse captured; hold J to launch/finish, X+J sweeps | Attack button (tap combo, hold to launch/finish) | X (hold to launch/finish) |
+| Web-shot / heavy | K / L, or right mouse captured for web-shot | Web button | RB / hold X |
+| Focus heal (50 focus) | Hold K, or X+L | Hold Web | Hold RB |
+| Throw prop or webbed enemy | I | Throw button | LT+X |
+| Impact web / trip web gadget | O / X+O | Impact / Trip buttons | LT+RB / LB+LT+RB |
 | Strafe / backpedal facing | Hold Alt + WASD | — | — |
 | Emotes | 1 wave, 2 point, 3 selfie, 4 thumbs up; hold Y + WASD for the wheel | — | D-pad |
 | Vault | Run at a waist-high obstacle (or jump into it) | Run at it | Run at it |
 | Look | Click to capture the mouse, right drag or arrow keys | Drag on the right | Right stick |
-| Zoom | Wheel | Pinch above the sticks | LB / RB |
+| Zoom | Wheel | Pinch above the sticks | Hold right stick + LB / RB |
 | First / third person | V | Pause, then View | Pause, then View |
-| Face the next checkpoint in a race | F (T works too) | Tap the arrow that points to it | Click the right stick |
+| Face the next checkpoint in a race | F on the ground (T or middle click too; F flips in the air) | Tap the arrow that points to it | Tap the right stick |
 | Jump | Space | Jump | A |
 | Swing | Hold E | Hold Swing and drag to aim | Hold RT |
 | Dive | Hold Q or Ctrl | Hold Dive | Hold B |
@@ -51,13 +68,17 @@ Keyboard shortcuts:
 | R | Restart on the summit; during a race or on its results card, a clean retry |
 | V | First person, from the eyes, or back to third person; the browser remembers it |
 | Tab | Leaderboard (Tab again to close; Shift+Tab moves between buttons) |
-| F | Face the next checkpoint in a race (T works too) |
+| F | Front flip in the air; on the ground, face the next checkpoint (T works too) |
+| B | Back flip in the air; on the ground, hood up or down |
+| J / K / L | Attack combo / web-shot (hold K to focus-heal) / heavy launcher-finisher |
+| I / O | Throw a ringed prop or webbed enemy / impact web (X+O trip web) |
+| Z / X | Dodge roll (perfect dodge at the last moment) / crouch (tap to latch, sprint+X slides) |
 | N | Big map (N again, Esc or a click outside it to close) |
-| P or Esc | Pause |
+| P, Esc or / | Pause |
 | M | Music on or off, the radio or the soundtrack (also the switch in its tuner) |
 | U | The radio's tuner (U again or Esc closes it) |
 
-Sound and the radio are on from your first key or tap, and one **Sound** switch in the pause menu turns both off and on again; M, or the radio's own switch (below), turns off the music alone. The browser remembers both. Pause ends the row of pills at the top right, with Discord before it on a touch screen, and the Discord mark opens the game's [Discord server](https://discord.gg/WaTgK5aXce) in a new tab. The city's name at the top right opens to the two cities, Manhattan and Sunset City, in play and in the pause menu alike: choosing the other loads it, ending a run under way, and the browser remembers it. The pause menu offers each setting only where it does something; on a keyboard or gamepad the controls themselves are on the strip shown at the start, a longer one on a wide desktop screen; a phone shows only its buttons. In the pause menu, use the D-pad to move, A to select and B to resume. On a gamepad, View restarts on the summit, as R does. **Character** in the pause menu chooses who plays (Rook, Tam, Nia or Kai, each in an outfit of their own), the outfit and the rope color; the rope is white until you pick another, and the browser remembers what you pick. A gamepad that can rumble gives a short pulse on a catch, a corner, a launch, a hard landing and each checkpoint; **Vibration** in the pause menu, the same switch as on a phone, turns it off.
+Sound and the radio are on from your first key or tap, and one **Sound** switch in the pause menu turns both off and on again; M, or the radio's own switch (below), turns off the music alone. The browser remembers both. Pause ends the row of pills at the top right, with Discord before it on a touch screen, and the Discord mark opens the game's [Discord server](https://discord.gg/WaTgK5aXce) in a new tab. The city's name at the top right opens to the two cities, Manhattan and Sunset City, in play and in the pause menu alike: choosing the other loads it, ending a run under way, and the browser remembers it. The pause menu offers each setting only where it does something; on a keyboard or gamepad the controls themselves are on the strip shown at the start, a longer one on a wide desktop screen; a phone shows only its buttons. In the pause menu, use the D-pad to move, A to select and B to resume. On a gamepad, View restarts on the summit, as R does. **Character** in the pause menu chooses who plays (Rook, Tam, Nia, Kai, Spidermiles or Peter Parker, each in an outfit of their own), the outfit and the rope color; the rope is white until you pick another, and the browser remembers what you pick. A gamepad that can rumble gives a short pulse on a catch, a corner, a launch, a hard landing and each checkpoint; **Vibration** in the pause menu, the same switch as on a phone, turns it off.
 
 ### The radio
 
@@ -144,11 +165,21 @@ The batch copies positions, normals and UVs and adds vertex color, surface kind,
 ## Test
 
 ```sh
-npm test               # play-count unit tests, then browser checks on a test build
+npm test               # all unit tests, then browser checks on a test build
 npm run test:footing   # movement and climbing against the real city geometry
 ```
 
-`npm test` runs the [play-count tests](test/activity.test.mjs) and the [race attempt tests](test/attempts.test.mjs) on Node's SQLite, builds `out/test` and drives it in headless Chromium through a temporary local Worker ([`test/browser.mjs`](test/browser.mjs)): delivery, keyboard, mouse, simulated touch in both orientations, the race, audio and the visual toggles. The leaderboard's own tests ([`test/race.test.mjs`](test/race.test.mjs), and [`test/race-names.test.mjs`](test/race-names.test.mjs) for the boards kept by name) run with the play-count tests. Screenshots go to `out/shots/`. Playwright's Chromium is used if installed (`npx playwright install chromium`); otherwise set `CHROME` to a Chromium executable. Software WebGL works but is slow, so allow several minutes.
+`npm test` runs every unit test (`test/*.test.mjs`, including the [play-count tests](test/activity.test.mjs) and [race attempt tests](test/attempts.test.mjs) on Node's SQLite), builds `out/test` and drives it in headless Chromium through a temporary local Worker ([`test/browser.mjs`](test/browser.mjs)): delivery, keyboard, mouse, simulated touch in both orientations, the race, audio and the visual toggles. The leaderboard's own tests ([`test/race.test.mjs`](test/race.test.mjs), and [`test/race-names.test.mjs`](test/race-names.test.mjs) for the boards kept by name) run with the unit tests. `npm run test:activity` runs the unit tests alone. Screenshots go to `out/shots/`. Playwright's Chromium is used if installed (`npx playwright install chromium`); otherwise set `CHROME` to a Chromium executable. Software WebGL works but is slow, so allow several minutes.
+
+`node scripts/combat-check.mjs` fights every crime type with a bot
+through the real combat sim (aim, leash and token checks included;
+`--balance N` averages N runs per crime, `--shots` renders fight
+frames). `node scripts/progression-check.mjs` exercises XP, levels,
+gadgets and collectibles, `node scripts/qa-playtest.mjs` plays the
+built game end to end in headless Chromium, and
+`node scripts/combat-timing-sheets.mjs --check` verifies
+[`docs/combat-timing.md`](docs/combat-timing.md) still matches the
+move tables.
 
 `npm run test:course` flies the race with two scripted pilots, a newcomer holding Swing and a practised one releasing on the upswing, zipping and swinging round corners, and fails if either cannot finish or the times drift out of range ([`test/course.mjs`](test/course.mjs)). Run it after moving a checkpoint or retuning the movement.
 
@@ -286,7 +317,7 @@ npx wrangler d1 execute swing-play --remote --command "INSERT OR IGNORE INTO rac
 
 | Path | Contents |
 | --- | --- |
-| `src/` | The game: [`main.js`](src/main.js), `world/` (the city), `player/`, `game/` (movement, camera, input, race), `render/` (shaders), `sound/` |
+| `src/` | The game: [`main.js`](src/main.js), `world/` (the city), `player/`, `game/` (movement, camera, input, race), `render/` (shaders), `sound/`, `expansion/` (this fork: combat, subway, landmarks, interiors, helicopters, street life, progression), [`progression.js`](src/progression.js) |
 | `art/` | Sky and mural paintings, packed into the scene |
 | `share/` | The share image and icons shown when a link is posted |
 | `scripts/` | Pack, rig, audio recorder, local server and replay tool |
@@ -296,7 +327,7 @@ npx wrangler d1 execute swing-play --remote --command "INSERT OR IGNORE INTO rac
 
 ## License
 
-Code and the paintings in `art/` are released under the [MIT License](LICENSE). The island's tiles in `data/island/` are derived from NYC Open Data, published by the City of New York under its [Terms of Use](https://opendata.cityofnewyork.us/overview/#termsofuse) (see [`data/island`](data/island)). The Renderpeople models are not included and remain under their publisher's license. The refused words in [`words.js`](src/game/routes/words.js) are a shortened selection, with additions, from the [List of Dirty, Naughty, Obscene, and Otherwise Bad Words](https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words) by Shutterstock, used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Code and the paintings in `art/` are released under the [MIT License](LICENSE). Sourced third-party assets used by this fork (models, textures, animation clips) keep their own licences, recorded asset by asset in [`ASSET-LICENCES.md`](ASSET-LICENCES.md) — that file, not this section, is the licence record for them. The island's tiles in `data/island/` are derived from NYC Open Data, published by the City of New York under its [Terms of Use](https://opendata.cityofnewyork.us/overview/#termsofuse) (see [`data/island`](data/island)). The Renderpeople models are not included and remain under their publisher's license. The refused words in [`words.js`](src/game/routes/words.js) are a shortened selection, with additions, from the [List of Dirty, Naughty, Obscene, and Otherwise Bad Words](https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words) by Shutterstock, used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 Kai's head is built from the [ICT Face Model](https://github.com/ICT-VGL/ICT-FaceKit) (ICT-FaceKit), used under its MIT License:
 

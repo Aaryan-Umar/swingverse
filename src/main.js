@@ -1,11 +1,12 @@
-import {Texture,Color} from 'three'
+import {Texture,Color,Mesh,RingGeometry,MeshBasicMaterial,Vector3} from 'three'
 import {expansionSettings} from './expansion/settings.js'
+import {EYES_INTRO,INTRO_WARM_POSES,createSettleGate,introPose,lensSpec,lensPaths,drawnBox,projectLensBox,eyesMorph,eyesOpacity} from './title-transition.js'
 import {load,person} from './load.js'
 import {makeStage,makeRenderer} from './render/index.js'
 import {openContext,stillborn} from './render/open.js'
 import {release} from './render/release.js'
 import {sheetBudget} from './render/budget.js'
-import {play,beat} from './game/play.js'
+import {play,beat,preloadExpansion} from './game/play.js'
 import {controls} from './game/controls.js'
 import {outfitPanel} from './game/input/outfits.js'
 import {createSound} from './sound.js'
@@ -29,6 +30,7 @@ import {installErrorReporting} from './error-report.js'
 import {leaderboard,ownBest,player,follow} from './game/routes/board.js'
 import {savedBest} from './game/routes.js'
 import {closet,v2Successor} from './game/closet.js'
+import {progressionUnlockKeys} from './progression.js'
 import {webs,swatch} from './game/fiber/webs.js'
 import {racePanel} from './game/routes/panel.js'
 import {usernameSection} from './game/routes/username.js'
@@ -51,6 +53,20 @@ const dial=document.getElementById('dawn-progress')
 const message=document.getElementById('dawn-message')
 const percent=document.getElementById('dawn-percent')
 const stageLine=document.getElementById('dawn-stage')
+// The loading lenses wear the worn mask's real outline, so the
+// morph lands shape-on-shape, not just box-on-box.
+function setDawnEyes(personId,outfit){
+  const el=document.getElementById('dawn-eyes')
+  if(!el)return null
+  const spec=lensSpec(personId,outfit)
+  const paths=lensPaths(spec)
+  el.querySelectorAll('.lens').forEach((g,i)=>{
+    g.querySelector('.rim').setAttribute('d',paths[i].rim)
+    g.querySelector('.rim').setAttribute('fill',spec.trim)
+    g.querySelector('.white').setAttribute('d',paths[i].white)
+  })
+  return spec
+}
 const params=new URLSearchParams(location.search)
 const proof=__CAPTURE__&&params.has('proof')
 // Uncaught errors go to the Worker's /errors log (error-report.js);
@@ -120,6 +136,7 @@ if(early?.drawn)report?.early(early.on?'on':'off')
 // its build.
 const islandModule=island?import('./island/index.js').then(m=>{if(early.on)m.hire(low);return m}):null
 const builder=island?islandModule.then(m=>m.island):import('./world.js').then(m=>m.city)
+preloadExpansion()
 
 // The percentage is whole numbers, but the dial moves by the raw share:
 // late loading advances in steps of a tenth of a percent or so, and a
@@ -140,6 +157,9 @@ const stage=text=>{
   if(lost||screen.classList.contains('error')||stageLine.textContent===text)return
   stageLine.textContent=text
 }
+
+// Set by realtime(): plays the Eyes Open intro on the live character.
+let introApi=null
 
 function failed(reason,error){
   if(error)report?.error(error)
@@ -312,7 +332,7 @@ function realtime(ctx,game,wardrobe){
     toggleDevMode(){
       expansionSettings.toggleDevMode()
       setFreezeCapture()
-      game.actor.setExpressiveLenses?.(expansionSettings.devMode)
+      game.actor.setExpressiveLenses?.(expansionSettings.devMode);game.actor.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'mixamo')
       // Dev off: a worn or merely previewed dev-only suit moves to its
       // own V2 successor, so neither stays on the figure hidden.
       if(!expansionSettings.devMode&&(wardrobe.worn.dev||previewSet?.dev)){
@@ -332,6 +352,7 @@ function realtime(ctx,game,wardrobe){
     cycleTraffic(){expansionSettings.cycle('traffic');sync()},
     cyclePeople(){expansionSettings.cycle('people');sync()},
     cycleStyle(){expansionSettings.cycle('style');sync()},
+    cycleAnimLab(){if(expansionSettings.devMode){expansionSettings.cycle('animLab');game.actor.setAnimSource?.(expansionSettings.animLab);sync()}},
     // The raised hood is always cut and shown/hidden live by a pigment
     // repaint (player/hood.js): toggling saves the choice and applies
     // it to the figure at once, with no reload. The hood belongs to a
@@ -497,7 +518,10 @@ function realtime(ctx,game,wardrobe){
       refresh=true
       return answer
     },
-    preview(set){previewSet=set;game.actor.wear(set);refresh=true},
+    // Returns the suit's load state ({cached, ready}, player/index.js)
+    // so the customizer can hold its hologram placeholder until a
+    // not-yet-decoded baked suit has actually landed.
+    preview(set){previewSet=set;const load=game.actor.wear(set);refresh=true;return load},
     async previewPerson(id){
       const who=wardrobe.people.find(p=>p.id===id)
       if(!who)return wardrobe.person
@@ -507,7 +531,7 @@ function realtime(ctx,game,wardrobe){
       previewPersonId=id
       const prev=game.actor,next=game.swap(who.id,joined?.asset,joined?.look)
       if(previewFrame){prev.studio?.(false);next.studio?.(true)}
-      next.setExpressiveLenses?.(expansionSettings.devMode)
+      next.setExpressiveLenses?.(expansionSettings.devMode);next.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'mixamo')
       next.wear(previewSet||wardrobe.worn)
       release(ctx,next.root)
       standPose()
@@ -528,7 +552,7 @@ function realtime(ctx,game,wardrobe){
         const joined=who.look?await join(who):null
         const prev=game.actor,next=game.swap(who.id,joined?.asset,joined?.look)
         if(previewFrame){prev.studio?.(false);next.studio?.(true)}
-        next.setExpressiveLenses?.(expansionSettings.devMode)
+        next.setExpressiveLenses?.(expansionSettings.devMode);next.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'mixamo')
         next.wear(wardrobe.worn)
         release(ctx,next.root)
       }
@@ -586,7 +610,7 @@ function realtime(ctx,game,wardrobe){
       previewPersonId=null
       const prev=game.actor,next=game.swap(who.id,joined?.asset,joined?.look)
       if(previewFrame){prev.studio?.(false);next.studio?.(true)}
-      next.setExpressiveLenses?.(expansionSettings.devMode)
+      next.setExpressiveLenses?.(expansionSettings.devMode);next.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'mixamo')
       // Their own outfit, unless the player has picked one.
       next.wear(previewSet||wardrobe.worn)
       standPose()
@@ -717,7 +741,9 @@ function realtime(ctx,game,wardrobe){
     get fpFov(){return expansionSettings.fpFov},setFpFov:v=>expansionSettings.set('fpFov',Number(v)),
     get fpSensitivity(){return expansionSettings.fpSensitivity},
     setFpSensitivity:v=>expansionSettings.set('fpSensitivity',Number(v)),
-    get fpBob(){return expansionSettings.fpBob},setFpBob:v=>expansionSettings.set('fpBob',!!v)}
+    get fpBob(){return expansionSettings.fpBob},setFpBob:v=>expansionSettings.set('fpBob',!!v),
+    get reducedShake(){return expansionSettings.reducedShake},
+    setReducedShake:v=>expansionSettings.set('reducedShake',!!v)}
   ui.menu.offer(controlsPanel({device:()=>ui.device,sense:cameraSettings}),'controls')
   if(!proof)remember()
   // Courses players make: the maker, and a course a link brings, loaded the
@@ -771,6 +797,135 @@ function realtime(ctx,game,wardrobe){
     if(!online.on)playSolo()
   })
 
+  // In-world title intro: one continuous camera move around the actual
+  // playable character, ending on the live gameplay camera (smoothed
+  // anchor, yaw carried across) so control handoff has no cut. Input
+  // is held neutral while it plays; a tap/key fast-forwards the tail.
+  let intro=null
+  const introRing=new Mesh(new RingGeometry(.55,.72,48),
+    new MeshBasicMaterial({color:0x7fd4ff,transparent:true,opacity:0,depthWrite:false}))
+  introRing.rotation.x=-Math.PI/2
+  introRing.visible=false
+  ctx.scene.add(introRing)
+  const introApiLocal={
+    play({reduced=false}={}){
+      if(intro)return intro.promise
+      let resolve,resolveReady
+      const promise=new Promise(r=>resolve=r)
+      // Resolves when the settle buffer ends and the morph may
+      // start; start() keeps the eyes screen opaque until then.
+      const ready=new Promise(r=>resolveReady=r)
+      const eyesEl=document.getElementById('dawn-eyes')
+      const spec=setDawnEyes(wardrobe.person.id,wardrobe.worn)
+      const rect=eyesEl?.getBoundingClientRect()
+      intro={t:0,duration:reduced?.5:EYES_INTRO.duration/1000,
+        fov:ctx.camera.fov,promise,resolve,ready,resolveReady,skip:false,reduced,
+        // Buffer first: warm the arc's poses behind the opaque
+        // eyes, then hold for stable frame times (title-transition
+        // createSettleGate), so no first-frame spike lands in the
+        // animation. Reduced motion buffers briefly, no warm tour.
+        settling:true,warm:reduced?INTRO_WARM_POSES.length:0,
+        gate:createSettleGate(reduced?{minMs:350,maxMs:2000,stableFrames:6}:{}),
+        eyesEl,spec,rect:rect&&{left:rect.left,top:rect.top,width:rect.width,height:rect.height},
+        start:rect&&spec?drawnBox(spec,rect):null}
+      // The real lenses stay open and centred while the drawn ones
+      // land on them; a blink mid-fade would shear the match.
+      game.actor.holdEyesOpen?.(true)
+      introRing.visible=true
+      return promise
+    },
+    get playing(){return !!intro},
+    ready(){return intro?intro.ready:Promise.resolve()}
+  }
+  introApi=introApiLocal
+  const introSkip=()=>{if(intro)intro.skip=true}
+  addEventListener('pointerdown',introSkip)
+  addEventListener('keydown',introSkip)
+  // One rendered settle frame, fed from paint after the draw: the
+  // warm tour's frames are spent, the rest go to the gate. When it
+  // opens, the morph starts next frame from t=0.
+  function introSample(frameMs){
+    if(!intro?.settling)return
+    if(intro.warm<INTRO_WARM_POSES.length){intro.warm++;return}
+    if(intro.gate.sample(performance.now(),frameMs,{hurry:intro.skip})){
+      intro.settling=false
+      intro.t=0
+      intro.resolveReady()
+    }
+  }
+  function introFrame(elapsed){
+    if(!intro)return
+    if(intro.settling){
+      // Behind the opaque eyes: walk the camera through the arc's
+      // poses so its frustum's uploads and links happen now, then
+      // hold face-to-face while frame times settle. No morph, no
+      // ring, input still held neutral by paint.
+      const cam=ctx.camera
+      const target=cam.position.clone()
+      const warmT=INTRO_WARM_POSES[intro.warm]??0
+      const pose=introPose(warmT,game.motor.position,game.motor.yaw,target,game.actor.eyes)
+      cam.position.set(pose.position.x,pose.position.y,pose.position.z)
+      cam.up.set(0,1,0)
+      cam.lookAt(pose.look.x,pose.look.y,pose.look.z)
+      const fov=intro.fov+pose.fov
+      if(Math.abs(cam.fov-fov)>.01){cam.fov=fov;cam.updateProjectionMatrix()}
+      game.actor.root.rotation.y=game.motor.yaw+pose.turn
+      introRing.material.opacity=0
+      return
+    }
+    intro.t+=elapsed/(intro.skip?.35:intro.duration)
+    const t=Math.min(1,intro.t)
+    const cam=ctx.camera
+    // The gameplay camera the lens just computed is the destination,
+    // sampled live so the blend lands exactly where play continues.
+    const target=cam.position.clone(),targetQuat=cam.quaternion.clone()
+    const anchor=game.motor.position
+    const pose=introPose(t,anchor,game.motor.yaw,target,game.actor.eyes)
+    cam.position.set(pose.position.x,pose.position.y,pose.position.z)
+    cam.up.set(0,1,0)
+    cam.lookAt(pose.look.x,pose.look.y,pose.look.z)
+    if(pose.roll)cam.rotateZ(pose.roll)
+    // Orientation blends onto the gameplay quaternion over the tail;
+    // position already ends on target, so frame t=1 is plain play.
+    cam.quaternion.slerp(targetQuat,pose.blend)
+    const fov=intro.fov+pose.fov
+    if(Math.abs(cam.fov-fov)>.01){cam.fov=fov;cam.updateProjectionMatrix()}
+    // Morph the drawn lenses onto the real pair, projected live
+    // from the actor's eye position and head axes this frame, and
+    // fade only over the last stretch once they sit on them.
+    if(intro.eyesEl&&intro.spec&&intro.start&&!intro.reduced){
+      const p=Math.min(1,t/.34)
+      if(p<1||intro.eyesEl.style.opacity!=='0'){
+        const q=game.actor.root.quaternion
+        const right=new Vector3(1,0,0).applyQuaternion(q)
+        const up=new Vector3(0,1,0).applyQuaternion(q)
+        const centre=game.actor.eyes.clone().addScaledVector(up,intro.spec.centreLift)
+        cam.updateMatrixWorld()
+        const project=pt=>{
+          const v=new Vector3(pt.x,pt.y,pt.z).project(cam)
+          return {x:(v.x+1)/2*innerWidth,y:(1-v.y)/2*innerHeight}}
+        const targetBox=projectLensBox(centre,right,up,intro.spec,project)
+        intro.eyesEl.style.transform=eyesMorph(intro.rect,intro.start,targetBox,p)
+        intro.eyesEl.style.opacity=eyesOpacity(p)
+      }
+    }
+    // The character acknowledges the camera, then settles to heading.
+    game.actor.root.rotation.y=game.motor.yaw+pose.turn
+    if(pose.crouch)game.actor.root.position.y-=pose.crouch
+    introRing.position.set(anchor.x,anchor.y+.04,anchor.z)
+    introRing.material.opacity=.55*Math.sin(Math.PI*Math.min(1,t*1.15))
+    const s=1+.25*Math.sin(Math.PI*t)
+    introRing.scale.set(s,s,1)
+    if(t>=1){
+      cam.position.copy(target);cam.quaternion.copy(targetQuat)
+      if(cam.fov!==intro.fov){cam.fov=intro.fov;cam.updateProjectionMatrix()}
+      game.actor.root.rotation.y=game.motor.yaw
+      game.actor.holdEyesOpen?.(false)
+      if(intro.eyesEl){intro.eyesEl.style.transform='';intro.eyesEl.style.opacity=''}
+      introRing.visible=false;introRing.material.opacity=0
+      const done=intro;intro=null;done.resolve()
+    }
+  }
   let prev=performance.now(),lastStep=prev,pending=0,refresh=false,resize=false,moved=false
   // A streamed city is arriving while it has tiles or layers on their way in.
   const pace=gfx.pace(ctx.renderer,()=>{resize=true},()=>ctx.island?.pending>0,{still:ctx.still,frees:ctx.frees})
@@ -811,7 +966,7 @@ function realtime(ctx,game,wardrobe){
       boundary:game.motor.action.boundary,quality:quality.mode,board:board.available,
       health:expansionSettings.health,weather:expansionSettings.weather,sky:expansionSettings.sky,
       traffic:expansionSettings.traffic,people:expansionSettings.people,style:expansionSettings.style,
-      hood:expansionSettings.hoodUp&&!wardrobe.worn.suit,view:game.lens.view,devMode:expansionSettings.devMode,
+      hood:expansionSettings.hoodUp&&!wardrobe.worn.suit,view:game.lens.view,devMode:expansionSettings.devMode,animLab:expansionSettings.animLab,
       freezeHitches:freezeCapture?.counts.hitches??0,freezeCopied})
     sound.update(game.listen())
     radio?.sync()
@@ -826,7 +981,7 @@ function realtime(ctx,game,wardrobe){
     pace.reset()
   })
   setFreezeCapture()
-  game.actor.setExpressiveLenses?.(expansionSettings.devMode)
+  game.actor.setExpressiveLenses?.(expansionSettings.devMode);game.actor.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'mixamo')
   fit()
   sync()
   function paint(now){
@@ -885,11 +1040,13 @@ function realtime(ctx,game,wardrobe){
       // The view follows by itself, when the player has asked it to.
       game.lens.assist=assist.on
       const input=ui.read()
+      if(intro){input.x=input.y=0;input.jump=input.grip=input.dive=false}
       if(!moved&&(input.x||input.y||input.jump||input.grip||input.dive)){
         moved=true
         report?.stage('input')
       }
       const look=ui.look(beat)
+      if(intro){look.dx=look.dy=0}
       look.span=due-n
       game.step(input,look)
       // A dance ended by a step, a jump or a swing takes its note with it.
@@ -926,9 +1083,13 @@ function realtime(ctx,game,wardrobe){
     if(resize)fit()
     refresh=false
     ui.sync({sound:sound.on,music:sound.music,boundary:game.motor.action.boundary})
+    if(intro)introFrame(Math.max(elapsed,beat))
     const drawing=perf.now()
     game.render(n*beat,ui.hide)
     frame.render=perf.now()-drawing
+    // The intro's settle buffer judges this frame (interval or
+    // main-thread work, whichever ran longer) before the morph.
+    if(intro?.settling)introSample(Math.max(elapsed*1000,frame.step+frame.render))
     if(n){
       // The governor sees the wall time between drawn frames and how much
       // of it the main thread used. A new scale applies from the next frame.
@@ -1014,7 +1175,8 @@ async function start(){
     longest:Math.max(innerWidth,innerHeight,window.screen.width,window.screen.height)*devicePixelRatio})
   // Who this browser plays, their outfit and rope color, read before loading:
   // anyone but Rook brings a model of their own.
-  const wardrobe=closet({best:fastest,devMode:()=>expansionSettings.devMode})
+  const wardrobe=closet({best:fastest,devMode:()=>expansionSettings.devMode,extraUnlocks:()=>progressionUnlockKeys()})
+  setDawnEyes(wardrobe.person.id,wardrobe.worn)
   // The character's own download share (person() reports the pack's bytes
   // as 0 to .71, delivery.js), kept for the loading bar's last slice
   // below: it usually finishes behind the city, but when it does not the
@@ -1243,6 +1405,17 @@ async function start(){
   progress(.982);stage('First frame…');await later()
   game.render(0,proof)
   progress(.986);await later()
+  // Eyes Open: pose the camera face-to-face with the character behind
+  // the still-opaque blinking-eyes loading screen, while the last
+  // checks finish. When it lifts, the drawn lenses crossfade onto
+  // this face and the camera arcs out — same character, no cut.
+  if(!proof){
+    const pose=introPose(0,game.motor.position,game.motor.yaw,ctx.camera.position,game.actor.eyes)
+    ctx.camera.position.set(pose.position.x,pose.position.y,pose.position.z)
+    ctx.camera.up.set(0,1,0)
+    ctx.camera.lookAt(pose.look.x,pose.look.y,pose.look.z)
+    game.render(0)
+  }
   // On some pages in Manhattan, how the first view's frame splits between work of a fixed
   // size and work that goes with pixels (probe.js), for the frame-rate tally.
   if(!proof&&mapName==='manhattan'&&picked({coarse:matchMedia('(pointer:coarse)').matches,
@@ -1280,6 +1453,7 @@ async function start(){
   await later()
   if(proof){
     screen.hidden=true
+    game.expansion?.revealHealth()
     window.study=study(ctx,game)
     if(live){
       game.summit()
@@ -1288,9 +1462,30 @@ async function start(){
   }else{
     // Controls/panels are built under the loading screen, not after 100%.
     realtime(ctx,game,wardrobe)
-    progress(1);stage('')
-    await later()
-    screen.classList.add('ready')
+    const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+    if(introApi){
+      // Arm before yielding, so the first realtime frame is already
+      // the intro camera. Then buffer behind the opaque eyes while
+      // the arc warms and frame times settle; only then do the
+      // drawn eyes open onto the character's face (.eyes-out), so
+      // the animation itself never carries the first-frame spike.
+      progress(.995);stage('Buffering…')
+      const playing=introApi.play({reduced})
+      await introApi.ready()
+      progress(1);stage('')
+      await later()
+      // The drawn lenses morph onto the real pair, tracked live in
+      // introFrame; the background and title fade under them.
+      screen.classList.add('ready','eyes-out')
+      await playing
+      screen.classList.remove('eyes-out')
+      screen.classList.add('done')
+    }else{
+      progress(1);stage('')
+      screen.classList.add('done')
+    }
+    // The health bar appears only once fully loaded and handed control.
+    game.expansion?.revealHealth()
     setTimeout(()=>document.getElementById('made-with')?.classList.add('folded'),hold)
   }
 }

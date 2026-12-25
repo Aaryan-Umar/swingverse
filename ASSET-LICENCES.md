@@ -461,3 +461,75 @@ no licence file.
 Fab "Bank Interior" and Unity "Japan Office" were claimed into
 Nathan's libraries only - no files were downloaded, so nothing
 from either ships.
+
+## Overnight combat / anim lab (2026-12-24)
+Combat attacks and enemy poses are procedural on the existing rigs;
+no new third-party assets ship for combat itself. The Dev-mode Anim
+lab comparison (Mixamo / SupaVoxel / Stride) is recorded in the next
+section; Stride itself (patch.gg/jakey/stride, MIT) is not bundled.
+
+## SupaVoxel / Stride Dev compare (2026-12-24, approved by Nathan)
+All three Anim lab sources are
+Dev-Mode-only; the default game is unchanged.
+
+- Mesh2Motion human animation GLBs (the CC0 library SupaVoxel
+  surfaces at https://supavoxel.com/animation-library), from a sparse
+  clone of https://github.com/Mesh2Motion/mesh2motion-app at 342da14,
+  `static/assets/human/animations/`. Mesh2Motion's models, rigs and
+  animations are CC0 1.0 Universal (LICENSE-CC0.MD in that repo;
+  code MIT, Copyright (c) 2025 Scott Petrovic — no Mesh2Motion code
+  ships). 65 clips were selected and baked by
+  scripts/supavoxel-bake.mjs (GLBs parsed sandboxed) into
+  src/player/supavoxel-clips.js in the Mixamo bake's format; no GLB,
+  mesh or source skeleton ships. Selection (slot: source file):
+  locomotion/traversal — idle:idle-a, walk:walk, run:jog,
+  sprint:sprint, strafe_l/r:strafe-left/right,
+  backpedal:walk-backwards, turn:turn-left-90, crouch:crouch-idle,
+  crouchwalk:crouch-walk, jump:jump-running, fall:freefall,
+  land:jump-land, roll:roll, climb:climb-wall,
+  climbup:ledge-climb-up, hang:ledge-hang, vault:climbup-1m-rm,
+  swim:swim-fwd, sit:sitting-idle, talk:idle-talking,
+  wave/npc_greet:cheer-one-arms, flip:backflip, slide:slide,
+  wallrun:wall-run, crawl:crawl, swing:rope-swing; combat —
+  jab:punch-jab, cross:punch-cross, hook:melee-hook,
+  roundhouse:kick-roundhouse, sweep:kick-side, launcher:kick-front,
+  counter:kick-spin, finisher:two-handed-overhead-slam,
+  groundPound:attack-ground-pound, airKick:jump-attack,
+  airJab:fighting-left-jab, airCross:fighting-right-jab,
+  webStrike:grenade-throw, webYank:rope-pull, dodge:dodge-back,
+  guard:fighting-idle, hit:hit-chest, knockback:hit-knockback,
+  death:death-a, shoot:pistol-shoot; NPC variants —
+  npc_idle:idle-subtle, npc_idle_fold:idle-foldarms,
+  npc_listen:idle-listening, npc_phone:idle-talkingphone,
+  npc_walk_*:walk-relaxed/female/formal/happy, texting-walk,
+  walk-carry, walk-cautious, npc_cheer:cheer-two-arms,
+  npc_clap:clapping, npc_sit_talk:sitting-talking,
+  npc_hurt:idle-hurt, npc_angry:angry, npc_confused:confused.
+  CC0 requires no attribution; credited here anyway. The meshopt
+  decoder used at bake time is the repo's existing `meshoptimizer`
+  dependency (MIT); it does not ship in the clip chunk.
+- Stride by Jake (@jakeackerm), https://patch.gg/jakey/stride,
+  release 0.2.3, MIT (code_license/art_license "MIT" in its public
+  API). No Stride code or assets are bundled:
+  src/player/stride-settings.js is an original implementation of
+  Stride's published control scheme (ids, labels, ranges, steps and
+  defaults read from GET https://patch.gg/api/v1/projects/jakey/stride,
+  latest_release.block.controls — weight, presentation, handling,
+  height, build, proportions, footwork, cadence, swing, elbow,
+  carriage, energy, swagger, confidence, bank, stride, posture,
+  bounce, relax, pace, lean) as additive shaping over the game's
+  clips, with ground/vault/climb presets tuned for this game.
+  Credit: Jake / jakey/stride (MIT).
+
+## Combat, progression and plaza dressing (2026-12-24/25)
+No new third-party assets. Crime combat (enemy kinds, throws, web
+gadgets, style ranks), progression (XP/levels, backpacks, photo
+spots, district tracker — all procedural meshes/UI) and the
+landmark-plaza dressing ship no new downloads: the plaza props are
+the already-recorded Polyfork New York City Kit and Sketchfab LOD
+slices above, and the paving medallions reuse the CC0 PBR sets in
+`art/textures/` (ambientCG Bricks097, Poly Haven concrete wall;
+manifest and per-file record in `art/textures/LICENSES.md`). The Black Symbiote and Ghost-Spider
+suits are procedural atlases in the same manner as the V2 suits
+above (reference-measured, no copied textures or models; same
+fan-work IP note).

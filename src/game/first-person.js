@@ -15,36 +15,58 @@ export const VIEWS = ['third','first']
 export const FP_FOV = {min:60,max:100,fallback:75}
 export const FP_SENSITIVITY = {min:.4,max:2,fallback:1}
 // How long the step between the boom and the eyes takes, seconds.
-export const FP_TRANSITION = .45
-// The near plane in first person: far enough that the head and mask the
-// eye sits inside are clipped away, near enough that the arms, the web
-// and the body below stay in the picture. Looking down, though, that
-// plane only slices the near side of the torso shell open and leaves
-// the hollow inside of its far side filling the frame (the waist's
-// inside is some .8 m under the eye, deeper than the hands beside it),
-// so the plane reaches out as the view tips down until the whole torso
-// is clipped and only the legs below it remain. Turned away from the
-// body's facing it reaches further and sooner: looking back over a
-// shoulder, the shell's inside is deeper still, and there is no belly
-// or thigh in the way worth keeping. Level or looking up it stays at
-// FP_NEAR, so walls, arms and the web keep their close detail.
-export const FP_NEAR = .24
+export const FP_TRANSITION = .38
+// The near plane in first person. The body itself is no longer clipped
+// by this plane: layers.js discards head/neck/chest/shoulders/upper
+// arms in the fragment shader (fpBody uniform) and keeps forearms,
+// hands, pelvis, legs and feet, so the plane can stay close enough
+// for walls, webs and hands to read at arm's length without ever
+// slicing a hollow torso shell open in front of the eye.
+export const FP_NEAR = .08
 export const TP_NEAR = .097
 
 const clamp = (v,lo,hi) => Math.min(hi,Math.max(lo,v))
 const smooth = (v,lo,hi) => { const t = clamp((v-lo)/(hi-lo),0,1); return t*t*(3-2*t) }
 
-// The near plane for a first-person look: `pitch` positive looking
-// down, `turn` the view's yaw away from the body's facing (0 ahead,
-// PI over a shoulder), `eyeHeight` the eye's height over the body's
-// base, so a crouch -- waist nearer the eye -- clips no more leg than
-// it must. Smooth in both angles, so tipping or turning the head
-// never pops the plane.
+// Kept as a function of the look for the lens: a hair further out
+// tipped steeply down, where the kept pelvis/legs sit closest, and
+// never far enough to eat a hand or a wall at arm's length.
 export function fpNear(pitch, turn = 0, eyeHeight = 1.62) {
-  const back = smooth(Math.abs(turn),.7,2.4)
-  const down = smooth(pitch,.25-.05*back,1.3-.45*back)
-  const ceiling = clamp(eyeHeight-.8+.12*back,.5,.94)
-  return FP_NEAR+(ceiling-FP_NEAR)*down
+  return FP_NEAR + .05*smooth(pitch,.7,1.5)
+}
+// Which parts of the player's own body first person draws, by paint
+// kind and bind position in millimetres. This mirrors the discard in
+// layers.js (the shader is the authority; this is the testable spec):
+// forearms/hands and everything from the pelvis down stay, so looking
+// down shows legs and feet and swinging shows the web hand; head,
+// mask, hair, neck, chest, shoulders and upper arms go, so turning
+// or flipping can never reveal a hollow shell. Fragments closer than
+// the guard distance to the eye also go (a thigh swung past the face
+// mid-flip), hands excepted until much closer.
+export function fpBodyVisible(kind, rest, dist = Infinity, momentum = 0, viewDepth = Infinity, restSpan = 0) {
+  const ax = Math.abs(rest.x), y = rest.y
+  const hand = kind === 7 || kind === 20 || kind === 32 || kind === 38
+  const forearm = ax > 400 && y > 760 && y < 1300 &&
+    kind !== 6 && kind !== 5 && !(kind >= 14 && kind <= 18) && kind !== 34 && kind !== 40
+  const leg = kind === 8 || kind === 22 || kind === 27 || kind === 43 ||
+    kind === 31 || kind === 33 || kind === 37 || kind === 39 ||
+    (kind === 12 && y < 280)
+  const pelvis = y < 1015 && ax < 235 && kind !== 6 && kind !== 5
+  if (!(hand || forearm || leg || pelvis)) return false
+  // Momentum (a swing/flight pose driving the body forward into
+  // the eye, Nathan's screenshot): the guard widens with speed so
+  // thighs/pelvis/forearms swung past the face are dropped whole
+  // instead of filling the frame; hands stay -- the web hand is
+  // the point of swinging in first person.
+  const m = clamp(momentum,0,1)
+  if (pelvis && !leg && m > .55) return false
+  const guard = hand ? .12 : forearm ? .1+.24*m : .3+.42*m
+  if (dist < guard) return false
+  // Eye-plane-crossing triangles: interpolated varyings blow up and
+  // stretch into wing-like sheets, so view depth and the per-pixel
+  // rest span guard them too (layers.js).
+  if (viewDepth < guard || restSpan > 6) return false
+  return true
 }
 const approach = (a,b,rate,dt) => b+(a-b)*Math.exp(-rate*dt)
 const wrap = a => Math.atan2(Math.sin(a),Math.cos(a))
@@ -70,14 +92,14 @@ export function createFirstPerson(settings = {}) {
     mode: VIEWS.includes(settings.view) ? settings.view : 'third',
     blend: 0,
     // This tick's pose, all small and capped (see the head of the file).
-    bobY: 0, bobSide: 0, dip: 0, roll: 0, yawAhead: 0, pitchAhead: 0, fovKick: 0,
+    bobY: 0, bobSide: 0, dip: 0, roll: 0, yawAhead: 0, pitchAhead: 0, fovKick: 0, momentum: 0,
     get first(){ return state.mode === 'first' },
     // True while any of the picture is first person, transition included.
     get active(){ return state.mode === 'first' || state.blend > 0 }
   }
   state.blend = state.first ? 1 : 0
   let phase = 0, roll = 0, yawAhead = 0, pitchAhead = 0, kick = 0, bob = 0
-  let dip = 0, press = 0, wasMode = null, clock = 0
+  let dip = 0, press = 0, wasMode = null, clock = 0, momentum = 0
 
   function setView(mode, {instant = false} = {}) {
     if (!VIEWS.includes(mode)) return state.mode
@@ -100,7 +122,7 @@ export function createFirstPerson(settings = {}) {
     }
     const ease = state.blend*state.blend*(3-2*state.blend)
     if (!state.active) {
-      state.bobY = state.bobSide = state.dip = state.roll = state.yawAhead = state.pitchAhead = state.fovKick = 0
+      state.bobY = state.bobSide = state.dip = state.roll = state.yawAhead = state.pitchAhead = state.fovKick = state.momentum = 0
       return 0
     }
     const {
@@ -112,6 +134,12 @@ export function createFirstPerson(settings = {}) {
     } = sample
     const aerial = !grounded && mode !== 'swim'
     const swinging = mode === 'swing' || move === 'zip' || move === 'point'
+    // How hard momentum is driving the pose into the eye: fast
+    // aerial/swing motion. Drives the wider body guard, the eye
+    // lead and the stronger swing feel below.
+    momentum = approach(momentum,aerial ? smooth(speed,10,38)*(swinging ? 1 : .75) : 0,
+      momentum < (aerial ? 1 : 0) ? 6 : 3,dt)
+    state.momentum = momentum
 
     // Head bob: a stride's rise and fall and a smaller sway, at a
     // runner's cadence -- quicker with pace, never a buzz -- and faded
@@ -121,12 +149,12 @@ export function createFirstPerson(settings = {}) {
     const stride = grounded && !wall ? smooth(planar,.6,2.2)*(1-smooth(planar,16,24)*.35) : 0
     if (dt > 0 && grounded) phase += dt*Math.PI*Math.min(3.1,1.35+planar*.13)
     bob = approach(bob,bobOn ? stride : 0,6,dt)
-    const amp = .034*smooth(planar,1.5,9)
+    const amp = .044*smooth(planar,1.5,9)
     clock += dt
     // Standing still still breathes, barely: a few millimetres, slow.
     const breath = bobOn && grounded && planar < .5 ? Math.sin(clock*1.6)*.0035 : 0
     state.bobY = -Math.abs(Math.sin(phase))*amp*bob + breath
-    state.bobSide = Math.sin(phase)*.016*bob*smooth(planar,1.5,9)
+    state.bobSide = Math.sin(phase)*.021*bob*smooth(planar,1.5,9)
 
     // The body takes a landing and a catch in the knees, and a loaded
     // line presses the eye down through the bottom of its arc.
@@ -136,7 +164,7 @@ export function createFirstPerson(settings = {}) {
       wasMode = mode
     }
     dip = approach(dip,0,6.5,dt)
-    press = approach(press,-.035*clamp(load,0,1),5,dt)
+    press = approach(press,-.055*clamp(load,0,1)*smooth(speed,8,30),5,dt)
     state.dip = dip+press
 
     // Roll: lean into the swing's sideways pull, away from a wall-run's
@@ -144,12 +172,12 @@ export function createFirstPerson(settings = {}) {
     // and a touch into a strafe on foot. Signs: a positive rotation.z
     // tips the head left, so leaning right is negative.
     let wantRoll = 0
-    if (swinging || aerial) wantRoll += clamp(-lateralAccel*.0045,-.13,.13)*smooth(speed,6,20)
+    if (swinging || aerial) wantRoll += clamp(-lateralAccel*.0075,-.22,.22)*smooth(speed,6,20)
     if (move === 'wallrun' || wall) wantRoll += clamp(wallSide,-1,1)*.11
     if (grounded) wantRoll += -clamp(inputX,-1,1)*.028*smooth(planar,1,6)
     // A turn leans the head a little way into it (yaw falls turning right).
     wantRoll += clamp(yawRate*(grounded ? .022 : .012),-.05,.05)
-    wantRoll = clamp(wantRoll,-.14,.14)
+    wantRoll = clamp(wantRoll,-.24,.24)
     roll = approach(roll,wantRoll,5.5,dt)
     state.roll = roll
 
@@ -164,16 +192,16 @@ export function createFirstPerson(settings = {}) {
       wantYaw = -clamp(Math.atan2(lateral,Math.max(forward,1)),-.5,.5)*.22*drift
       // Pitch is positive looking down: a fall draws the eyes down, the
       // rise out of an arc lifts them, each by a few degrees at most.
-      wantPitch = clamp(-vy*.0035,-.07,.1)*smooth(speed,8,30)*hand
+      wantPitch = clamp(-vy*.005,-.1,.14)*smooth(speed,8,30)*hand
     }
-    yawAhead = approach(yawAhead,clamp(wantYaw,-.12,.12),3.2,dt)
+    yawAhead = approach(yawAhead,clamp(wantYaw,-.16,.16),3.2,dt)
     pitchAhead = approach(pitchAhead,wantPitch,3.2,dt)
     state.yawAhead = yawAhead
     state.pitchAhead = pitchAhead
 
     // The lens opens with speed and with a loaded line, then settles.
-    const wantKick = 9*smooth(speed,14,58) + (swinging ? 2.2*clamp(tension,0,1)*smooth(speed,10,34) : 0)
-    kick = approach(kick,Math.min(wantKick,10.5),kick < wantKick ? 3.4 : 2.2,dt)
+    const wantKick = 13*smooth(speed,12,54) + (swinging ? 3.4*clamp(tension,0,1)*smooth(speed,10,34) : 0)
+    kick = approach(kick,Math.min(wantKick,16),kick < wantKick ? 3.8 : 2.2,dt)
     state.fovKick = kick
     return ease
   }

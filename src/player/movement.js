@@ -734,8 +734,11 @@ function arm({joints,pose},leg,body) {
   const upper=pointArm(lift,out,cross-.138*run+.174*back,braceUpper)
   const release=.58*run*(1-run)+.81*brace*(1-brace)+.11*abs(steer)+.145*wide+.115*move*(1-drive*drive)
   const fore=pointArm(lift+flex-.436,.183+.012*side-.045*run+.144*back+release,cross-.218*back,braceFore)
-  const lag=-.068+.055*side*move*sin(phase-.62)+.026*sin(t*1.81)-.048*(1-move)*flexion
-  const wrist=pointArm(lift+flex+lag-.436,.115+.054*side*move*sin(phase),cross+.095-.132*back,braceWrist)
+  const lag=-.03+.055*side*move*sin(phase-.62)+.026*sin(t*1.81)-.048*(1-move)*flexion
+  // The wrist stays in line with the forearm (spread/cross near the
+  // forearm's own): angled further in, the fist clipped into the
+  // thigh and half-vanished into the sleeve cuff at idle.
+  const wrist=pointArm(lift+flex+lag-.436,.175+.054*side*move*sin(phase),cross+.02-.132*back,braceWrist)
   const open=body.beam ? reach(body.beam,body,side,drive,clavicle,upper,fore,wrist) :
     body.ready ? sweep(body.ready,side,chest,clavicle,upper,fore,wrist) : 0
   pose('shoulder'+key,clavicle)
@@ -745,7 +748,7 @@ function arm({joints,pose},leg,body) {
   let i=0
   for(const digit of ['index','middle','ring','pinky','thumb']) {
     const curl=.031*sin(1.62*t+side-.4*i)+.046*sin(.787*t+i*.56)+.048*move*drive
-    const loose=[.153,.282,.342,.41,.089][i]
+    const loose=[.09,.17,.21,.26,.06][i]
     const closing=[.82,.91,.93,.96,.256][i]
     const gather=(1-move)*flexion*(.128+.084*sin(.51*i))
     const grip=run*(.91-.24*dash*smooth(.48,-.82,drive))

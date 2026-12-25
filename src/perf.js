@@ -195,8 +195,49 @@ export function stableLights(make,count,parent=null){
 // where it can; textures go up a slice at a time through the idle queue.
 // Both are safe to call on a scene that is not yet added or not visible —
 // that is the point — and neither changes what is drawn.
+// three's compile(root,camera,targetScene) gathers lights from BOTH
+// trees. A root already in the target scene (a prime batch of scene
+// children, a lazy group warmed in place) therefore counts its lights
+// twice, and every material in it compiles a second program under the
+// doubled count that no real frame ever uses -- measured at 37 of 325
+// programs (1/40/5/3 and 2/46/6/4 against the real 1/23/3/2). Hiding
+// the root lights does not help: they are the same objects the scene
+// counts. Detach the roots for the synchronous compile instead: the
+// scene then counts every light outside them, the root counts its own,
+// and the total is the frame's. Restore puts each root back at its
+// recorded index, so scene order (transparent sorting) is unchanged.
+// compileAsync prepares materials before it returns its promise, so
+// restoring straight after the call is safe.
+export function detachRoots(holder,roots){
+  const placed=roots.map(root=>({root,parent:root.parent,
+    index:root.parent?root.parent.children.indexOf(root):-1}))
+  // Callers may have pushed roots into holder.children already (the
+  // prime batch does); drop those entries or add() would list each
+  // root twice and compile would count its lights twice within the
+  // batch -- the exact doubling this exists to prevent.
+  if(holder)holder.children=holder.children.filter(c=>!roots.includes(c))
+  for(const {root,parent} of placed){
+    parent?.remove(root)
+    if(holder&&holder!==root)holder.add(root)
+  }
+  return ()=>{
+    for(const {root,parent,index} of placed){
+      root.parent?.remove(root)
+      if(parent){
+        parent.add(root)
+        parent.children.splice(parent.children.indexOf(root),1)
+        parent.children.splice(Math.min(index,parent.children.length),0,root)
+      }
+    }
+    if(holder)holder.children.length=0
+  }
+}
 export function warmPrograms(renderer,scene,camera,targetScene=null){
   if(!renderer||!scene||!camera)return Promise.resolve(false)
+  let node=scene,inTarget=false
+  while(node){if(node===targetScene){inTarget=true;break}node=node.parent}
+  const restore=targetScene&&scene!==targetScene&&inTarget
+    ?detachRoots(null,[scene]):null
   try{
     // targetScene is the scene whose lights the programs must match: a
     // root compiled apart from the page's scene, under a different light
@@ -205,8 +246,9 @@ export function warmPrograms(renderer,scene,camera,targetScene=null){
     const done=renderer.compileAsync
       ?renderer.compileAsync(scene,camera,targetScene)
       :Promise.resolve(renderer.compile?.(scene,camera,targetScene))
+    restore?.()
     return Promise.resolve(done).then(()=>true,()=>false)
-  }catch{return Promise.resolve(false)}
+  }catch{restore?.();return Promise.resolve(false)}
 }
 export function warmTextures(renderer,root,key){
   if(!renderer?.initTexture||!root?.traverse)return Promise.resolve(0)

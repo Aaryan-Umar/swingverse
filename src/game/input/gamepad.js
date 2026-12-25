@@ -6,6 +6,7 @@ const UP=1<<12, DOWN=1<<13, LEFT=1<<14, RIGHT=1<<15
 // Keep the menu responsive even when the simulation is paused.
 export function gamepad(on, state, held, ui, invoke) {
   let index, frame, previous = 0, blocked = 0
+  let rsAt = 0, rsZoomed = false
   let lastMode = '', lastMove = null
   const pad = {x:0,y:0,run:false,crouch:false,emote:null,dx:0,dy:0,zoom:0,reset,dispose:disconnect,rumble,feel,haptic}
 
@@ -58,7 +59,7 @@ export function gamepad(on, state, held, ui, invoke) {
     previous = 0
     pad.x = pad.y = pad.dx = pad.dy = pad.zoom = 0
     pad.run = false
-    pad.crouch = false; pad.emote = null
+    pad.crouch = false; pad.emote = null; rsZoomed = true
     lastMode = ''
     lastMove = null
   }
@@ -88,7 +89,7 @@ export function gamepad(on, state, held, ui, invoke) {
     }
     blocked &= bits
     bits &= ~blocked
-    const down = bits & ~previous
+    const down = bits & ~previous, up = previous & ~bits
     previous = bits
     const [x,y,u,v] = g.axes
     const move = scale(x,y,.16), aim = scale(u,v,.14)
@@ -109,21 +110,36 @@ export function gamepad(on, state, held, ui, invoke) {
       else if (down & RIGHT) ui.navigate(1)
       return
     }
-    // A click of the right stick faces the race's sphere; of the left,
-    // it steps between third and first person, as V does.
-    if (down & RS) invoke('face')
-    // Left-stick click is dodge roll; view toggle is V / pause View switch.
+    // A tap of the right stick faces the race's sphere (on release,
+    // so holding it can chord the zoom below); left-stick click is
+    // dodge roll; view toggle is V / pause View switch.
+    if (down & RS) { rsAt = performance.now(); rsZoomed = false }
+    if ((up & RS) && !rsZoomed && performance.now()-rsAt < 350)
+      invoke('face')
     pad.x = x*move
     pad.y = -y*move
     pad.dx = -u*aim*2.8
     pad.dy = v*aim*1.6
-    pad.zoom = (!!(bits & LB) - !!(bits & RB))*4
-    pad.run = !!(bits & LT)
+    // LT is also the combat chord modifier: LT+X throws, LT+RB is
+    // the web gadget (crouch LB + that plants the trip web instead).
+    const chord = !!(bits & LT) && !!(bits & (X|RB))
+    // Zoom is right-stick-hold + LB/RB: bare LB/RB are crouch and
+    // web-shot now, and the old bare zoom drifted the camera on
+    // every crouch and every web-shot.
+    const zoomChord = !!(bits & RS) && !!(bits & (LB|RB))
+    if (zoomChord) rsZoomed = true
+    pad.zoom = zoomChord ? (!!(bits & LB) - !!(bits & RB))*4 : 0
+    pad.run = !!(bits & LT) && !chord
     held.grip.set('pad',bits & RT)
     held.jump.set('pad',bits & A)
     held.dive.set('pad',bits & B)
-    // Free movement: X crouch, left-stick click dodge roll, D-pad emotes.
-    pad.crouch = !!(bits & X)
+    // Combat: X/Square attack, RB web-shot, Y is map so heavy is X hold
+    // (combat reads the hold); crouch moves to LB, left-stick dodge.
+    held.attack?.set('pad',(bits & X) && !chord)
+    held.webShot?.set('pad',(bits & RB) && !chord && !zoomChord)
+    held.throwProp?.set('pad',chord && (bits & X))
+    held.gadget?.set('pad',chord && (bits & RB))
+    pad.crouch = !!(bits & LB) && !zoomChord
     held.dodge?.set('pad',bits & LS)
     pad.emote = down & UP ? 'wave' : down & RIGHT ? 'point'
       : down & LEFT ? 'selfie' : down & DOWN ? 'thumbs' : pad.emote

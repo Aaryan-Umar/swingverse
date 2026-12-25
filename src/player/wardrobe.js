@@ -45,9 +45,11 @@
 // side panels wait for the positions.
 export const slots = ['jacket','lining','trousers','shoes']
 
-// `unlock` names what the race asks for: 'finish', any finish of the race;
-// 'gold', a finish under 1:30.00. A set without one is always there. The
-// suits are all open, like Miles. Every suit's trousers differ from every
+// `unlock` names what a set asks for: 'finish'/'gold' from the race,
+// 'lvl4'/'lvl9' from progression levels (progression.js SUIT_UNLOCKS —
+// the hook future suits use too). A set without one is always there.
+// The suits are all open, like Miles; Dev-only sets never carry an
+// unlock, so progression can never reveal them. Every suit's trousers differ from every
 // other set's: the leg cloth is only repainted when the trousers change
 // (player/index.js, denim.js), and the crowd keys its cloth by them.
 export const outfits = [
@@ -57,6 +59,10 @@ export const outfits = [
   {id:'chalk', name:'Chalk', jacket:0xd6cdc8, lining:0x9a5cff, trousers:0x252a48, shoes:0x9a6cff},
   {id:'ember', name:'Ember', jacket:0xa4502a, lining:0xffb238, trousers:0x2b2433, shoes:0xffb238, unlock:'finish'},
   {id:'gold', name:'Gold', jacket:0xc7861a, lining:0x3a1838, trousers:0x1f2038, shoes:0xe9a52a, unlock:'gold'},
+  // Progression outfits: earned by levelling (crimes, style,
+  // backpacks, photos), opened by the closet's extraUnlocks set.
+  {id:'night-patrol', name:'Night Patrol', jacket:0x1b2340, lining:0xffc24d, trousers:0x141a2e, shoes:0xffc24d, unlock:'lvl4'},
+  {id:'crimson-web', name:'Crimson Web', jacket:0x7d0d1d, lining:0xf4f4f6, trousers:0x2a0d14, shoes:0xd90429, unlock:'lvl9'},
   {id:'miles', name:'Miles', jacket:0x14141c, lining:0xd90429, trousers:0x101016, shoes:0xd90429,
     backEmblem:0xd90429},
   // The six original suits below are dev-only now: the V2 rebuilds
@@ -130,8 +136,11 @@ export const outfits = [
   // anywhere. EMBLEMBLACK (scale>1.6 below) draws the reference spider
   // in layers.js: solid white body collarbone-to-waist, thick chevron
   // legs wrapping the shoulders, steel-blue rim light, large angular
-  // white lenses. Existing suits are retained.
-  {id:'black-symbiote', name:'Black Symbiote', jacket:0x050507, lining:0xffffff, trousers:0x060608, shoes:0x08080a,
+  // white lenses. Dev Mode only, like the original Symbiote: Symbiote
+  // V2 is the one Symbiote a clean player sees. Both are kept, not
+  // deleted, and a worn Black Symbiote migrates to V2 with Dev Mode
+  // off (closet.js).
+  {id:'black-symbiote', dev:true, name:'Black Symbiote', jacket:0x050507, lining:0xffffff, trousers:0x060608, shoes:0x08080a,
     suit:{mask:0x050507, trim:'white', arms:0x050507, side:0x050507, web:null, emblem:0xffffff, back:0xffffff,
       gloves:0x050507, hood:0x050507, legWeb:false, stripe:null, scale:1.65, material:'gloss', webStyle:'none'}},
   // Ghost-Spider: white hooded suit, pink lining/webbing/emblem. The
@@ -144,8 +153,9 @@ export const outfits = [
 ]
 export const dusk = outfits[0]
 export const outfit = id => outfits.find(o=>o.id === id)
-// Dev-only sets (FFH A-Q variants and the six original suits): kept in
-// the wardrobe, shown only in Dev Mode; the V2 suits are the default set.
+// Dev-only sets (FFH A-Q variants, the six original suits and Black
+// Symbiote): kept in the wardrobe, shown only in Dev Mode; the V2
+// suits are the default set.
 export const visibleOutfits = (list,devMode=false) => list.filter(o=>devMode || !o.dev)
 export const css = hex => '#'+hex.toString(16).padStart(6,'0')
 

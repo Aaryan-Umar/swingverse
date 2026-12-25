@@ -257,7 +257,11 @@ export function traffic(borough=false) {
     const extent=borough?12:4
     for (let k=-extent;k<=extent;k+=2) {
       const x=avenue(k+(d===1?0:1)), core=Math.abs(k)<=2, extension=Math.abs(k)>4
-      const far=south && k>=south.west && k<=south.east
+      // Every avenue pair carries on inland, the mills and horizon
+      // pairs included: their roads run to the annex's far edge, and
+      // queues that wrapped at the old south edge vanished and
+      // appeared mid-road and drove the annex crossings unsignalled.
+      const far=!!south
       const lanes=far?[...crossings,...south.crossings]:crossings, lead=far?south.crossings.length:0
       service(uptown(x,d,1.58,lanes),false,core?4:0,core?13:0,false,extension,lead)
       if (k===0) service(uptown(x,d,4.66,lanes),true,4,13,false,false,lead)
@@ -267,7 +271,10 @@ export function traffic(borough=false) {
   for(const pass of extra) route(...pass)
   for(const pass of outer) route(...pass)
   if(south) for (const d of [-1,1]) for (const z of south.crossings) {
-    const path=sideStreet(z,d,south.avenues)
+    // Stop at the edge avenues too: the annex cross streets meet
+    // avenue -7 and avenue 12, and queues that ran those junctions
+    // on the extension stretch overlapped the avenue traffic there.
+    const path=sideStreet(z,d,[avenue(south.west-1),...south.avenues,avenue(12)])
     service(path,false,0,0,false,true)
     inland.push(outer.pop())
   }
@@ -289,43 +296,132 @@ export function traffic(borough=false) {
 // signal cycle a block, from one stop to the next. near, from
 // positions.narrow(), narrows a caller's search round one place.
 export function drive(paths) {
+  // Each path's queues by their stretch number, to find the queue ahead.
+  for (const path of paths) {
+    path.byN = new Map(path.groups.map(g => [g.n,g]))
+    path.stretches = path.stops.length-1
+  }
+  // positions() runs several times a frame (drawn fleet, colliders,
+  // own cars) and was the largest allocator in the bench profile: a
+  // fresh pair of Maps, a closure and three objects per queue, and an
+  // object per car, every call. The scratch below is pooled per drive
+  // and reused call to call; a re-entrant call (none today) gets its
+  // own, so the math and its order are unchanged.
+  const scratch = {cache:new Map(),caps:new Map(),states:[],capPool:[],si:0,ci:0}
+  let busy = false
+  const carAt = {q:0,distance:0,speed:0}
+  function atInto(state,car,out) {
+    const {seconds,pace,duration,start} = state
+    const q = Math.max(0,seconds-car.lag)
+    const travel = q<4 ? .125*q*q : q<duration-4 ? q-2 :
+      q<duration ? duration-4-.125*(duration-q)**2 : duration-4
+    out.q = q
+    out.distance = start+pace*travel-car.offset
+    out.speed = pace*Math.max(0,Math.min(1,.25*q,.25*(duration-q)))
+    return out
+  }
+  // A queue's state at a time: which stretch it is on, how far into
+  // its run, and where its leader and tail stand along the path.
+  function queueState(path,group,step,elapsed,ctx) {
+    let state = ctx.cache.get(group)
+    if (state) return state
+    const {stops} = path, {n,line,delay,pace:cruise} = group
+    // Test the next or previous green as well since the clock of
+    // a junction can be advanced relative to grid time.
+    let j = mod(step+n,path.stretches)
+    let seconds = elapsed+stops[j][1]-delay
+    if (seconds < 0) {
+      j = mod(j-1,path.stretches)
+      seconds = elapsed+30+stops[j][1]-delay
+    } else if (elapsed-30+stops[j+1][1]-delay >= 0) {
+      j = mod(j+1,path.stretches)
+      seconds = elapsed-30+stops[j][1]-delay
+    }
+    const dist = stops[j+1][0]-stops[j][0]
+    // Let the block ahead begin clearing before a convoy reaches it.
+    // The phase gap is greatest on the short bends beneath the el.
+    const gap = stops[j][1]-stops[j+1][1]
+    const pace = Math.max(5.05,cruise-Math.max(0,gap-3.14)*.49)
+    const duration = dist/pace+4
+    state = ctx.states[ctx.si++] ??= {j:0,seconds:0,pace:0,duration:0,start:0,
+      leaderDistance:0,tailDistance:0,tailSpeed:0}
+    state.j = j; state.seconds = seconds; state.pace = pace
+    state.duration = duration; state.start = stops[j][0]
+    state.leaderDistance = atInto(state,line[0],carAt).distance
+    atInto(state,line.at(-1),carAt)
+    state.tailDistance = carAt.distance; state.tailSpeed = carAt.speed
+    ctx.cache.set(group,state)
+    return state
+  }
+  // No queue drives into the queue ahead on its own path. Where a
+  // circuit turns, the signal phase drops fifteen seconds and a
+  // short stretch let the queue behind reach the bar while the
+  // queue ahead still waited there, the two drawn in one place;
+  // phases alone cannot space every circuit, so the behind queue
+  // stops behind the ahead queue's tail and follows it away. Pure
+  // in time, as the rest of the solver: the cap is where the ahead
+  // tail stands at this same time, its own cap not chased round the
+  // circuit (the phase spacing in routes.js covers the rarer
+  // double-held queue). Computed apart from the uncapped state, so
+  // a queue first met as another's ahead is posed the same as one
+  // met head-on: narrowed and full searches agree to the bit.
+  function capFor(path,group,state,step,elapsed,ctx) {
+    let cap = ctx.caps.get(group)
+    if (cap) return cap
+    cap = ctx.capPool[ctx.ci++] ??= {base:Infinity,speed:Infinity}
+    cap.base = Infinity; cap.speed = Infinity
+    ctx.caps.set(group,cap)
+    const ahead = path.byN.get(mod(group.n+1,path.stretches))
+    if (ahead && ahead !== group) {
+      const other = queueState(path,ahead,step,elapsed,ctx)
+      let tail = other.tailDistance
+      if (path.length) {
+        // Closed circuit: read the ahead tail on this queue's lap.
+        tail += path.length*Math.round((state.leaderDistance-tail)/path.length)
+      }
+      const spacing = halfLength(group.line[0].type)+
+        halfLength(ahead.line.at(-1).type)+2.6
+      // Only while the ahead tail is still ahead, or just overlapped:
+      // a queue that fell back a whole stretch at a phase boundary
+      // must not drag this one back with it.
+      if (tail-state.leaderDistance < 55 &&
+          tail-state.leaderDistance > -14 &&
+          tail-spacing < state.leaderDistance) {
+        cap.base = tail-spacing+group.line[0].offset
+        cap.speed = other.tailSpeed
+      }
+    }
+    return cap
+  }
   function positions(out,time,meters,speed,motion,around,radius=120,active,near) {
     if(active) active.length=0
     const step=Math.floor(time/30), elapsed=time-step*30
     const listed=around && near && Number.isFinite(around.x+around.z) ? near(around,radius,step) : null
+    const ctx = busy ? {cache:new Map(),caps:new Map(),states:[],capPool:[],si:0,ci:0} : scratch
+    ctx.cache.clear(); ctx.caps.clear(); ctx.si = 0; ctx.ci = 0
+    const wasBusy = busy; busy = true
+    try {
     for (let p=0;p<paths.length;p++) {
       const path=paths[p]
       if(around && Math.abs((path.side?around.z:around.x)-path.center)>radius+(path.side?3:47)) continue
-      const {stops,bounds,groups}=path
+      const {bounds,groups}=path
       const only=listed?.[p], count=only ? only.length : groups.length
       for (let k=0;k<count;k++) {
-        const {n,line,delay,pace:cruise}=groups[only ? only[k] : k]
-        // Test the next or previous green as well since the clock of
-        // a junction can be advanced relative to grid time.
-        let j=mod(step+n,stops.length-1)
-        let seconds=elapsed+stops[j][1]-delay
-        if (seconds<0) {
-          j=mod(j-1,stops.length-1)
-          seconds=elapsed+30+stops[j][1]-delay
-        } else if (elapsed-30+stops[j+1][1]-delay>=0) {
-          j=mod(j+1,stops.length-1)
-          seconds=elapsed-30+stops[j][1]-delay
-        }
+        const group=groups[only ? only[k] : k]
+        const {line,delay}=group
+        const state=queueState(path,group,step,elapsed,ctx)
+        const {j,seconds,pace,duration}=state
         if(around){
           const dx=bounds[j*4]-around.x,dz=bounds[j*4+1]-around.z
           if(dx*dx+dz*dz>(radius+bounds[j*4+2])**2) continue
         }
-        const dist=stops[j+1][0]-stops[j][0]
-        // Let the block ahead begin clearing before a convoy reaches it.
-        // The phase gap is greatest on the short bends beneath the el.
-        const gap=stops[j][1]-stops[j+1][1]
-        const pace=Math.max(5.05,cruise-Math.max(0,gap-3.14)*.49)
-        const duration=dist/pace+4
+        const cap=capFor(path,group,state,step,elapsed,ctx)
         for (const car of line) {
-          const q=Math.max(0,seconds-car.lag)
-          const travel=q<4 ? .125*q*q : q<duration-4 ? q-2 :
-            q<duration ? duration-4-.125*(duration-q)**2 : duration-4
-          const distance=stops[j][0]+pace*travel-car.offset
+          atInto(state,car,carAt)
+          const q=carAt.q, free=carAt.distance, freeSpeed=carAt.speed
+          const base=free+car.offset
+          const capped=base>cap.base
+          const distance=capped ? cap.base-car.offset : free
           path.at(out,car.id*4,distance)
           if(active){
             const dx=out[car.id*4]-around.x,dz=out[car.id*4+1]-around.z
@@ -333,17 +429,20 @@ export function drive(paths) {
             active.push(car.id)
           }
           if (meters) meters[car.id]=distance
-          if (speed) speed[car.id]=pace*Math.max(0,Math.min(1,.25*q,.25*(duration-q)))
+          if (speed) speed[car.id]=capped
+            ? Math.min(freeSpeed,cap.speed+Math.max(0,cap.base-base)*.5)
+            : freeSpeed
           if (motion) {
             const turning=!path.side && (distance>-19&&distance<path.bend+2
               || distance>path.last-path.bend-19&&distance<path.last+2)
             const braking=q<.38 ? 1-q/.38 : Math.max(0,Math.min(1,(q+4.2-duration)*3.5))
-            motion[car.id*2]=braking
+            motion[car.id*2]=capped ? Math.max(braking,.85) : braking
             motion[car.id*2+1]=turning && mod(time*1.34+delay,.94)<.49 ? path.turn : 0
           }
         }
       }
     }
+    } finally { busy = wasBusy }
   }
   positions.narrow=()=>narrow(paths)
   return positions
@@ -404,6 +503,16 @@ function narrow(paths) {
 
 // The moving and parked fleet share models. Only the white paint mask gets
 // a custom finish. Parking also dims the light lenses without a second mesh.
+// Suspension lean for the native models, matching the procedural
+// renderer's pitch/roll: nose dive under braking, squat pulling away,
+// body roll out of a corner. Angles in radians, bounded small enough
+// that the wheels stay planted to the eye.
+export function bodyLean(accel=0,yawRate=0,speed=0) {
+  const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v))
+  return {pitch:clamp(-accel*.011,-.03,.045)+0,
+    roll:clamp(-yawRate*speed*.0042,-.04,.04)+0}
+}
+
 export function vehicleMaterial(ctx,map,bend='') {
   return ctx.material({
     dynamic:true,side:DoubleSide,map,
@@ -525,9 +634,11 @@ function colliders(cars,positions,sizes=dimensions,profiles=cabins) {
   }
 }
 
-function upload(attribute,count) {
+function upload(attribute,count,first=0) {
+  if(first>=count)return
   attribute.clearUpdateRanges()
-  attribute.addUpdateRange(0,attribute.itemSize*count)
+  attribute.addUpdateRange(first*attribute.itemSize,
+    attribute.itemSize*(count-first))
   attribute.needsUpdate=true
 }
 
@@ -684,11 +795,18 @@ export function fleet(ctx,edges,lights) {
     let contacts=0
     for (let k=0;k<active.length;k++) {
       const i=active[k]
+      let leanPitch=0,leanRoll=0
       if (own && procedural && (i<start || (i>=moving &&
           !(i>=firstTruck && i<firstTruck+reserve)))) continue
       // Reacting car: native model at the sim's pose, not the solver's.
       if (own && !procedural && i<start) {
-        if (!densityKeep(i,ctx.streetLifeTraffic?.density ?? 1)) continue
+        if (!densityKeep(i,ctx.streetLifeTraffic?.density ?? 1)) {
+          // Thinned out: no model, and no stale pose for the
+          // headlight rig or spray to read as a ghost car.
+          poses[4*i]=1e6+i; poses[4*i+1]=1e6; speed[i]=0
+          motion[2*i]=0; motion[2*i+1]=0
+          continue
+        }
         const pose=own.sim.poseOf(i), state=own.states.get(i)
         poses[4*i]=pose.x; poses[4*i+1]=pose.z
         poses[4*i+2]=pose.dx; poses[4*i+3]=pose.dz
@@ -701,6 +819,8 @@ export function fleet(ctx,edges,lights) {
         motion[2*i+1]=state?.hazards
           ? ((time*1.7)%1<.55 ? 1 : -1)
           : state?.indicator ?? motion[2*i+1]
+        const lean=bodyLean(state?.accel ?? 0,state?.yawRate ?? 0,speed[i])
+        leanPitch=lean.pitch; leanRoll=lean.roll
       }
       const car=cars[i], {type,paint}=car
       const j=i*4, idle=i>=moving
@@ -728,11 +848,36 @@ export function fleet(ctx,edges,lights) {
       if(mesh.count===mesh.instanceMatrix.count)grow(mesh)
       const dst=mesh.count++
       const c=rise?1/Math.sqrt(1+rise*rise):1,s=rise*c
-      clip.set(dz,-dx*s,dx*c,x, 0,c,s,y, -dx,-dz*s,dz*c,z, 0,0,0,1)
+      if (!leanPitch && !idle) leanPitch=motion[2*i]*.018
+      if (leanPitch||leanRoll) {
+        // Basis columns lateral/up/forward, pitched then rolled about
+        // the ground contact (Euler YXZ, as the procedural cars: a
+        // positive pitch is nose-down, hence the negated sine).
+        const cp=Math.cos(leanPitch),sp=-Math.sin(leanPitch)
+        const cr=Math.cos(leanRoll),sr=Math.sin(leanRoll)
+        // L=(dz,0,-dx) U=(-dx*s,c,-dz*s) F=(dx*c,s,dz*c)
+        const lx=cr*dz-sr*dx*s, ly=sr*c, lz=-cr*dx-sr*dz*s
+        const ux=-sr*dz-cr*dx*s, uy=cr*c, uz=sr*dx-cr*dz*s
+        clip.set(lx,cp*ux+sp*dx*c,-sp*ux+cp*dx*c,x,
+          ly,cp*uy+sp*s,-sp*uy+cp*s,y,
+          lz,cp*uz+sp*dz*c,-sp*uz+cp*dz*c,z, 0,0,0,1)
+      } else
+        clip.set(dz,-dx*s,dx*c,x, 0,c,s,y, -dx,-dz*s,dz*c,z, 0,0,0,1)
       mesh.setMatrixAt(dst,clip)
       mesh.geometry.attributes.travel.setX(dst,idle?0:meters[i])
       mesh.geometry.attributes.movement.setXYZ(dst,idle?0:motion[2*i],idle?0:motion[2*i+1],i)
-      mesh.geometry.attributes.coat.setXYZW(dst,(paint>>16)/255,((paint>>8)&255)/255,(paint&255)/255,idle?.13:1)
+      // Coat is paint + parked dim: it changes only when a slot's car
+      // does, so remember the slot's car and upload from the first
+      // changed slot instead of the whole stream every frame.
+      const coatKey=i*2+(idle?1:0)+1
+      if(mesh.userData.coatIds?.length!==mesh.instanceMatrix.count)
+        mesh.userData.coatIds=new Int32Array(mesh.instanceMatrix.count)
+      if(mesh.userData.coatIds[dst]!==coatKey){
+        mesh.userData.coatIds[dst]=coatKey
+        mesh.geometry.attributes.coat.setXYZW(dst,(paint>>16)/255,((paint>>8)&255)/255,(paint&255)/255,idle?.13:1)
+        if(mesh.userData.coatFirst===undefined||dst<mesh.userData.coatFirst)
+          mesh.userData.coatFirst=dst
+      }
     }
     spray.flush()
     shadows.instanceCount=contacts
@@ -745,7 +890,8 @@ export function fleet(ctx,edges,lights) {
       m.visible=m.count>0
       if (!m.visible) continue
       upload(m.instanceMatrix,m.count)
-      upload(m.geometry.attributes.coat,m.count)
+      upload(m.geometry.attributes.coat,m.count,m.userData.coatFirst??m.count)
+      m.userData.coatFirst=undefined
       upload(m.geometry.attributes.travel,m.count)
       upload(m.geometry.attributes.movement,m.count)
     }

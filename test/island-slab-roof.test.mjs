@@ -44,7 +44,9 @@ test('a slab at an acute junction is trimmed clear of the crossing carriageway',
   assert.ok(slabs[0].length > 40,'the clear run is kept: '+slabs[0].length)
   assert.ok(worstOver(plan,slabs[0]) <= .3,'no part over a carriageway')
   assert.equal(shapes.length,8,'its collision slab is trimmed with it')
-  assert.ok(Math.abs(shapes[3]-(slabs[0].length+4)) < 1e-3)
+  // The collision slab is the drawn slab: no invisible ends over the
+  // junction the trimming cleared.
+  assert.ok(Math.abs(shapes[3]-slabs[0].length) < 1e-3)
 })
 
 test('a slab lying in a carriageway whole is not laid', () => {

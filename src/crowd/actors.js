@@ -420,7 +420,7 @@ export function actors({scene,cast,size=12,renderer=null,camera=null,webs=null,s
     // The person's uniforms, and this character's own: its face, its hair,
     // its cloth in the wind, and its own time, so no two blink together.
     const uniforms={...m.uniforms,time:u(0),twill:u(null),look:u(new Vector4()),motion:u(new Vector4()),recognition:u(new Vector3()),
-      flow:u(new Vector3()),curlLag:u(new Vector3()),damp:u(new Vector2(-1e4,0))}
+      flow:u(new Vector3()),curlLag:u(new Vector3()),damp:u(new Vector2(-1e4,0)),fpBody:u(0)}
     const material=new ShaderMaterial({name:m.name,uniforms,side:m.side,defines:{...m.defines},
       vertexShader:m.vertexShader,fragmentShader:m.fragmentShader})
     // Its own geometry of the person's buffers: the colours and the part

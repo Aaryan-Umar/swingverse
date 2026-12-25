@@ -13,11 +13,18 @@ export const HOODS = ['down','up']
 // pause menu's View switch, game/first-person.js). Its field of view,
 // look sensitivity and head bob are first person's own, kept here too.
 export const VIEWS = ['third','first']
+// Dev-only animation comparison: current Mixamo clips, the SupaVoxel/
+// Mesh2Motion CC0 clips (player + NPCs), and Mixamo clips with
+// Stride-style shaping (player/stride-settings.js).
+export const ANIM_LABS = ['mixamo','supavoxel','stride']
 export const FP_FOV = {min:60,max:100}
 export const FP_SENSITIVITY = {min:.4,max:2}
-
 const defaults = {health:true, weather:'auto', sky:'cycle', traffic:'full', people:'full', style:'real', hood:'down',
-  view:'third', fpFov:75, fpSensitivity:1, fpBob:true, devMode:false}
+  view:'third', fpFov:75, fpSensitivity:1, fpBob:true, devMode:false, animLab:'mixamo',
+  // Accessibility: reduced combat camera shake (seeded from the OS
+  // preference on first run, below) and whether the first-crime
+  // combat tutorial has been seen.
+  reducedShake:false, combatTutorial:false}
 const key = 'swing-expansion'
 
 function valid(value) {
@@ -36,6 +43,9 @@ function valid(value) {
     out.fpSensitivity = Math.round(Math.min(FP_SENSITIVITY.max,Math.max(FP_SENSITIVITY.min,value.fpSensitivity))/.05)*.05
   if (typeof value.fpBob === 'boolean') out.fpBob = value.fpBob
   if (typeof value.devMode === 'boolean') out.devMode = value.devMode
+  if (ANIM_LABS.includes(value.animLab)) out.animLab = value.animLab
+  if (typeof value.reducedShake === 'boolean') out.reducedShake = value.reducedShake
+  if (typeof value.combatTutorial === 'boolean') out.combatTutorial = value.combatTutorial
   return out
 }
 
@@ -44,6 +54,9 @@ export function createExpansionSettings(store) {
   try {
     const raw = store ? store.getItem(key) : globalThis.localStorage?.getItem(key)
     if (raw) values = valid(JSON.parse(raw))
+    else if (typeof matchMedia === 'function' &&
+        matchMedia('(prefers-reduced-motion: reduce)').matches)
+      values = {...defaults, reducedShake:true}
   } catch { /* defaults */ }
   const save = () => {
     try {
@@ -52,7 +65,7 @@ export function createExpansionSettings(store) {
       else globalThis.localStorage?.setItem(key,raw)
     } catch { /* this page only */ }
   }
-  const lists = {weather:WEATHERS, sky:SKIES, traffic:DENSITIES, people:DENSITIES, style:STYLES, hood:HOODS, view:VIEWS}
+  const lists = {weather:WEATHERS, sky:SKIES, traffic:DENSITIES, people:DENSITIES, style:STYLES, hood:HOODS, view:VIEWS, animLab:ANIM_LABS}
   return {
     get values(){ return values },
     get health(){ return values.health },
@@ -69,6 +82,9 @@ export function createExpansionSettings(store) {
     get fpSensitivity(){ return values.fpSensitivity },
     get fpBob(){ return values.fpBob },
     get devMode(){ return values.devMode },
+    get animLab(){ return values.animLab },
+    get reducedShake(){ return values.reducedShake },
+    get combatTutorial(){ return values.combatTutorial },
     set(name,value) {
       values = valid({...values,[name]:value})
       save()
@@ -79,6 +95,7 @@ export function createExpansionSettings(store) {
     toggleView() { return this.set('view',values.view === 'first' ? 'third' : 'first') },
     toggleFpBob() { return this.set('fpBob',!values.fpBob) },
     toggleDevMode() { return this.set('devMode',!values.devMode) },
+    toggleReducedShake() { return this.set('reducedShake',!values.reducedShake) },
     cycle(name) {
       const list = lists[name]
       if (!list) return values[name]

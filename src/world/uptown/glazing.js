@@ -226,6 +226,43 @@ export const glazing = /* glsl */`
     glassColor*=1.-ink*.32;
     glassColor+=vec3(.058,.026,.008)*bright*(.3+temper.g);
     glassColor+=vec3(.17,.054,.19)*(water.g-.5)*paint;
+    // Real style close-up: sash rails and mullions, a window AC unit
+    // in some masonry bays, grime settled in the pane corners. All
+    // in the existing finish — no geometry, no extra draw calls —
+    // and faded by distance so far facades keep their cadence.
+    if(real>.001){
+      float nearDetail=real*(1.-smoothstep(55.,150.,dist));
+      vec2 pw=fwidth(pos)+.002;
+      vec3 frameCol=mix(vec3(.16,.15,.17),vec3(.42,.40,.38),temper.b)
+        *(.55+.45*bright);
+      float sash=(1.-smoothstep(.014,.014+pw.y,abs(pos.y-.52)))
+        *step(.5,masonry||fluted?1.:0.);
+      float mullion=(1.-smoothstep(.010,.010+pw.x,abs(pos.x-.5)))
+        *step(.5,masonry?1.:0.);
+      float transom=(1.-smoothstep(.010,.010+pw.y,abs(pos.y-.80)))
+        *step(.5,(tower||horizontal)?1.:0.);
+      float frameEdge=1.-smoothstep(.0,.035+pw.x,min(pos.x,1.-pos.x));
+      frameEdge=max(frameEdge,1.-smoothstep(.0,.035+pw.y,min(pos.y,1.-pos.y)));
+      glassColor=mix(glassColor,frameCol,
+        clamp(max(max(sash,mullion),transom)*nearDetail
+          +frameEdge*real*.55,0.,1.));
+      // Window air-conditioner: grey box, vent slats, drip shadow.
+      float ac=step(.80,temper.z)*step(.5,masonry?1.:0.)*(1.-warm)
+        *nearDetail;
+      if(ac>.001){
+        vec2 acBox=step(vec2(.16,.015),pos)*step(pos,vec2(.84,.30));
+        float inAc=acBox.x*acBox.y;
+        float slats=.72+.28*sin(pos.y*190.);
+        vec3 acCol=vec3(.52,.54,.55)*slats*(.5+.5*bright);
+        glassColor=mix(glassColor,acCol,inAc*ac);
+        float drip=(1.-smoothstep(.0,.05,abs(pos.x-.5)))
+          *smoothstep(.30,.015,pos.y)*step(pos.y,.015);
+        lit*=1.-drip*ac*.18;
+      }
+      float cornerGrime=(1.-smoothstep(.0,.30,pos.y))
+        *(smoothstep(.65,1.,abs(pos.x-.5)*2.));
+      glassColor*=1.-cornerGrime*nearDetail*.22;
+    }
     // In shadow the reveal stays much darker than the view through it.
     vec3 reveal=lit*vec3(.48,.49,.72)+vec3(.018,.008,.025);
     glassColor=mix(reveal,glassColor,deep);
@@ -248,5 +285,23 @@ export const membrane = /* glsl */`
   lit*=.91+.07*feltPatch-.25*seam+(dust.g-.5)*.21;
   lit+=paint*vec3(.15,.04,.126)*(dye.g-.5);
   lit=mix(lit,lit*.69+vec3(.09,.14,.23)*(.23+rim)+solar*.47*tap,.58*tar);
+  if(real>.001){
+    // Gravel aggregate speckle, cross seams, ponding stain rings and
+    // pale metal flashing at the parapet curb — the roof read from
+    // swinging height, faded before it can alias.
+    float roofNear=real*(1.-smoothstep(90.,260.,dist));
+    vec2 gravelCell=floor(p.xz*7.);
+    float gravel=fract(sin(dot(gravelCell,vec2(12.9898,78.233)))*43758.5453);
+    lit*=1.+(gravel-.5)*.16*roofNear;
+    vec2 cross=fract(p.xz*vec2(.37,.11)+vec2(0.,.37));
+    float crossSeam=1.-smoothstep(.0,.03+fwidth(cross.y),min(cross.y,1.-cross.y));
+    lit*=1.-crossSeam*.20*roofNear;
+    float pond=smoothstep(.58,.78,dust.r*.55+dye.g*.45);
+    float pondRing=smoothstep(.50,.58,dust.r*.55+dye.g*.45)*(1.-pond);
+    lit=mix(lit,lit*vec3(.72,.78,.88),pond*.35*roofNear);
+    lit*=1.-pondRing*.18*roofNear;
+    float flashing=1.-smoothstep(.012,.05,curb);
+    lit=mix(lit,vec3(.46,.48,.50)*(.45+.55*bright),flashing*real*.5);
+  }
 }
 `

@@ -368,7 +368,14 @@ export function company(ctx){
     front(data,t,actors,0,a,shade)
     middle(data,t,actors,a,b,shade)
     back(data,t,actors,b,c,shade)
-    if(c)texture.needsUpdate=true
+    if(c){
+      // Only the first c rows hold actors; the sheet is 64xcount float
+      // texels, so a full upload is ~69 KB a frame for a street with a
+      // handful of walkers. Send the used rows only.
+      texture.clearUpdateRanges()
+      if(c<count)for(let row=0;row<c;row++)texture.addUpdateRange(row*256,256)
+      texture.needsUpdate=true
+    }
     return c
   }
   return {count,update}

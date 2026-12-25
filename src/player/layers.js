@@ -39,10 +39,12 @@ uniform float wind, time, paint, lit, night, studio;
 varying float pocket;
 uniform vec3 sun, flow, curlLag, recognition;
 uniform float expressiveLenses;
+uniform float fpBody;
 uniform vec4 motion, look;
 varying vec4 swatch;
 varying vec2 mark, tex, polish;
 varying vec3 rest, toEye, surface;
+varying float viewDepth;
 const int CLOTH = 0, INK = 1, METAL = 2, RIB = 3, COIL = 4, STROKE = 5;
 const int FACE = 6, HAND = 7, DENIM = 8, JACKET = 9, HOOD = 10, PRINT = 11, LEATHER = 12;
 const int SUIT = 13, SUITMETAL = 14, MASK = 15, MASKRED = 16, MASKGOLD = 17,
@@ -95,7 +97,7 @@ vec3 suitShape(vec3 p){
   float t=clamp(dot(p-a,ab)/dot(ab,ab),0.,1.);
   vec3 axis=a+ab*t;
   float f=.62-.10*smoothstep(.05,.35,t)+.04*smoothstep(.30,.55,t)
-    -.02*smoothstep(.62,.85,t)+.04*smoothstep(.88,1.,t);
+    -.02*smoothstep(.62,.85,t)+.12*smoothstep(.82,1.,t);
   vec3 off=p-axis;
   off.z*=.72;
   vec3 arm=axis+off*f;
@@ -188,7 +190,9 @@ void main(){
   surface=mat3(modelMatrix)*objectNormal;
   vec4 p=modelMatrix*vec4(transformed,1.);
   toEye=cameraPosition-p.xyz;
-  gl_Position=projectionMatrix*viewMatrix*p;
+  vec4 mv=viewMatrix*p;
+  viewDepth=-mv.z;
+  gl_Position=projectionMatrix*mv;
 }
 `
 
@@ -881,6 +885,46 @@ float ruling(float along){
 void main(){
   int kind=int(swatch.w+.5);
   if(kind==GONE) discard;
+  // First person (fpBody, driven by the lens through the player):
+  // the eye sits where the head is, so head/mask/hair/neck/chest/
+  // shoulders/upper arms are not drawn at all -- no near-plane slice
+  // through a hollow shell when turning, looking down or flipping.
+  // Forearms, hands, pelvis, legs and feet stay: the web hand while
+  // swinging, hands and feet on a wall, legs looking down. Back
+  // faces go too, so a kept limb can never show its inside, and a
+  // distance guard drops anything swung within 30cm of the eye
+  // (hands/forearms 10cm). Mirrors fpBodyVisible in first-person.js.
+  // The depth material has no such discard: the shadow stays whole.
+  if(fpBody>.5&&studio<.5){
+    if(!gl_FrontFacing) discard;
+    float ax=abs(rest.x);
+    bool hand=kind==HAND||kind==GLOVE||kind==BAKEDGLOVE||kind==SHELLGLOVE;
+    bool forearm=ax>400.&&rest.y>760.&&rest.y<1300.&&kind!=FACE&&kind!=COIL&&
+      !(kind>=MASK&&kind<=MASKWHITE)&&kind!=BAKEDMASK&&kind!=SHELLMASK;
+    bool leg=kind==DENIM||kind==SUITLEG||kind==SUITLEGWEB||kind==SUITLEGPINK||
+      kind==BAKEDLEG||kind==BAKEDBOOT||kind==SHELLLEG||kind==SHELLBOOT||
+      (kind==LEATHER&&rest.y<280.);
+    bool pelvis=rest.y<1015.&&ax<235.&&kind!=FACE&&kind!=COIL;
+    if(!(hand||forearm||leg||pelvis)) discard;
+    // fpBody 1..2 carries momentum (swing/flight speed): the
+    // guard widens so thighs/pelvis/forearms driven forward
+    // into the eye drop whole instead of filling the frame;
+    // hands stay. Mirrors fpBodyVisible's momentum guard.
+    float mom=clamp(fpBody-1.,0.,1.);
+    if(pelvis&&!leg&&mom>.55) discard;
+    float guard=hand?.12:forearm?.10+.24*mom:.30+.42*mom;
+    if(length(toEye)<guard) discard;
+    // Triangles crossing the eye plane (a limb swung through the
+    // camera, looking down a wall-crawl): perspective interpolation
+    // of rest/toEye blows up there, so the classification and the
+    // Euclidean guard above keep wing-like sheets stretched across
+    // the frame (Nathan's screenshot). View depth is exact per
+    // fragment, and a rest span of many millimetres per pixel only
+    // happens on those singular triangles -- real limb surface at
+    // arm's length spans a fraction of that. Drop both.
+    if(viewDepth<guard) discard;
+    if(max(length(fwidth(rest.xy)),abs(fwidth(rest.z)))>6.) discard;
+  }
   vec3 N=normalize(surface);
   vec3 V=normalize(toEye);
   if(kind!=COIL && dot(V,N)<0.) N=-N;
@@ -891,7 +935,7 @@ void main(){
   bool suitKind=kind==SUIT||kind==SUITMETAL||kind==SUITGLOSS||kind==GLOVE||
     kind==SUITLEG||kind==SUITLEGWEB||kind==SUITLEGPINK||(kind>=EMBLEMDARK&&kind<=EMBLEMWHITE)||kind==EMBLEMBOLD||kind==EMBLEMPINK||kind==EMBLEMBLACK||
     (kind>=BAKEDTORSO&&kind<=BAKEDBOOT)||(kind>=SHELLTORSO&&kind<=SHELLBOOT);
-  bool maskKind=(kind>=MASK&&kind<=MASKWHITE)||kind==BAKEDMASK||kind==SHELLMASK;
+  bool maskKind=(kind>=MASK&&kind<=MASKWHITE)||kind==BAKEDMASK||kind==SHELLMASK||kind==MASKPINK;
   bool cloth=kind==PRINT||kind==JACKET||kind==DENIM||suitKind||maskKind;
   // The customizer's studio: a fixed key up and to the camera's left and
   // no night, canyon shade or weather, whatever the city is doing.

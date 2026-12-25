@@ -190,6 +190,25 @@
 .ink-controls [data-hold="jump"],.ink-controls [data-hold="dive"] {width:calc(62px*var(--u));height:calc(62px*var(--u))}
 .ink-controls [data-hold="jump"] {right:calc(var(--bx) + 6px*var(--u));bottom:calc(var(--by) + 174px*var(--u))}
 .ink-controls [data-hold="dive"] {right:calc(var(--bx) + 83px*var(--u));bottom:calc(var(--by) + 8px*var(--u))}
+.ink-controls [data-hold="attack"] {width:calc(62px*var(--u));height:calc(62px*var(--u));right:calc(var(--bx) + 83px*var(--u));bottom:calc(var(--by) + 86px*var(--u))}
+/* Combat buttons arc left of Attack, smaller than the swing cluster
+   but still thumb-sized, each labelled so a first crime teaches
+   itself: Dodge above Attack (the time-critical one, nearest the
+   resting thumb), then Web, Throw, Impact and Trip down the column. */
+.ink-controls [data-hold="dodge"],.ink-controls [data-hold="webShot"],
+.ink-controls [data-hold="throwProp"],.ink-controls [data-hold="gadget"],
+.ink-controls [data-hold="tripWeb"] {width:calc(54px*var(--u));height:calc(54px*var(--u))}
+.ink-controls [data-hold="dodge"] {right:calc(var(--bx) + 87px*var(--u));bottom:calc(var(--by) + 164px*var(--u))}
+.ink-controls [data-hold="throwProp"] {right:calc(var(--bx) + 162px*var(--u));bottom:calc(var(--by) + 164px*var(--u))}
+.ink-controls [data-hold="webShot"] {right:calc(var(--bx) + 162px*var(--u));bottom:calc(var(--by) + 92px*var(--u))}
+.ink-controls [data-hold="gadget"] {right:calc(var(--bx) + 162px*var(--u));bottom:calc(var(--by) + 20px*var(--u))}
+.ink-controls [data-hold="tripWeb"] {right:calc(var(--bx) + 237px*var(--u));bottom:calc(var(--by) + 164px*var(--u))}
+.ink-controls .pad-label {
+  position:absolute;left:50%;bottom:calc(4px*var(--u));transform:translateX(-50%);
+  font:800 calc(10px*var(--u))/1 system-ui,sans-serif;letter-spacing:.06em;
+  text-transform:uppercase;color:#fff2d9;text-shadow:0 1px 4px #000c;pointer-events:none;
+}
+.ink-controls [data-hold="attack"] .pad-label {bottom:calc(5px*var(--u));transform:translateX(-85%)}
 .ink-controls .stick {
   display:grid;
   place-items:center;

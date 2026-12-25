@@ -157,6 +157,10 @@ test('Black Symbiote and Ghost-Spider join the customizer, existing suits retain
   assert.equal(new Set(outfits.map(o=>o.trousers)).size,outfits.length,
     'trousers colours stay unique')
   assert.ok(visibleOutfits(outfits,false).includes(ghost),'visible without Dev mode')
+  assert.ok(!visibleOutfits(outfits,false).includes(black),
+    'Black Symbiote is Dev Mode only; Symbiote V2 is the visible Symbiote')
+  assert.ok(visibleOutfits(outfits,true).includes(black),
+    'Black Symbiote kept for Dev Mode, not deleted')
   // Hood geometry is kept and painted for Ghost-Spider, GONE for others.
   const unit=hex=>[16,8,0].map(s=>((hex>>s)&255)/255)
   const dressed=(set,kind)=>{

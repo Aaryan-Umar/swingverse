@@ -18,8 +18,16 @@ const profile=[
 ]
 
 const squares=new Set([11,12,28,29,45,33,56,78])
+// Blocks carrying an expansion landmark (SUNSET_LANDMARKS in
+// expansion/landmarks.js: NYPL, Flatiron, Grand Central, Empire
+// State, One WTC, the two brownstone rows). The landmark shell and
+// its explorable interior own the block; backdrop masses here put
+// a shop row across the landmark's street door (QA walk-in probe),
+// so the block stays a paved plaza around the shell.
+export const landmarkSlots=new Set([3,4,9,10,22,49,92])
 function district(k,n){
   const slot=16*n+k
+  if(landmarkSlots.has(slot))return 'landmark'
   if(slot===70||slot===61||slot===82)return 'royal'
   if(squares.has(slot))return 'gardens'
   if(n<2)return 'seaport'
@@ -71,7 +79,7 @@ export function island(ctx,art){
     art.fresco?.(p)
     iron(p)
     art.rooftops?.(p)
-    if(p.district!=='gardens'&&p.district!=='royal'){
+    if(p.district!=='gardens'&&p.district!=='royal'&&p.district!=='landmark'){
       art.alleys?.(p)
       lanes.dress(p)
     }

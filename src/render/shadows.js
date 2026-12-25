@@ -135,7 +135,14 @@ function makeMap(ctx, name, nx, ny, type=T.UnsignedIntType) {
   function frame(width,height,depth,rows) {
     // World extensions are selected after materials receive their uniform
     // references. Set the final size before the first GPU allocation.
-    const h=rows ? Math.floor(rows*factor) : ny
+    // Without an explicit row count, fit the rows to the frame's aspect:
+    // the roofs map held 2816 rows for a 112x60 m frame (2.1 cm texels
+    // against 2.7 across) and the core 3072 for 960x672. Isotropic texels
+    // keep the same PCF footprint in both axes for ~12 MB less depth.
+    // Explicit rows (the city map's extra vertical samples) and frames
+    // taller than the map keep their size.
+    const fit=Math.min(ny,Math.round(nx*height/width))
+    const h=rows ? Math.floor(rows*factor) : fit
     if (target.height!==h) {
       target.setSize(nx,h)
       depthTexture.dispose()
