@@ -55,6 +55,7 @@ import {Bone,BufferAttribute,BufferGeometry,Float32BufferAttribute,Group,Matrix4
   Vector2,Vector3,Vector4,WebGLRenderTarget} from 'three'
 import {looks} from '../game/look.js'
 import {outfit as outfitOf,dress} from '../player/wardrobe.js'
+import {applyRaisedHood} from '../player/hood.js'
 import {cloth} from '../player/denim.js'
 import {movement} from '../player/movement.js'
 import {hairSpring} from '../player/hair.js'
@@ -340,8 +341,12 @@ export function actors({scene,cast,size=12,renderer=null,camera=null,webs=null,s
   // character's that is not the person's own.
   function colours(P,o){
     const array=Float32Array.from(P.cut)
-    dress(array,P.cut,P.parts,outfitOf(looks.outfit[o]))
-    if(P.accent)for(const i of P.accent.at)array.set(P.accent.own,i)
+    const set=outfitOf(looks.outfit[o])
+    dress(array,P.cut,P.parts,set,P.mesh.geometry.getAttribute('position').array)
+    // The raised shell is always cut now (player/hood.js); others in
+    // the city wear it down, except a hooded suit, which keeps its own.
+    applyRaisedHood(array,P.cut,P.parts,set,false)
+    if(P.accent && !set?.suit)for(const i of P.accent.at)array.set(P.accent.own,i)
     return array
   }
   function pigment(P,o){
@@ -415,7 +420,7 @@ export function actors({scene,cast,size=12,renderer=null,camera=null,webs=null,s
     // The person's uniforms, and this character's own: its face, its hair,
     // its cloth in the wind, and its own time, so no two blink together.
     const uniforms={...m.uniforms,time:u(0),twill:u(null),look:u(new Vector4()),motion:u(new Vector4()),recognition:u(new Vector3()),
-      flow:u(new Vector3()),curlLag:u(new Vector3()),damp:u(new Vector2(-1e4,0))}
+      flow:u(new Vector3()),curlLag:u(new Vector3()),damp:u(new Vector2(-1e4,0)),fpBody:u(0)}
     const material=new ShaderMaterial({name:m.name,uniforms,side:m.side,defines:{...m.defines},
       vertexShader:m.vertexShader,fragmentShader:m.fragmentShader})
     // Its own geometry of the person's buffers: the colours and the part

@@ -1,0 +1,343 @@
+{
+  "version": 1,
+  "textures": [
+    {
+      "key": "ambientcg-bricks097",
+      "source": "ambientcg",
+      "id": "Bricks097",
+      "name": "Bricks 097",
+      "authors": [],
+      "page": "https://ambientcg.com/view?id=Bricks097",
+      "licence": "CC0-1.0",
+      "resolution": "1K-JPG",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "ambientcg-bricks097/color.webp",
+          "sha256": "4ffaf1aa93e067c7a45d0269b6d05025ce9a8b48770ac1d8c4f04102e6348bd5",
+          "bytes": 36408,
+          "from": "Bricks097_1K-JPG_Color.jpg"
+        },
+        "normal": {
+          "path": "ambientcg-bricks097/normal.webp",
+          "sha256": "af298d88e94ca65d8ec791e69849135f83f564b1dbdbac8382d04d9fb3c8235c",
+          "bytes": 38316,
+          "from": "Bricks097_1K-JPG_NormalGL.jpg"
+        },
+        "roughness": {
+          "path": "ambientcg-bricks097/roughness.webp",
+          "sha256": "f57ca1426487c87a47af516b3576bffe574a00de41a0c2b46aded56dc6c5511f",
+          "bytes": 44924,
+          "from": "Bricks097_1K-JPG_Roughness.jpg"
+        }
+      }
+    },
+    {
+      "key": "ambientcg-carpet016",
+      "source": "ambientcg",
+      "id": "Carpet016",
+      "name": "Carpet 016",
+      "authors": [],
+      "page": "https://ambientcg.com/view?id=Carpet016",
+      "licence": "CC0-1.0",
+      "resolution": "1K-JPG",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "ambientcg-carpet016/color.webp",
+          "sha256": "d7e2914a967488cc251edec2da154d0854509c414abd3c492777a9f77624f0c6",
+          "bytes": 35878,
+          "from": "Carpet016_1K-JPG_Color.jpg"
+        },
+        "normal": {
+          "path": "ambientcg-carpet016/normal.webp",
+          "sha256": "dc1d936ab5f5e9511bdc9b06df84dc71fac6ced8b15606ca7cda175ab234b3be",
+          "bytes": 123304,
+          "from": "Carpet016_1K-JPG_NormalGL.jpg"
+        },
+        "roughness": {
+          "path": "ambientcg-carpet016/roughness.webp",
+          "sha256": "25f3b659adff25ed7e3cd13d17ea51514911bc3d743ca5e242a3b9be0dfc54ce",
+          "bytes": 80032,
+          "from": "Carpet016_1K-JPG_Roughness.jpg"
+        }
+      }
+    },
+    {
+      "key": "ambientcg-pavingstones036",
+      "source": "ambientcg",
+      "id": "PavingStones036",
+      "name": "Paving Stones 036",
+      "authors": [],
+      "page": "https://ambientcg.com/view?id=PavingStones036",
+      "licence": "CC0-1.0",
+      "resolution": "1K-JPG",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "ambientcg-pavingstones036/color.webp",
+          "sha256": "62955ef50621085019e52b562286fe10eda7e33ba0ae897815b004bc1316df4f",
+          "bytes": 63914,
+          "from": "PavingStones036_1K-JPG_Color.jpg"
+        },
+        "normal": {
+          "path": "ambientcg-pavingstones036/normal.webp",
+          "sha256": "d116106d31d48252e74ed4ab923d2b19845f4193c240789ff27a581cfaf9f092",
+          "bytes": 89738,
+          "from": "PavingStones036_1K-JPG_NormalGL.jpg"
+        },
+        "roughness": {
+          "path": "ambientcg-pavingstones036/roughness.webp",
+          "sha256": "2bbdde2745bc9a8cc28e9cf283d959117bd26c5b81f3be2e746a1b34cb5e7845",
+          "bytes": 70312,
+          "from": "PavingStones036_1K-JPG_Roughness.jpg"
+        }
+      }
+    },
+    {
+      "key": "polyhaven-asphalt-03",
+      "source": "polyhaven",
+      "id": "asphalt_03",
+      "name": "Asphalt 03",
+      "authors": [
+        "Dario Barresi",
+        "Charlotte Baglioni"
+      ],
+      "page": "https://polyhaven.com/a/asphalt_03",
+      "licence": "CC0-1.0",
+      "resolution": "1k",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "polyhaven-asphalt-03/color.webp",
+          "sha256": "9611ca0eebe3b18b4864a2095e871d229940626cca368a18cd4480ce3890ac3c",
+          "bytes": 18230,
+          "from": "asphalt_03_diff_1k.jpg"
+        },
+        "normal": {
+          "path": "polyhaven-asphalt-03/normal.webp",
+          "sha256": "02d2586ef143b9581a22f1258c7fa4cf4f7dd170a9567c21a7d927ae12b084ba",
+          "bytes": 54488,
+          "from": "asphalt_03_nor_gl_1k.jpg"
+        },
+        "roughness": {
+          "path": "polyhaven-asphalt-03/roughness.webp",
+          "sha256": "a460171b4f10d68884f354f0bf36a3d9ad61f720274e6a41e4a212022b881a52",
+          "bytes": 21488,
+          "from": "asphalt_03_rough_1k.jpg"
+        }
+      }
+    },
+    {
+      "key": "polyhaven-concrete-wall-008",
+      "source": "polyhaven",
+      "id": "concrete_wall_008",
+      "name": "Concrete Wall 008",
+      "authors": [
+        "Dario Barresi",
+        "Charlotte Baglioni"
+      ],
+      "page": "https://polyhaven.com/a/concrete_wall_008",
+      "licence": "CC0-1.0",
+      "resolution": "1k",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "polyhaven-concrete-wall-008/color.webp",
+          "sha256": "e8e33188e61cf4f397b57ecbe4f3407f4cea257f13d2b9ba9eceb2bce0887b14",
+          "bytes": 14410,
+          "from": "concrete_wall_008_diff_1k.jpg"
+        },
+        "normal": {
+          "path": "polyhaven-concrete-wall-008/normal.webp",
+          "sha256": "22e7178fad376f2647360c593a1096568aafe3619074c8bb4d54b26e2306ea5a",
+          "bytes": 6258,
+          "from": "concrete_wall_008_nor_gl_1k.jpg"
+        },
+        "roughness": {
+          "path": "polyhaven-concrete-wall-008/roughness.webp",
+          "sha256": "cd348b5c89620aabaf4ad380af5f301df30a731b2cfc9e0c68b2b26bc82b5f3f",
+          "bytes": 1518,
+          "from": "concrete_wall_008_rough_1k.jpg"
+        }
+      }
+    },
+    {
+      "key": "polyhaven-dark-brick-wall",
+      "source": "polyhaven",
+      "id": "dark_brick_wall",
+      "name": "Dark Brick Wall",
+      "authors": [
+        "Dario Barresi",
+        "Dimitrios Savva"
+      ],
+      "page": "https://polyhaven.com/a/dark_brick_wall",
+      "licence": "CC0-1.0",
+      "resolution": "1k",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "polyhaven-dark-brick-wall/color.webp",
+          "sha256": "f5cecb4f23951bb6387b8fbfc4a0b56b179dbc155cca309a99096f2787eef1ff",
+          "bytes": 55216,
+          "from": "dark_brick_wall_diff_1k.jpg"
+        },
+        "normal": {
+          "path": "polyhaven-dark-brick-wall/normal.webp",
+          "sha256": "1009a2b37e3bcb765ee892e73d7aa5b0732260b07f9d475485ebb15ca6e297cd",
+          "bytes": 128772,
+          "from": "dark_brick_wall_nor_gl_1k.jpg"
+        },
+        "roughness": {
+          "path": "polyhaven-dark-brick-wall/roughness.webp",
+          "sha256": "eb52525832db575719d8d2a6b854814611f94b0a4b694f23655821cd66355a0f",
+          "bytes": 7878,
+          "from": "dark_brick_wall_rough_1k.jpg"
+        }
+      }
+    },
+    {
+      "key": "polyhaven-interior-tiles",
+      "source": "polyhaven",
+      "id": "interior_tiles",
+      "name": "Interior Tiles",
+      "authors": [
+        "Charlotte Baglioni"
+      ],
+      "page": "https://polyhaven.com/a/interior_tiles",
+      "licence": "CC0-1.0",
+      "resolution": "1k",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "polyhaven-interior-tiles/color.webp",
+          "sha256": "924c9a34912c81464662ecbe73d3024662dae8610db1e81804ea0f30bcfff855",
+          "bytes": 19272,
+          "from": "interior_tiles_diff_1k.jpg"
+        },
+        "normal": {
+          "path": "polyhaven-interior-tiles/normal.webp",
+          "sha256": "db98559a26c8ce1f58edb3db0a63975644edaa7d31e89a7ceb13dc3bca530185",
+          "bytes": 9672,
+          "from": "interior_tiles_nor_gl_1k.jpg"
+        },
+        "roughness": {
+          "path": "polyhaven-interior-tiles/roughness.webp",
+          "sha256": "e02b1f58e33cd54029fbef2085470ddf2ac9cb1cf667adcdfe79c482676e31ce",
+          "bytes": 20308,
+          "from": "interior_tiles_rough_1k.jpg"
+        }
+      }
+    },
+    {
+      "key": "polyhaven-marble-tiles",
+      "source": "polyhaven",
+      "id": "marble_tiles",
+      "name": "Marble Tiles",
+      "authors": [
+        "Charlotte Baglioni"
+      ],
+      "page": "https://polyhaven.com/a/marble_tiles",
+      "licence": "CC0-1.0",
+      "resolution": "1k",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "polyhaven-marble-tiles/color.webp",
+          "sha256": "95c581f6044683f733693da9480c508a3d9fcdf6299b4882717ae1f1157d9090",
+          "bytes": 87410,
+          "from": "marble_tiles_diff_1k.jpg"
+        },
+        "normal": {
+          "path": "polyhaven-marble-tiles/normal.webp",
+          "sha256": "491d47dae4803fb286f915c72692ebf153167998ef6e2dd18adca13ee856e327",
+          "bytes": 22160,
+          "from": "marble_tiles_nor_gl_1k.jpg"
+        },
+        "roughness": {
+          "path": "polyhaven-marble-tiles/roughness.webp",
+          "sha256": "627ff1e769eebd74d6e6be9f214e383326dae58bee5f6af5acc4e6b4594475da",
+          "bytes": 93692,
+          "from": "marble_tiles_rough_1k.jpg"
+        }
+      }
+    },
+    {
+      "key": "polyhaven-terrazzo-tiles",
+      "source": "polyhaven",
+      "id": "terrazzo_tiles",
+      "name": "Terrazzo Tiles",
+      "authors": [
+        "Amal Kumar"
+      ],
+      "page": "https://polyhaven.com/a/terrazzo_tiles",
+      "licence": "CC0-1.0",
+      "resolution": "1k",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "polyhaven-terrazzo-tiles/color.webp",
+          "sha256": "b653e9459d6eb4bd1a711089387f361c618d975aa622a034abc62d000abb8a19",
+          "bytes": 82716,
+          "from": "terrazzo_tiles_diff_1k.jpg"
+        },
+        "normal": {
+          "path": "polyhaven-terrazzo-tiles/normal.webp",
+          "sha256": "7cea293a4eb5ce345c63f93ad3d31f38cd06572de3e3cb09b0bccb28e3959893",
+          "bytes": 620,
+          "from": "terrazzo_tiles_nor_gl_1k.jpg"
+        },
+        "roughness": {
+          "path": "polyhaven-terrazzo-tiles/roughness.webp",
+          "sha256": "25e840e7e578716da116420f1b16afd64695165f69d4b9465f03f2b9d71b9244",
+          "bytes": 12938,
+          "from": "terrazzo_tiles_rough_1k.jpg"
+        }
+      }
+    },
+    {
+      "key": "polyhaven-wooden-floor-02",
+      "source": "polyhaven",
+      "id": "wooden_floor_02",
+      "name": "Wooden Floor 02",
+      "authors": [
+        "Charlotte Baglioni",
+        "Rico Cilliers"
+      ],
+      "page": "https://polyhaven.com/a/wooden_floor_02",
+      "licence": "CC0-1.0",
+      "resolution": "1k",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "polyhaven-wooden-floor-02/color.webp",
+          "sha256": "84727ecb4253113e1807fdb667af44b418bd5cca2bd0b10c4cbd92d3541720c8",
+          "bytes": 33142,
+          "from": "wooden_floor_02_diff_1k.jpg"
+        },
+        "normal": {
+          "path": "polyhaven-wooden-floor-02/normal.webp",
+          "sha256": "a39aa27565ac6cc9d6c91eb3d7f232ecb8dd1e21d804a10741666e93a317c86d",
+          "bytes": 2952,
+          "from": "wooden_floor_02_nor_gl_1k.jpg"
+        },
+        "roughness": {
+          "path": "polyhaven-wooden-floor-02/roughness.webp",
+          "sha256": "d28332342536ed6caa8bc00fc931141232096d4a7a55ba2578decfd9b855d8e1",
+          "bytes": 22678,
+          "from": "wooden_floor_02_rough_1k.jpg"
+        }
+      }
+    }
+  ]
+}

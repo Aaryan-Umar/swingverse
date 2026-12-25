@@ -25,7 +25,8 @@
     "island:fetch": "node tools/island/fetch.mjs",
     "island:data": "node tools/island/build.mjs",
     "edge": "npm run pack && vite build --mode edge",
-    "deploy": "npm run edge && npx wrangler@4.173.1 deploy"
+    "deploy": "npm run edge && npx wrangler@4.173.1 deploy",
+    "setup": "node scripts/setup.mjs"
   },
   "dependencies": {
     "@fontsource/barlow": "5.2.6",
@@ -37,6 +38,7 @@
     "@gltf-transform/core": "^4.5.1",
     "@gltf-transform/extensions": "^4.5.1",
     "@gltf-transform/functions": "^4.5.1",
+    "ktx2-encoder": "^0.6.0",
     "playwright-core": "^1.56.1",
     "sharp": "^0.35.6",
     "vite": "^7.2.2"
