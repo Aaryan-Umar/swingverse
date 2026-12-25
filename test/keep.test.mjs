@@ -93,3 +93,20 @@ test('a view-culled mesh keeps its index through release',() => {
     for (const f of ticks) f(0,0,camera(x,yaw))
   assertUpdatable(mesh)
 })
+
+test('a dynamic ancestor keeps its subtree through shed and release', () => {
+  const scene = new T.Scene()
+  const animated = new T.Group()
+  animated.userData.dynamic = true
+  const mesh = strip()
+  animated.add(mesh)
+  scene.add(animated, strip())
+  shed(scene)
+  upload(mesh)
+  assert.ok(mesh.geometry.attributes.position.array,
+    'shed leaves a dynamic subtree alone')
+  release({scene}, scene)
+  upload(mesh)
+  assert.ok(mesh.geometry.attributes.position.array,
+    'release leaves a dynamic subtree alone')
+})

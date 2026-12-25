@@ -207,7 +207,11 @@ const outputs={
   production:'build',
   test:'test',
   capture:'capture',
-  edge:'edge'
+  edge:'edge',
+  // Plain static hosting (a local folder, GitHub Pages, itch.io): no Worker,
+  // so the scene blocks are served as ordinary files instead of encrypted
+  // POST responses only the Worker can produce.
+  static:'static'
 }
 
 export default defineConfig(({command,mode})=>{
@@ -244,7 +248,7 @@ export default defineConfig(({command,mode})=>{
     envDir:false,
     publicDir:false,
     define:{
-      __SCENE_PARTS__:JSON.stringify(parts),__PEOPLE__:JSON.stringify(people),__CAPTURE__:capture,__EDGE__:!capture,
+      __SCENE_PARTS__:JSON.stringify(parts),__PEOPLE__:JSON.stringify(people),__CAPTURE__:capture,__EDGE__:!(capture||target==='static'),
       // Where the game lives and what it is called, for the race's share card.
       __SITE__:JSON.stringify({origin:site.origin,title:site.title}),
       // Origin allowed to report play counts, e.g. https://example.com. Empty disables it.
@@ -266,6 +270,27 @@ export default defineConfig(({command,mode})=>{
         writeFileSync(out+'/share.jpg',card)
         writeFileSync(out+'/index.html',bootstrap(readFileSync(out+'/index.html','utf8'),version))
         await icons(out)
+      }
+    },{
+      // FFH method-variant suit data: fetched binary/WebP assets, kept
+      // out of the JS bundle graph (build memory).
+      name:'suit-data',
+      writeBundle({dir:out}){
+        if(existsSync('src/player/suit-data'))cpSync('src/player/suit-data',out+'/suit',{recursive:true})
+      }
+    },{
+      // KTX2 GLB/texture binaries (src/expansion/glb-data).
+      name:'glb-data',
+      writeBundle({dir:out}){
+        if(existsSync('src/expansion/glb-data'))cpSync('src/expansion/glb-data',out+'/glb',{recursive:true})
+      }
+    },{
+      // Basis transcoder for KTX2 textures (src/render/ktx2.js).
+      name:'ktx2-transcoder',
+      writeBundle({dir:out}){
+        mkdirSync(out+'/ktx2',{recursive:true})
+        for(const f of ['basis_transcoder.js','basis_transcoder.wasm'])
+          cpSync('node_modules/three/examples/jsm/libs/basis/'+f,out+'/ktx2/'+f)
       }
     },{
       // The island map's tiles, made by tools/island from open city data.

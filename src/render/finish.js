@@ -7,6 +7,7 @@ import {contactInk,wallShade} from './touch.js'
 import {shadowCode} from './shadows.js'
 import {scatter as streetLight} from './scatter.js'
 import {edgeActor} from '../player/edge.js'
+import {detachRoots} from '../perf.js'
 
 const quad=/* glsl */`
 varying vec2 point;
@@ -83,6 +84,7 @@ export function film(ctx){
   const output=new T.ShaderMaterial({vertexShader:quad,fragmentShader:surface,depthTest:false,depthWrite:false,
     defines:low?{SHORT_TRACE:1}:{},
     uniforms:{...lens,...gestureLayer.uniforms,...climbing.uniforms,film:value(hdr.texture),stepSize:value(new T.Vector2()),
+      blur:value(new T.Vector2(0,0)),prevViewProj:value(new T.Matrix4()),
       rain:ctx.rain,rainy:value(false),
       shafts:value(rays.texture),reflected:value(rays.textures[1]),shaftPx:value(new T.Vector2()),
       aura1:value(pyramid[1].texture),aura2:value(pyramid[2].texture),aura3:value(pyramid[3].texture),aura4:value(pyramid[5].texture)}})
@@ -161,16 +163,54 @@ export function film(ctx){
     }
     if(batch.children.length){
       r.setRenderTarget(hdr)
+      // Batch roots still live in the scene; compile would count
+      // their lights twice (perf.js detachRoots).
+      const restore=detachRoots(batch,[...batch.children])
       r.compile(batch,camera,scene)
-      batch.children.length=0
+      restore()
       r.getContext().flush()
+    }
+    r.setRenderTarget(target)
+  }
+  // Loading-screen prime: same programs, compiled a few scene roots at
+  // a time with a paint yield between groups, so shader linking cannot
+  // turn the last loading percent into one unresponsive task.
+  ctx.primeAsync=async(tick=async()=>{})=>{
+    const target=r.getRenderTarget()
+    passes(hdr)
+    await tick('prime:passes')
+    const fresh=scene.children.filter(o=>!seen.has(o))
+    for(let i=0;i<fresh.length;i+=3){
+      batch.children.length=0
+      for(const o of fresh.slice(i,i+3)){
+        o.traverse(adopt)
+        batch.children.push(o)
+        seen.add(o)
+      }
+      r.setRenderTarget(hdr)
+      const restore=detachRoots(batch,[...batch.children])
+      const pending=r.compileAsync?r.compileAsync(batch,camera,scene):null
+      if(!pending)r.compile(batch,camera,scene)
+      restore()
+      if(pending)await pending
+      r.getContext().flush()
+      await tick('prime:'+Math.min(fresh.length,i+3)+'/'+fresh.length)
     }
     r.setRenderTarget(target)
   }
   // Live quality: the scene buffer's sample count and the light-shaft
   // buffer's size can change during play. Both reallocate like a resize.
   let shaft=low?5:3,width=1,height=1
-  function tune({samples:count=hdr.samples,shaftDivisor=shaft}){
+  // Motion-blur taps from the quality level (quality.js): the bare
+  // level sets 0 and the shader branch never runs there.
+  let blurTaps=low?0:6
+  // Last frame's view-projection, for reprojection blur; reset on a
+  // cut/resize so a respawn never smears across the city.
+  const prevViewProj=new T.Matrix4(),viewProj=new T.Matrix4()
+  const prevCamPos=new T.Vector3(),prevCamQuat=new T.Quaternion()
+  let blurFresh=true
+  function tune({samples:count=hdr.samples,shaftDivisor=shaft,motionBlur=blurTaps}){
+    blurTaps=motionBlur
     count=test&&(test.has('single')||test.has('two'))?samples:Math.min(count,r.capabilities.maxSamples)
     if(hdr.samples!==count){
       hdr.samples=count
@@ -182,7 +222,7 @@ export function film(ctx){
     }
   }
   function resize(w,h){
-    width=w;height=h
+    width=w;height=h;blurFresh=true
     gestureLayer.resize(w,h)
     hdr.setSize(w,h)
     pyramid.forEach((a,i)=>{a.setSize(Math.max(1,w>>(i+1)),Math.max(1,h>>(i+1)))})
@@ -191,7 +231,21 @@ export function film(ctx){
     output.uniforms.shaftPx.value.set(1/rays.width,1/rays.height)
     output.uniforms.stepSize.value.set(1/w,1/h)
   }
-  function expose(actor){
+  function expose(actor,dt=0){
+    // Motion blur ask: the lens's first-person state (game/camera.js
+    // publishes it on ctx), normalised to a 1/60s shutter so the
+    // smear is the same at any frame rate, gated by quality taps.
+    camera.updateMatrixWorld()
+    viewProj.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
+    const cut=blurFresh||camera.position.distanceTo(prevCamPos)>25||
+      Math.abs(camera.quaternion.dot(prevCamQuat))<.7
+    const ask=cut||dt<=0?0:(ctx.firstPerson?.blur??0)
+    output.uniforms.blur.value.set(
+      ask*Math.min(2,Math.max(.6,1/(60*dt||1))),blurTaps)
+    output.uniforms.prevViewProj.value.copy(cut?viewProj:prevViewProj)
+    prevViewProj.copy(viewProj)
+    prevCamPos.copy(camera.position);prevCamQuat.copy(camera.quaternion)
+    blurFresh=false
     r.setRenderTarget(hdr)
     r.render(scene,camera)
     let read=hdr
@@ -220,5 +274,5 @@ export function film(ctx){
     r.setRenderTarget(null)
     r.render(plane,frame)
   }
-  return {expose,resize,tune}
+  return {expose,resize,tune,cut(){blurFresh=true}}
 }

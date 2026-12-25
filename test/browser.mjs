@@ -749,7 +749,7 @@ async function desktop(page,responses){
   assert.deepEqual(await page.locator('dialog .actions:not(.make)>button').evaluateAll(l=>l.map(b=>b.dataset.panel||b.dataset.do)),
     ['entry','crowd','board','map','controls','reset'])
   assert.deepEqual(await page.locator('dialog .actions:not(.make)>button:not([hidden]):not([data-do="board"])').evaluateAll(l=>l.map(b=>b.innerText.replace(/\s+/g,' ').trim())),
-    ['Account','Multiplayer','Map','Controls','Restart R'])
+    ['Customizer','Multiplayer','Map','Controls','Restart R'])
   // Map: the big map a click away, the Course Builder, and every course,
   // this city's marked; View map opens the big map, and Escape returns to
   // the page, whose Back returns to its tile.
@@ -781,7 +781,7 @@ async function desktop(page,responses){
   // Account (once Character) is offered from the menu: its tile opens it in
   // the card's place, on the person playing, and Back returns to the tile.
   const entry=page.locator('dialog .actions [data-panel="entry"]')
-  assert.equal((await entry.textContent()).trim(),'Account')
+  assert.equal((await entry.textContent()).trim(),'Customizer')
   await entry.click()
   await page.locator('dialog article.panel .outfits').waitFor()
   await placed(page,'The Account page')

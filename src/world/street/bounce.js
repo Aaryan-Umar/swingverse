@@ -57,6 +57,7 @@ export function passingLight(ctx,traffic,vehicles,motion) {
     for(let i=0;i<active.length;i++){
       const id=active[i]
       if(id>=vehicles.length)break
+      if(!vehicles[id])continue // own-cars fleet: native ids have no lamp rig
       const x=poses[4*id],z=poses[4*id+1]
       if((x-p.x)**2+(z-p.z)**2>20*20)continue
       const dx=poses[4*id+2],dz=poses[4*id+3]

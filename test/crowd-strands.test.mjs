@@ -70,3 +70,20 @@ test('someone first seen well into a swing holds their line; someone who has jus
     assert.ok(!lines.mesh.visible)
   }
 })
+
+test('a moving anchor is followed every frame, never recast or static', () => {
+  const anchor=new Vector3(3,22,14),wrist=new Vector3(.3,1.4,0)
+  anchor.moving=true
+  const nib=surface(anchor),flicks=[]
+  const marks={flick:(a,b,c,kind)=>flicks.push(kind)}
+  const action=swinging(anchor)
+  const held=spool(nib,marks,1,{tint:[1,1,1]})
+  held.hold(0,wrist,anchor,action,0)
+  for(let i=1;i<=30;i++){
+    anchor.x+=.4; anchor.z+=.25 // helicopter cruise, 0.47 m/frame
+    nib.clear()
+    held.step(i/60,1/60,wrist,anchor,action,0,u)
+    assert.ok(nib.nearest<.05,'tip on moving anchor frame '+i+': '+nib.nearest)
+  }
+  assert.deepEqual(flicks,[],'no recast while following')
+})

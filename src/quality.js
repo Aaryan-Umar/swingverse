@@ -1,3 +1,5 @@
+import {FRAME_BUDGET} from './budget.js'
+
 // Live quality control. One object describes what the renderer and the
 // world may spend this frame. A governor moves it along a single ladder from
 // frame times: resolution first, then whole features, and back up again when
@@ -10,13 +12,15 @@
 //   shaftDivisor the light-shaft buffer is 1/n of the frame on each side
 //   detail       multiplier on the distance at which small props are drawn
 //   crowd        multiplier on how far away people and traffic are animated
+//   motionBlur   first-person motion-blur taps in the finish pass (0 = off:
+//                the bare level never pays for it, whatever the setting)
 //   floor        lowest render scale of this level, as a fraction of the way
 //                from full resolution (0) to the pixel floor (1)
 export const levels=[
-  {name:'full',samples:4,softShadows:true,shaftDivisor:3,detail:1,crowd:1,floor:.4},
-  {name:'trim',samples:2,softShadows:true,shaftDivisor:3,detail:.85,crowd:1,floor:.7},
-  {name:'lean',samples:0,softShadows:false,shaftDivisor:5,detail:.7,crowd:.8,floor:1},
-  {name:'bare',samples:0,softShadows:false,shaftDivisor:6,detail:.5,crowd:.6,floor:1.18}
+  {name:'full',samples:4,softShadows:true,shaftDivisor:3,detail:1,crowd:1,motionBlur:6,floor:.4},
+  {name:'trim',samples:2,softShadows:true,shaftDivisor:3,detail:.85,crowd:1,motionBlur:5,floor:.7},
+  {name:'lean',samples:0,softShadows:false,shaftDivisor:5,detail:.7,crowd:.8,motionBlur:4,floor:1},
+  {name:'bare',samples:0,softShadows:false,shaftDivisor:6,detail:.5,crowd:.6,motionBlur:0,floor:1.18}
 ]
 export const modes=['auto','high','low']
 // Main-thread effort: a device bound by its CPU rather than its GPU gains
@@ -186,6 +190,12 @@ export function createGovernor(quality,{goal=50,now=()=>performance.now(),arrivi
 
   function frame(seconds,cpuMs=0){
     if(arriving?.())arrived=now()/1000
+    // A freeze (a shader link, a chunk decode, a collection) is followed
+    // by catch-up work the frame loop owes, which reads as a main thread
+    // setting the rate and sheds effort or resolution — another resize,
+    // another long frame, for a cause quality cannot shorten. The window
+    // holding the freeze and the frames after it are not judged at all.
+    if(seconds*1000>=FRAME_BUDGET.freezeMs){reset();settle=Math.max(settle,8);return false}
     if(settle>0){settle--;return false}
     spans.push(Math.min(.28,seconds));works.push(cpuMs)
     let duration=0

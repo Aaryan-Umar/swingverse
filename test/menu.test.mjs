@@ -18,19 +18,19 @@ const between = (text, from, to) => text.slice(text.indexOf(from), text.indexOf(
 test('the card reads: Resume, the six tiles, the settings, then the stub with Get Updates and the links',()=>{
   assert.deepEqual(order(html),['resume','entry','crowd','board','map','controls','reset','maker','leaveCourse','ownCourse',...SETTINGS.map(s=>s.do)])
   const at = needle => html.indexOf(needle)
-  assert(at('<header>') < at('class="actions"'))
+  assert(at('<header class="pause-head">') < at('class="actions"'))
   assert(at('class="actions"') < at('class="settings"'))
   assert(at('class="settings"') < at('class="news"'))
   assert(at('class="news"') < at('class="credit"'))
   // The page, then the stub after it, the card's last part.
-  assert(at('class="page"') < at('<header>'))
+  assert(at('class="page"') < at('<header class="pause-head">'))
   assert(at('class="settings"') < at('<footer class="stub">'))
   assert(at('<footer class="stub">') < at('class="news"'))
   assert(html.trimEnd().endsWith('</small></footer>'))
-  // The tiles' names, in order: Account (once Character), Multiplayer, the
+  // The tiles' names, in order: Customizer (once Account), Multiplayer, the
   // Leaderboard, Map (once the course list), Controls and Restart.
   const tiles = between(html,'class="actions"','class="actions make"')
-  assert.deepEqual([...tiles.matchAll(/<span>([^<]+)<\/span>/g)].map(m=>m[1]),['Account','Multiplayer','Leaderboard','Map','Controls','Restart'])
+  assert.deepEqual([...tiles.matchAll(/<span>([^<]+)<\/span>/g)].map(m=>m[1]),['Customizer','Multiplayer','Leaderboard','Map','Controls','Restart'])
   // Restart and the Leaderboard have their keys.
   assert.match(tiles,/data-do="reset"[^>]*aria-keyshortcuts="R"[\s\S]*<span>Restart<\/span><kbd>R<\/kbd>/)
   assert.match(tiles,/data-do="board"[^>]*aria-keyshortcuts="Tab"[\s\S]*<span>Leaderboard<\/span><kbd>Tab<\/kbd>/)
@@ -64,8 +64,11 @@ test('each setting is a labelled switch that shows its state',()=>{
     }
   }
   const pick = name => SETTINGS.find(s=>s.do === name)
-  assert.equal(pick('toggleNight').show({night:true}).value,'Dusk')
-  assert.equal(pick('toggleNight').show({night:false}).value,'Sunset')
+  assert.equal(pick('cycleSky').show({sky:'cycle'}).value,'Cycle')
+  assert.equal(pick('cycleSky').show({sky:'night'}).value,'Night')
+  assert.equal(pick('cycleWeather').show({weather:'storm'}).value,'Storm')
+  assert.equal(pick('cycleTraffic').show({traffic:'low'}).value,'Low')
+  assert.equal(pick('cycleStyle').show({style:'real'}).value,'Real')
   assert.deepEqual(['auto','high','low'].map(quality=>pick('quality').show({quality}).value),['Auto','High','Low'])
   assert(!('on' in pick('quality').show({quality:'auto'})),'Graphics is a choice, not a switch')
   assert.match(setting(pick('quality'),{quality:'low'}),/aria-label="Graphics: Low"/)
@@ -110,11 +113,11 @@ test('each setting shows only to the players it is for, where the device can do 
   assert.equal(SETTINGS.at(-1).do,'toggleMusic')
   // What each player is offered with everything the device can do.
   const shown = (mode, device) => SETTINGS.filter(s=>offered(s,mode,device)).map(s=>s.name)
-  assert.deepEqual(shown('touch',everything),['Sound','Sky','Graphics','Auto cam','Vibrate','Radio'])
-  assert.deepEqual(shown('touch',{pulse:false, fullscreen:true}),['Sound','Sky','Graphics','Auto cam','Radio'])
-  assert.deepEqual(shown('keys',{...everything, rumble:true}),['Sound','Sky','Graphics','Auto cam','Fullscreen','Radio'])
-  assert.deepEqual(shown('controller',{...everything, rumble:true}),['Sound','Sky','Graphics','Auto cam','Vibrate','Fullscreen','Radio'])
-  assert.deepEqual(shown('controller',{...everything, rumble:false}),['Sound','Sky','Graphics','Auto cam','Fullscreen','Radio'])
+  assert.deepEqual(shown('touch',everything),['Sound','Sky','Weather','Health','Graphics','Auto cam','View','Vibrate','Traffic','People','Style','Hood','Dev mode','Radio'])
+  assert.deepEqual(shown('touch',{pulse:false, fullscreen:true}),['Sound','Sky','Weather','Health','Graphics','Auto cam','View','Traffic','People','Style','Hood','Dev mode','Radio'])
+  assert.deepEqual(shown('keys',{...everything, rumble:true}),['Sound','Sky','Weather','Health','Graphics','Auto cam','View','Fullscreen','Traffic','People','Style','Hood','Dev mode','Radio'])
+  assert.deepEqual(shown('controller',{...everything, rumble:true}),['Sound','Sky','Weather','Health','Graphics','Auto cam','View','Vibrate','Fullscreen','Traffic','People','Style','Hood','Dev mode','Radio'])
+  assert.deepEqual(shown('controller',{...everything, rumble:false}),['Sound','Sky','Weather','Health','Graphics','Auto cam','View','Fullscreen','Traffic','People','Style','Hood','Dev mode','Radio'])
   // The card starts as the first player sees it.
   const hidden = (card, name) => new RegExp('data-do="'+name+'"[^>]* hidden>').test(card)
   const keys = markup({state:{}, device:everything, mode:'keys'})
@@ -141,14 +144,22 @@ test('the tiles are three to a row, each its mark over its name, five sharing th
   assert.match(css,/^\.ink-controls \.actions span \{max-width:100%;overflow:hidden;text-overflow:ellipsis;/m)
 })
 
-test('the settings are round: a disc as wide as it is tall, at least 44 pixels',()=>{
-  const disc = css.match(/\.ink-controls \.settings svg \{([^}]+)\}/)[1]
-  const size = name => Number(disc.match(new RegExp('(?:^|;|\\s)'+name+':(\\d+)px'))?.[1])
-  assert.equal(size('width'),size('height'))
-  assert(size('width') >= 44)
-  assert.match(disc,/border-radius:50%/)
-  // Nothing narrower or shorter overrides it at any size.
-  assert.equal([...css.matchAll(/\.settings[^{]*svg \{[^}]*(?:width|height):/g)].length,1)
+test('the redesigned settings are readable cards with large targets and a Dev mode switch',()=>{
+  assert.match(html,/class="pause-eyebrow">Swingverse/)
+  assert.match(html,/class="pause-section"><span>Play/)
+  assert.match(html,/class="pause-section settings-head"><span>Settings/)
+  const dev = SETTINGS.find(s=>s.do==='toggleDevMode')
+  assert.deepEqual(dev.show({devMode:false}),{on:false,value:'Off',icon:'code'})
+  assert.deepEqual(dev.show({devMode:true}),{on:true,value:'On',icon:'code'})
+  assert.match(setting(dev,{devMode:true}),/aria-pressed="true" aria-label="Dev mode, show test suit variants A to Q, freeze capture and expressive lenses"/)
+  assert.match(css,/dialog>article:first-child \.settings \{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/)
+  assert.match(css,/dialog>article:first-child \.settings button \{[^}]*min-height:54px/)
+  assert.match(css,/\[data-do="toggleDevMode"\]\[aria-pressed="true"\]/)
+  const freeze = SETTINGS.find(s=>s.do==='copyFreezeReport')
+  assert.equal(offered(freeze,'keys',everything,{devMode:false}),false,'freeze log hidden with Dev mode off')
+  assert.equal(offered(freeze,'keys',everything,{devMode:true}),true,'freeze log shown only in Dev mode')
+  assert.match(markup({state:{devMode:false}}),/data-do="copyFreezeReport"[^>]* hidden>/)
+  assert.doesNotMatch(markup({state:{devMode:true}}),/data-do="copyFreezeReport"[^>]* hidden>/)
 })
 
 test('the main page lists no controls: the Controls page has them',()=>{
@@ -237,7 +248,7 @@ test('every page of the menu stands in the middle of the height: at the right ed
   // Held sideways, wide: the stub beside the page, its holes down its edge.
   const wide = css.slice(css.indexOf('@media (min-width:520px) and (min-aspect-ratio:1/1) {'))
   const block = wide.slice(0,wide.indexOf('\n}\n'))
-  assert.match(block,/dialog>article:first-child \{grid-template-columns:minmax\(0,1fr\) 284px\}/)
+  assert.match(block,/dialog>article:first-child \{grid-template-columns:minmax\(0,1fr\) 232px\}/)
   assert.match(block,/>\.stub::before \{inset:0 auto 0 -1px;/)
   const raceWide = race.slice(race.indexOf('@media (min-width:520px) and (min-aspect-ratio:1/1) {'))
   assert.match(raceWide.slice(0,raceWide.indexOf('\n}\n')),/\.ink-controls \.race>\.stub \{flex:0 0 284px;/)

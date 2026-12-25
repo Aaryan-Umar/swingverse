@@ -127,7 +127,7 @@ test('renderbuffers count their samples, and a size that cannot be told is count
   assert.equal(read().renderbuffers,100*50*8*4+100*50*2)
   gl.deleteRenderbuffer(colour)
   assert.equal(read().renderbuffers,100*50*2)
-  // Off the table, from a picture, compressed or copied.
+  // Off the table, from a picture or copied; compressed counts by data length.
   gl.renderbufferStorage(RENDERBUFFER,0x88F0,100,50)
   gl.bindTexture(FLAT,texture)
   gl.texStorage2D(FLAT,1,0x8051,64,64)
@@ -138,7 +138,7 @@ test('renderbuffers count their samples, and a size that cannot be told is count
   gl.compressedTexImage3D(LAYERS,0,0x93B0,64,64,2,0,new Uint8Array(8192))
   gl.copyTexImage2D(FLAT,0,RGBA8,0,0,64,64,0)
   const now=read()
-  assert.deepEqual([now.unknown,now.textures,now.renderbuffers],[8,0,100*50*2])
+  assert.deepEqual([now.unknown,now.textures,now.renderbuffers],[6,4096,100*50*2])
   assert.equal(now.total,now.buffers+now.textures+now.renderbuffers)
   for(const name of ['texStorage2D','texImage2D','texImage3D','compressedTexImage2D','compressedTexImage3D','copyTexImage2D'])
     assert(gl.reached[name].length>0,name+' still reached the context')
@@ -150,7 +150,7 @@ test('renderbuffers count their samples, and a size that cannot be told is count
     gl.texStorage2D(FLAT,1,format,1,1)
     assert.equal(read().textures-before,size,format.toString(16))
   }
-  assert.equal(read().unknown,8)
+  assert.equal(read().unknown,6)
 })
 
 test('only the calls that make and delete are wrapped, once a context, and a lost one holds nothing',()=>{

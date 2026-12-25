@@ -73,9 +73,10 @@ export function cycles(ctx){
   const frustum=new Frustum(),matrix=new Matrix4(),sphere=new Sphere(),imprint=new Sphere()
   sphere.radius=1.55
   imprint.radius=5.8
-  const seen=[]
+  const seen=[],drawn=[]
   ctx.tick((t,dt,camera,player)=>{
     let size=0,draw=0,changed=false
+    drawn.length=0
     const z=camera.position.z
     if(Math.abs(z+132)<far+4||Math.abs(z-405)<far+6||borough&&Math.abs(z-849)<far+6){
       frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
@@ -100,12 +101,17 @@ export function cycles(ctx){
         const indices=spans[a.id][dist<near*near?1:0]
         if(indices!==seen[draw])changed=true
         seen[draw++]=indices
+        drawn.push(a.id)
       }
     }
     shade.finish()
     seen.length=draw
     mesh.visible=draw>0
     if(!draw)return
+    // Only drawn riders' pose rows changed; the full sheet is every
+    // rider in the city. Send those rows only.
+    texture.clearUpdateRanges()
+    for(const id of drawn)texture.addUpdateRange(id*texels*4,texels*4)
     texture.needsUpdate=true
     for(const indices of seen){
       if(changed)index.array.set(indices,size)

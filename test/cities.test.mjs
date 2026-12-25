@@ -15,10 +15,10 @@ const loop=await import('../src/game/routes/course.js')
 const {race}=await import('../worker/race.js')
 const {database}=await import('./d1.mjs')
 
-test('cities: Manhattan for a new player, the last city after, and never the address',()=>{
+test('cities: Sunset City for a new player, the last city after, and never the address',()=>{
   stored.clear()
-  assert.equal(map.chosenMap(''),'manhattan')
-  assert.equal(map.chosenMap('?map=sunset'),'manhattan')
+  assert.equal(map.chosenMap(''),'sunset')
+  assert.equal(map.chosenMap('?map=manhattan'),'sunset')
   map.remember('sunset')
   assert.equal(stored.get('swing-map'),'sunset')
   assert.equal(map.chosenMap(''),'sunset')
@@ -26,6 +26,9 @@ test('cities: Manhattan for a new player, the last city after, and never the add
   assert.equal(map.chosenMap('?proof&map=manhattan'),'sunset')
   // An unknown stored value is not a city.
   stored.set('swing-map','brooklyn')
+  assert.equal(map.chosenMap(''),'sunset')
+  // A saved Manhattan choice is still respected.
+  stored.set('swing-map','manhattan')
   assert.equal(map.chosenMap(''),'manhattan')
 })
 
@@ -39,14 +42,14 @@ test('cities: an invite to a room brings its city, and leaves the address with a
   stored.clear()
 })
 
-test('cities: a browser that keeps nothing gets Manhattan',()=>{
+test('cities: a browser that keeps nothing gets Sunset City',()=>{
   const kept=globalThis.localStorage
   try{
     globalThis.localStorage={getItem(){throw new Error('blocked')},setItem(){throw new Error('blocked')}}
-    assert.equal(map.chosenMap(''),'manhattan')
+    assert.equal(map.chosenMap(''),'sunset')
     assert.doesNotThrow(()=>map.remember('sunset'))
     delete globalThis.localStorage
-    assert.equal(map.chosenMap(''),'manhattan')
+    assert.equal(map.chosenMap(''),'sunset')
   }finally{globalThis.localStorage=kept}
 })
 
@@ -55,7 +58,7 @@ test('cities: only a capture build picks a city from the address',()=>{
   globalThis.__CAPTURE__=true
   try{
     assert.equal(map.chosenMap('?map=sunset'),'sunset')
-    assert.equal(map.chosenMap('?map=nowhere'),'manhattan')
+    assert.equal(map.chosenMap('?map=nowhere'),'sunset')
     // A capture page keeps the city its tools were made for.
     assert.equal(map.chosenMap('?proof'),'sunset')
     assert.equal(map.chosenMap('?proof&map=manhattan'),'manhattan')

@@ -1,4 +1,4 @@
-uniform mat4 world;
+// Spliced into finish.frag, which declares world/invProj/film/actorMask.
 uniform sampler2D rain,strokeSheet;
 uniform float time;
 uniform bool rainy;
@@ -76,6 +76,18 @@ vec3 wetPaper(vec3 color,vec2 p,float z){
     }
   }
   ray.y+=.086*ripple;
+  // Live rain rings on the standing water, expanding and fading in
+  // world-space cells; only while it is actually raining here.
+  float rainRing=0.;
+  if(rainy){
+    vec2 cellP=site*1.9;
+    vec2 cell=floor(cellP);
+    float h=hash(cell);
+    float phase=fract(time*(.6+.55*h)+h*11.);
+    float ring=1.-smoothstep(.015,.085,abs(length(fract(cellP)-.5)-phase*.44));
+    rainRing=ring*(1.-phase);
+    ray.xz+=(fract(cellP)-.5)*rainRing*.05;
+  }
   ray.y+=(comb.b-.5)*.041+(bristle.r-.5)*.026;
   ray.x+=(comb.r-.5)*.011;
   float grazing=1.-max(.018,-dot(normalize(q),up));
@@ -85,6 +97,6 @@ vec3 wetPaper(vec3 color,vec2 p,float z){
   vec3 sampleColor=poolRay(q,ray,fallback,bristle.r);
   float edge=smoothstep(.445,.65,wet.r)*(1.-smoothstep(.65,.811,wet.r));
   float weight=deposit*(.167+.409*grazing)*(1.-smoothstep(19.,35.,z));
-  vec3 glint=sampleColor*vec3(.94,1.003,1.088)+.048*edge+.187*ripple;
+  vec3 glint=sampleColor*vec3(.94,1.003,1.088)+.048*edge+.187*ripple+.14*rainRing;
   return mix(color,glint,weight);
 }

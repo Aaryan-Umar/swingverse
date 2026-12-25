@@ -9,8 +9,16 @@ vec3 air(vec3 rgb, vec3 worldPoint){
   vec2 azB = rayB.xz*inversesqrt(dot(rayB.xz,rayB.xz)+.00001);
   float westB = dot(azB,normalize(sun.xz))*smoothstep(.025,.682,length(rayB.xz));
   float forwardB = clamp(westB*.5+.5,0.,1.);
-  float sunsetB = pow(forwardB,4.);
-  float haloB = pow(max(0.,dot(rayB,normalize(vec3(sun.x,.115,sun.z)))),9.);
+  // The rose haze is a sunset effect: keyed to azimuth alone it kept
+  // painting a pink wall toward the sun's compass point at noon
+  // (Comic daytime especially). duskB is 1 at sunset, 0 by
+  // mid-morning/midnight; a quarter of the warmth stays by day, and
+  // the halo climbs with the true sun instead of sitting at y=.115.
+  // sun.y is the elevation (day.x in wash/sky); this chunk is also
+  // pasted into shaders that declare sun/night but not day.
+  float duskB = 1.-smoothstep(.02,.42,abs(sun.y+.03));
+  float sunsetB = pow(forwardB,4.)*mix(.25,1.,duskB);
+  float haloB = pow(max(0.,dot(rayB,normalize(mix(vec3(sun.x,.115,sun.z),sun,smoothstep(.06,.50,sun.y))))),9.);
   float roofB = smoothstep(-21.,34.,min(worldPoint.y,(worldPoint.y+cameraPosition.y)*.5));
   float lowerB = 1.-smoothstep(-25.,5.,worldPoint.y);
   // A vertical drop through a canyon sees a thinner column of dusty

@@ -36,14 +36,71 @@ input,textarea,[contenteditable]:not([contenteditable="false"]){
 }
 #scene{position:fixed;inset:0;display:block;width:100%;height:100%}
 #dawn{
-  position:fixed;inset:0;z-index:6;
-  display:grid;place-content:center;justify-items:center;
-  background:#18152f;
+  position:fixed;inset:0;z-index:30;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:2vh 0;box-sizing:border-box;
   font:500 16px/1.45 Barlow,sans-serif;
-  transition:opacity .56s,visibility .56s;
 }
+/* The mask close-up background fades on its own layer, so the drawn
+   lenses can stay opaque while the real face appears behind them.
+   will-change from the start: the layer is rastered during loading,
+   so the reveal itself promotes and repaints nothing. */
+#dawn::before{
+  content:"";position:absolute;inset:0;z-index:-1;
+  background:radial-gradient(ellipse 90% 75% at 50% 40%,#6b1220 0%,#3d0812 52%,#160309 100%);
+  will-change:opacity;
+  /* Clears before the drawn lenses start fading, so they sit
+     opaque on the real face first. */
+  transition:opacity .7s ease;
+}
+#dawn.eyes-out::before{opacity:0}
 #dawn[hidden]{display:none}
-#dawn.ready{visibility:hidden;opacity:0;pointer-events:none}
+/* Eyes Open, the one transition: the drawn lenses blink while the
+   city loads, hold open while it buffers, then fade by opacity
+   alone onto the character's real lenses, which the camera has
+   placed exactly behind them (.eyes-out). They never transform:
+   the element keeps the viewBox's exact aspect, so the drawn pair
+   has the real pair's true shape from the first frame, and its
+   size is the size the camera solve aligns to. No drop-shadow
+   filter (the glow is drawn inside the SVG): a filter would
+   repaint the whole pair on every opacity step of the fade.
+   Health bar waits under it. */
+#dawn-eyes{
+  height:min(36vh,300px,77.7vw);width:auto;aspect-ratio:150/124;flex:none;
+  will-change:opacity;
+  /* No CSS transition: main.js drives opacity every frame. */
+}
+#dawn-eyes .lens{
+  transform-box:fill-box;transform-origin:50% 50%;
+  animation:dawn-blink 3.6s ease-in-out infinite;
+  transition:transform .25s ease;
+}
+/* One single blink, evenly spaced: no double-blink, no half-blink. */
+@keyframes dawn-blink{
+  0%,86%,100%{transform:scaleY(1)}
+  92%{transform:scaleY(.05)}
+}
+/* Buffering: the blink stops and the lenses settle fully open
+   behind the still-opaque screen, so at the reveal nothing about
+   them changes but opacity. */
+#dawn.eyes-held .lens{animation:none;transform:scaleY(1)}
+#dawn.eyes-out .lens{animation:none}
+#dawn.error #dawn-eyes .lens{animation:none;transform:scaleY(.3)}
+#dawn.eyes-out{pointer-events:none}
+/* The words fade on layers promoted during loading, not at the
+   reveal, so the first animation frame paints nothing new. */
+#dawn :is(#dawn-title,#dawn-progress,#dawn-percent,#dawn-stage,#dawn-by,#dawn-made,#dawn-message){
+  will-change:opacity;
+}
+#dawn.eyes-out :is(#dawn-title,#dawn-progress,#dawn-percent,#dawn-stage,#dawn-by,#dawn-made,#dawn-message){
+  opacity:0;transition:opacity .45s ease;
+}
+#dawn.done{visibility:hidden;opacity:0;pointer-events:none}
+body:has(#dawn:not(.done,[hidden])) :is(.ink-controls,#made-with){visibility:hidden}
+@media(prefers-reduced-motion:reduce){
+  #dawn-eyes .lens{animation:none}
+  #dawn::before,#dawn-eyes{transition-duration:.2s;transition-delay:0s}
+}
 #dawn-progress{display:block;width:clamp(190px,24vw,325px)}
 #dawn-progress .progress{transform-origin:23px 82px;transform:scaleX(var(--fraction,.01));transition:transform .26s ease-out}
 #dawn-progress .sun{animation:sunrise 4.2s ease-out backwards}
@@ -94,12 +151,15 @@ input,textarea,[contenteditable]:not([contenteditable="false"]){
 @media(hover:hover){#made-with.folded:is(:hover,:focus-visible){padding:6px 13px 6px 9px}#made-with.folded:is(:hover,:focus-visible) span{max-width:11em;margin-left:7px;opacity:1}}
 #made-with:focus-visible{outline:2px solid #ef6161;outline-offset:3px}
 @media(hover:hover){#made-with:hover{background:rgba(22,19,40,.92)}}
-/* On the loading screen it sits under the percentage instead. */
-#dawn-made{margin-top:1.1em;font:italic 800 17px/1 'Barlow Condensed',sans-serif;letter-spacing:.02em;text-transform:uppercase;color:#fff3dc;opacity:.85}
+/* On the loading screen the credits sit under the percentage instead:
+   who made this version, then the RenderBoy link under it. */
+#dawn-by{margin-top:1.1em;font:italic 800 17px/1 'Barlow Condensed',sans-serif;letter-spacing:.02em;text-transform:uppercase;color:#fff3dc;opacity:.85}
+#dawn-by b{color:#ffbd75;font-weight:inherit}
+#dawn-made{margin-top:.35em;font:italic 800 17px/1 'Barlow Condensed',sans-serif;letter-spacing:.02em;text-transform:uppercase;color:#fff3dc;opacity:.85}
 #dawn-made b{color:#ffbd75}
 #dawn-made:is(:hover,:focus-visible){opacity:1}
-#dawn:not([data-type]) #dawn-made{visibility:hidden}
-#dawn[data-type="plain"] #dawn-made{font-family:'Arial Narrow',sans-serif;font-stretch:condensed}
+#dawn:not([data-type]) :is(#dawn-by,#dawn-made){visibility:hidden}
+#dawn[data-type="plain"] :is(#dawn-by,#dawn-made){font-family:'Arial Narrow',sans-serif;font-stretch:condensed}
 #dawn:not(.ready,[hidden])~#made-with{visibility:hidden}
 body:has(.ink-controls.touch):has(#dawn:is(.ready,[hidden])) #made-with{display:none}
 body:has(>#open-full) #made-with{display:none}

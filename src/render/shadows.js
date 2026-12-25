@@ -15,11 +15,16 @@ uniform float solar_skew;
 
 float solar_pcf(highp sampler2DShadow depthMap, vec3 p, float radius) {
   if (solar_low) return texture(depthMap,p);
+  // Same four taps as before (no extra cost at any quality tier), but on a
+  // grid rotated ~26.6 degrees: an axis-aligned 2x2 box aliases along
+  // diagonal shadow edges, the rotated kernel is near-isotropic and reads
+  // noticeably smoother on eaves and street furniture.
   vec2 r=vec2(radius)/vec2(textureSize(depthMap,0));
-  return .25*(texture(depthMap,p+vec3( r.x, r.y,0.))+
-              texture(depthMap,p+vec3(-r.x, r.y,0.))+
-              texture(depthMap,p+vec3( r.x,-r.y,0.))+
-              texture(depthMap,p+vec3(-r.x,-r.y,0.)));
+  vec2 a=vec2(.8944,.4472)*r, b=vec2(-.4472,.8944)*r;
+  return .25*(texture(depthMap,p+vec3( a,0.))+
+              texture(depthMap,p+vec3(-a,0.))+
+              texture(depthMap,p+vec3( b,0.))+
+              texture(depthMap,p+vec3(-b,0.)));
 }
 
 vec3 solar_project(vec3 q, vec3 offset, vec4 eye, vec3 scale) {
@@ -78,19 +83,19 @@ float sunlit(vec3 wp, vec3 worldNormal, out float sky) {
   vec3 p=solar_project(q,offset,solar_roofsEye,solar_roofsScale);
   float edge=solar_edge(p);
   float value=1.;
-  if (edge<1. && p.z>0. && p.z<1.) value=solar_pcf(solar_roofs,p,.39);
+  if (edge<1. && p.z>0. && p.z<1.) value=solar_pcf(solar_roofs,p,.5);
   if (edge>0. && solar_expanded) {
     p=solar_project(q,offset,solar_coreEye,solar_coreScale);
     float fringe=solar_edge(p);
     if (fringe<1. && p.z>0. && p.z<1.)
-      value=mix(value,solar_pcf(solar_core,p,.33),edge);
+      value=mix(value,solar_pcf(solar_core,p,.42),edge);
     edge*=fringe;
   }
   if (edge>0.) {
     p=solar_project(q,offset,solar_cityEye,solar_cityScale);
     float outer=solar_edge(p);
     if (outer<1. && p.z>0. && p.z<1.)
-      value=mix(value,mix(solar_pcf(solar_city,p,.33),1.,outer),edge);
+      value=mix(value,mix(solar_pcf(solar_city,p,.42),1.,outer),edge);
   }
   sky=value;
   if (solar_active>1) {
@@ -130,7 +135,14 @@ function makeMap(ctx, name, nx, ny, type=T.UnsignedIntType) {
   function frame(width,height,depth,rows) {
     // World extensions are selected after materials receive their uniform
     // references. Set the final size before the first GPU allocation.
-    const h=rows ? Math.floor(rows*factor) : ny
+    // Without an explicit row count, fit the rows to the frame's aspect:
+    // the roofs map held 2816 rows for a 112x60 m frame (2.1 cm texels
+    // against 2.7 across) and the core 3072 for 960x672. Isotropic texels
+    // keep the same PCF footprint in both axes for ~12 MB less depth.
+    // Explicit rows (the city map's extra vertical samples) and frames
+    // taller than the map keep their size.
+    const fit=Math.min(ny,Math.round(nx*height/width))
+    const h=rows ? Math.floor(rows*factor) : fit
     if (target.height!==h) {
       target.setSize(nx,h)
       depthTexture.dispose()
@@ -264,7 +276,7 @@ export function makeShadows(ctx) {
   // smaller than a city texel. Keep 24-bit depth for foreground contacts.
   const core=makeMap(ctx,'solar_core',4096,3072,T.UnsignedShortType)
   const city=makeMap(ctx,'solar_city',4096,1536,T.UnsignedShortType)
-  const roofs=makeMap(ctx,'solar_roofs',4096,2816)
+  const roofs=makeMap(ctx,'solar_roofs',4096,2816,T.UnsignedShortType) // 16-bit like core/city: step << texel
   const actor=makeMap(ctx,'solar_actor',1024,1024)
   actor.frame(3.2,3.2,2560)
   u.solar_active={value:0}

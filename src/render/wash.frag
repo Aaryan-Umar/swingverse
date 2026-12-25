@@ -1,6 +1,7 @@
 uniform float time, wind, paint, night, coverage, cutoff;
 uniform vec3 sun;
-uniform vec4 tone, grade;
+uniform vec4 tone, grade, weather, storm, day;
+uniform float real;
 uniform sampler2D strokeSheet;
 #ifdef MEMBRANE
 uniform sampler2D feltWeather;
@@ -57,6 +58,9 @@ vec3 halftone(vec2 q,vec2 w,float dist){
 float gray(vec3 c){return dot(c,vec3(.265,.61,.125));}
 
 void main(){
+  // Real lighting must not flatten if the global paint amount is lowered
+  // to shed comic effects elsewhere; comic (real=0) is unchanged.
+  float P=mix(paint,.92,real);
   vec3 p = vPoint;
   vec3 N = normalize(vForm);
   if(!gl_FrontFacing)N=-N;
@@ -115,44 +119,56 @@ void main(){
 #endif
   float strength=mix(1.,.45,glass);
   float silk= k==10 ? .52:0.;
-  base*=1.+strength*((w.r-.5)*.88+wash*paint);
+  base*=1.+strength*((w.r-.5)*.88+wash*P);
   base+=strength*(w.g-.5)*vec3(.135,.016,-.10)*(.38+.62*base);
   float subtle=1.-smoothstep(.35,1.,glow);
   float sunDot=dot(n,sun);
   float face=dot(N,sun);
   float openSky = clamp(n.y*.51+.49,0.,1.);
   float above = smoothstep(-19.,7.,p.y);
-  float pen = (b.a-.5)*.11*paint;
+  float pen = (b.a-.5)*.11*P;
   float solid=smoothstep(-.03,.12,face+pen);
   float peak=max(0.,dot(eye,sun));
   float shadow=1.;
   if(subtle>.001&&night<.999)shadow=sunlit(p,N);
-  float bright=(1.-night)*shadow;
+  // Overcast/rain: cast shadows wash out instead of staying hard-edged,
+  // and direct sun dims under a cloud deck instead of shining through
+  // a storm at full strength (gentler in Comic, full in Real).
+  shadow=mix(shadow,.72+.28*shadow,clamp(storm.y*.65+weather.x*.35,0.,1.));
+  float bright=(1.-night)*shadow*(1.-.40*storm.y*(.35+.65*real));
   float edge=1.-clamp(dot(eye,n),0.,1.);
   float rim=edge*edge;
   float facing=max(0.,sunDot);
-  float exposure=mix(facing,solid*(.42+.65*facing),paint);
+  float exposure=mix(facing,solid*(.42+.65*facing),P);
   exposure+=silk*.78*smoothstep(.05,.5,-sunDot);
   float brightness=bright*exposure;
   // Blue skylight, red brick bounce, the reflected blue of the street.
   vec3 irradiance=mix(vec3(.478,.343,.452),vec3(.54,.713,.876),openSky);
   irradiance=mix(irradiance,vec3(.212,.246,.505)+vec3(.086,.106,.19)*openSky,night);
+  // Comic daytime (see sky.js): the sunset ambient — violet shade,
+  // pink bounce, orange sun — is wrong under a high sun. By elevation
+  // it becomes blue skylight and a warm-white sun, so noon in Comic
+  // reads as noon; at sunset comicDay is 0 and nothing changes.
+  float comicDay=smoothstep(.06,.50,day.x)*(1.-real);
+  irradiance=mix(irradiance,
+    mix(vec3(.42,.50,.62),vec3(.52,.68,.92),openSky)*1.12,comicDay);
   irradiance*=mix(vec3(.768,.779,.897),vec3(1.),above);
   float bounced=clamp(-sunDot*.35+.38,0.,1.);
   vec3 bounce=mix(vec3(.046,.019,.042),vec3(.013,.098,.158),smoothstep(-6.,7.,p.y)*bounced);
   vec3 ambient=base*irradiance+bounce*(.48+base*.7);
-  ambient+=vec3(.064,.009,.026)*max(0.,n.x)*(.52+.48*above)*(1.-night);
-  vec3 sunColor=mix(vec3(.902,.617,.39),vec3(.917,.52,.221),paint);
+  ambient+=vec3(.064,.009,.026)*max(0.,n.x)*(.52+.48*above)*(1.-night)*(1.-comicDay);
+  vec3 sunColor=mix(vec3(.902,.617,.39),vec3(.917,.52,.221),P);
+  sunColor=mix(sunColor,vec3(1.04,.93,.78),comicDay);
   vec3 direct=brightness*(base+.067)*sunColor;
   float geometric=max(0.,dot(N,normalize(eye+sun)));
   float radial=dot(n,normalize(eye+sun));
   float specular=pow(max(0.,radial),mix(23.,90.,glass));
   float ribbon=smoothstep(.14,.37,specular+chisel*.29+b.b*.04);
   float kiss=smoothstep(.935,.995,geometric+chisel*.035);
-  float tap=spec*mix(specular,mix(ribbon*.72,specular,.52)+kiss*.18,paint);
+  float tap=spec*mix(specular,mix(ribbon*.72,specular,.52)+kiss*.18,P);
   vec3 skyglaze=vec3(.163,.277,.431)*spec*(.125+openSky+.24*night)*(.38+rim);
   float rose=pow(peak,6.);
-  vec3 solar=vec3(1.56,.767,.34)*bright*max(solid,silk*.82);
+  vec3 solar=mix(vec3(1.56,.767,.34),vec3(1.45,1.28,1.02),comicDay)*bright*max(solid,silk*.82);
   vec3 glints=solar*(1.545*tap+rim*rim*(.062+spec*.45+rose*.29));
 #if defined(CARD) && !defined(CARD_TRANSPARENT)
   if(k==8)glints*=smoothstep(.62,1.,mark.a);
@@ -256,6 +272,7 @@ void main(){
     float west=dot(az,normalize(sun.xz))*.5+.5;
     west*=west;
     vec3 low=mix(mix(vec3(.46,.47,.90),vec3(1.42,.60,.34),west),vec3(.15,.19,.46)+vec3(.34,.10,.05)*west,night);
+    low=mix(low,vec3(.52,.70,.95),comicDay*.75);
     vec3 high=mix(vec3(.20,.24,.58),vec3(.05,.07,.21),night);
     float steps=floor(atan(ray.x,ray.z)*7.+floor(p.y*.035)*1.7);
     float skyline=-.1+.2*fract(sin(steps*12.9898)*43758.5453);
@@ -290,15 +307,132 @@ void main(){
     lampPool*=1.-.8*tone.x*printed*(1.-smoothstep(r-mesh.z,r+mesh.z,mesh.x));
   }
   lit+=lampPool;
+  // Snow cover amount on this surface, shared by both styles. Thin
+  // cover is patchy (texture noise decides where it holds) and only
+  // settles on near-flat surfaces; as cover deepens it grips shallower
+  // slopes and fills in, so accumulation and melt read as a process
+  // with edges, not a flat white fade. storm.w is the accumulated
+  // cover from atmosphere.js, building/melting over minutes.
+  float snowAmt=0.;
+  if(storm.w>.01&&glass<.5){
+    float snowPatch=b.r*.5+s.g*.5;
+    float slopeThresh=mix(.92,.38,storm.w);
+    float slope=smoothstep(slopeThresh-.18,slopeThresh+.12,N.y);
+    snowAmt=storm.w*slope*smoothstep(.16,.58,storm.w+.38*(snowPatch-.5));
+    // Wind-driven rime clings a little to steep faces in a deep cover.
+    snowAmt+=storm.w*.10*smoothstep(.15,.55,abs(N.y))*(1.-slope)
+      *clamp(storm.x,0.,1.);
+    snowAmt=clamp(snowAmt,0.,1.);
+  }
+  // Realistic grade: neutral physical light, wet darkening and gloss.
+  // (Snow and lightning are applied after the wet layer, both styles.)
+  if(real>.001){
+    vec3 physBase=mix(base,vec3(gray(base)),.16);
+    vec3 skyLight=mix(vec3(.16,.19,.30),vec3(.42,.50,.62),smoothstep(-.2,.75,day.x));
+    // Real sunset was starved: at elevation 0 skyLight is ~(.19,.23,.34),
+    // roofs get no direct sun (facing~0), and the grade below multiplied
+    // by .87 — shade and rooftops went near-black. A warm dusk ambient,
+    // a stronger raking direct and a grade lift, all keyed to duskAmt
+    // (1 at sunset, 0 by mid-morning and at midnight), restore the
+    // golden-hour light without touching noon or night.
+    float duskAmt=1.-smoothstep(.02,.42,abs(day.x+.03));
+    skyLight+=vec3(.22,.12,.05)*duskAmt*(1.-storm.y*.5);
+    skyLight*=1.-.28*storm.y; // overcast sky gives less, greyer light
+    skyLight=mix(skyLight,vec3(gray(skyLight)),storm.y*.45);
+    vec3 sunLight=mix(vec3(1.05,.55,.30),vec3(1.02,.94,.84),smoothstep(0.,.65,day.x));
+    vec3 phys=physBase*(skyLight*(.35+.75*openSky)
+        +bright*facing*sunLight*(1.25+.60*duskAmt)*(1.-.40*storm.y))
+      +glints*(.65+weather.w*.9)+lampPool+fresnel*.7;
+    lit=mix(lit,phys,real*.84);
+    lit*=1.-.26*weather.w*(1.-glass)*(1.-snowAmt*.85);
+    lit*=mix(1.,.80+.40*smoothstep(-.25,.8,day.x)+.22*duskAmt,real);
+  }
+  // Wet ground and puddles on up-facing surfaces (streets and roofs in
+  // both cities, both styles). weather.w is accumulated wetness, so
+  // puddles linger after rain stops; weather.x drives live ripples.
+  if(weather.w>.01&&glass<.5){
+    float upFace=smoothstep(.45,.92,N.y);
+    float wetAmt=weather.w*(1.-glass)*(1.-snowAmt*.85);
+    lit*=1.-.20*wetAmt*(.35+.65*upFace);
+    // General wet sheen: tighter, stronger sun/lamp specular.
+    lit+=glints*wetAmt*.55+solar*specular*wetAmt*.18;
+    if(upFace>.01){
+      // Rain splash: two expanding rings per world-space cell at
+      // different phases (one ring per cell reads as a pattern), a
+      // brief crown dot at impact, ring speed and strength following
+      // rain intensity. Shared by puddles (strong) and merely wet
+      // ground (faint), near field only.
+      float splash=0.;
+      if(weather.x>.02&&dist<75.){
+        vec2 cellP=page*1.7;
+        vec2 cell=floor(cellP);
+        vec2 cellF=fract(cellP)-.5;
+        float h=fract(sin(dot(cell,vec2(12.9898,78.233)))*43758.5453);
+        float rate=(.8+1.5*weather.x)*(.7+.6*h);
+        float ph1=fract(time*rate+h*7.);
+        float ph2=fract(time*rate*.83+h*13.7+.47);
+        float ring1=1.-smoothstep(.012,.055,abs(length(cellF)-ph1*.44));
+        float ring2=1.-smoothstep(.012,.05,abs(length(cellF-vec2(.23,-.18))-ph2*.4));
+        float crown=(1.-smoothstep(0.,.09,length(cellF)))
+          *(1.-smoothstep(.05,.3,ph1));
+        splash=(ring1*(1.-ph1)+ring2*(1.-ph2)*.7+crown*.8)
+          *weather.x*(1.-smoothstep(38.,75.,dist));
+      }
+      float poolNoise=b.r*.55+s.g*.45+(w.r-.5)*.35;
+      float puddle=smoothstep(.58,.78,poolNoise+.22*weather.w)*upFace
+        *smoothstep(.08,.45,weather.w)*(1.-smoothstep(90.,260.,dist))
+        *(1.-snowAmt*.9);
+      // Splashes on wet-but-not-puddled ground: a faint brightening
+      // where drops land, so rain visibly strikes the street.
+      lit+=vec3(.55,.62,.72)*splash*.055*wetAmt*upFace*(1.-puddle);
+      if(puddle>.003){
+        vec3 refl=reflect(-eye,vec3(0.,1.,0.));
+        float grazing=pow(1.-clamp(eye.y,0.,1.),2.);
+        vec3 skyRefl=mix(vec3(.10,.14,.26),vec3(.45,.58,.74),smoothstep(-.2,.7,day.x));
+        skyRefl=mix(skyRefl,vec3(.85,.45,.24),
+          pow(max(0.,dot(normalize(vec3(refl.x,0.,refl.z)),normalize(vec3(sun.x,0.,sun.z))+.0001)),3.)
+          *(1.-smoothstep(0.,.45,abs(day.x))));
+        skyRefl=mix(skyRefl,vec3(.05,.08,.18),night*.75);
+        float sunGlint=pow(max(0.,dot(refl,sun)),240.)*bright*2.2
+          +pow(max(0.,dot(refl,sun)),24.)*bright*.35;
+        // Puddle surface also mirrors the lightning flash.
+        vec3 pool=skyRefl*(.35+.65*grazing)+sunGlint*vec3(1.,.72,.45)
+          +lampPool*1.6+splash*.17+vec3(.45,.52,.78)*storm.z*grazing;
+        lit=mix(lit,pool,clamp(puddle*(.30+.62*grazing),0.,.88));
+      }
+    }
+  }
+  // Settled snow, both styles (fuller in Real): blue in shade, warm
+  // white in sun, lit by lamps, with sparse sun sparkle up close.
+  if(snowAmt>.01){
+    float dayF=.30+.70*smoothstep(-.2,.7,day.x);
+    vec3 snowCol=mix(vec3(.52,.62,.88),vec3(.92,.93,.97),
+      clamp(bright*facing*1.6,0.,1.));
+    snowCol*=dayF*(.30+.55*openSky+.45*bright*facing);
+    snowCol+=lampPool*.55;
+    if(dist<70.&&bright>.05){
+      vec2 sparkCell=floor(page*16.);
+      float sh=fract(sin(dot(sparkCell,vec2(12.9898,78.233)))*43758.5453);
+      snowCol+=vec3(1.,.95,.88)*step(.996,sh)*specular*bright*2.4
+        *(1.-smoothstep(30.,70.,dist));
+    }
+    lit=mix(lit,snowCol,snowAmt*mix(.62,.88,real));
+  }
+  // Lightning on surfaces: sky-facing planes catch the flash, walls
+  // much less, in blue-white. Not a flat lift of the base colour.
+  if(storm.z>.003){
+    lit+=vec3(.62,.70,.95)*storm.z*(.10+.55*openSky*openSky)
+      *mix(.45,1.,real)*(.35+.65*clamp(gray(base)*1.6,0.,1.));
+  }
   vec3 raw = base*(vec3(.52,.51,.53)*(.6+.64*openSky)+bright*facing*vec3(.85,.76,.65))+.012+glints*.57;
-  lit=mix(raw,lit,paint);
+  lit=mix(raw,lit,P);
   lit*=grip;
   lit=mix(lit,base*max(1.,glow),clamp(glow,0.,1.));
   /* finish */
   // A cool shadow on the masonry picks up the same copper as the
   // high windows on the opposite side of the avenue.
   vec3 rooftops=air(max(lit,vec3(.002)),p);
-  float neighborhood=paint*smoothstep(112.,313.,cameraPosition.y)*smoothstep(286.,732.,dist);
+  float neighborhood=P*smoothstep(112.,313.,cameraPosition.y)*smoothstep(286.,732.,dist);
   // Only from high up, and far off.
   vec3 result=rooftops;
   if(neighborhood>0.){
@@ -313,6 +447,41 @@ void main(){
     float rake=smoothstep(.216,.927,dot(n,sun));
     result+=neighborhood*(1.-night)*rake*story*vec3(.125,.027,.014);
     result+=neighborhood*night*vec3(.003,.004,.014);
+  }
+  // Weather height fog, over the aerial haze: density matches
+  // fogParams().washDensity in atmosphere.js and the colour is the
+  // sky horizon colour (same palette as sky.js), so towers dissolve
+  // into the sky they stand against. Fog pools low: the layer thins
+  // with the mean height of the sight line, so rooftops poke out of
+  // it and streets sink into it. Forward scattering brightens/warms
+  // the fog looking sunward; lit windows pierce it a little.
+  if(weather.z>.06||weather.x>.03||weather.y>.03){
+    float dens=pow(clamp(weather.z,0.,1.),1.6)*.0052
+      +weather.x*.00045+weather.y*.0013;
+    float avgH=max((p.y+cameraPosition.y)*.5,0.);
+    float layer=mix(.32,1.,exp(-avgH/110.));
+    float groundPool=.6+.4*exp(-max(p.y,0.)/38.);
+    float fogF=1.-exp(-dist*dens*layer*groundPool);
+    fogF*=mix(.55,1.,real)*(1.-.35*clamp(glow,0.,1.));
+    if(fogF>.003){
+      float fDay=smoothstep(-.04,.38,day.x);
+      float fNight=1.-smoothstep(-.28,-.05,day.x);
+      vec3 fogCol=mix(vec3(.98,.52,.28),vec3(.74,.82,.90),fDay);
+      fogCol=mix(fogCol,vec3(.05,.08,.17),fNight);
+      float grey=dot(fogCol,vec3(.30,.55,.15));
+      fogCol=mix(fogCol,vec3(grey),clamp(.22*storm.y+.55*weather.z,0.,1.));
+      fogCol*=1.-.30*storm.y*(1.-.5*weather.z)*smoothstep(-.15,.3,day.x);
+      vec3 white=vec3(.30,.33,.40)+vec3(.52,.53,.52)*smoothstep(-.1,.5,day.x);
+      fogCol=mix(fogCol,white,clamp(weather.y,0.,1.)*.45);
+      vec2 viewAz=(-eye.xz)*inversesqrt(dot(eye.xz,eye.xz)+.0001);
+      vec2 sunAz=sun.xz*inversesqrt(dot(sun.xz,sun.xz)+.0001);
+      float fwd=max(0.,dot(viewAz,sunAz));
+      float duskAmt=1.-smoothstep(.02,.42,abs(day.x+.03));
+      fogCol+=vec3(.34,.16,.05)*pow(fwd,3.)*duskAmt*(1.-storm.y*.65);
+      fogCol+=vec3(.10,.11,.12)*pow(fwd,2.)*fDay*(1.-storm.y*.7);
+      fogCol=mix(fogCol,vec3(.72,.80,1.),clamp(storm.z,0.,1.)*.55);
+      result=mix(result,fogCol,clamp(fogF,0.,.96));
+    }
   }
   gl_FragColor=vec4(result,alpha);
 }

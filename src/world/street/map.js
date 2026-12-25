@@ -201,7 +201,13 @@ export function sidewalks(borough=false) {
       edges.push({
         k,j,x,z,yaw,length,face:name,dist,shelter,cafe,works,bike,station,
         outer:zone>0,borough:zone===2,trees,
-        lamps: lampOffsets(length,{shelter,cafe,station})
+        // Avenue faces keep two lamps, staggered across the avenue so
+        // no pair stands opposite (the mirrored yaws turn these into
+        // a 13 m rhythm); a cross street's face carries one, its
+        // opposite number mirrored, a 28 m rhythm between them. Two
+        // a face everywhere read as a colonnade down every street.
+        lamps: shelter || cafe || station ? lampOffsets(length,{shelter,cafe,station})
+          : name==='E' ? [-19,7] : name==='W' ? [6,-20] : [14]
       })
     }
     face('N', cx, north, Math.PI, 56)
@@ -228,6 +234,22 @@ export function sidewalks(borough=false) {
   const older = edges.length
   if (borough) for (let j=mills.north;j<=mills.south;j++) for (let k=mills.west;k<=mills.east;k++) {
     block(2,k,j,74*j-29,74*j+25)
+  }
+  // The edge columns the completed sheet carries (paving.js): the
+  // horizon avenues' outer blocks and the annex's eastern columns,
+  // whose roads had no pavement, lamps or parked cars on their outer
+  // kerbs and read as empty space. Late, like the mills, so seeded
+  // details elsewhere stay put; no buildings stand on them, they are
+  // the city's yards.
+  if (borough) {
+    for (let j=-1;j<crossings.length-2;j++) {
+      const north = crossings[j+1] + halfRoad(crossings[j+1]) + 4
+      const south = crossings[j+2] - halfRoad(crossings[j+2]) - 4
+      block(2,-12,j,north,south)
+      block(2,12,j,north,south)
+    }
+    for (let j=annex.north;j<=annex.south;j++)
+      for (const k of [-12,11,12]) block(2,k,j,74*j-29,74*j+25)
   }
   for (let i=older;i<edges.length;i++) edges[i].mills = true
   return edges

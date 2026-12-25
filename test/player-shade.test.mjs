@@ -40,3 +40,13 @@ test('a figure casts from a shadow geometry of its own, lighter only once play h
   try { failing.add(third); await failing.begin() } finally { console.warn = warn }
   assert.equal(third.userData.shadow.index,third.geometry.index)
 })
+
+test('non-indexed shell geometry does not crash shadow begin',async()=>{
+  const shades = shadows({work:() => Promise.reject(new Error('must not run'))})
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position',new T.Float32BufferAttribute([0,0,0, 1,0,0, 0,1,0],3))
+  const mesh = new T.Mesh(geometry)
+  shades.add(mesh)
+  await shades.begin()
+  assert.equal(mesh.userData.shadow.index,null)
+})

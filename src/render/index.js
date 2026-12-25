@@ -11,6 +11,8 @@ import {createQuality} from '../quality.js'
 import {perf} from '../perf.js'
 import {inPortions} from './portions.js'
 import {held} from './held.js'
+import {lightRig} from './light-rig.js'
+import {freezeStatic} from './static.js'
 
 const prop=value=>({value})
 // The renderer on a canvas. Throws when the canvas has no live context.
@@ -34,10 +36,15 @@ export function makeStage(renderer,{sky,art={},low=false,portions=false,pads=fal
     finally{buffer.setReversed(true)}
   }
   const scene=new T.Scene(),ticks=[],shapes=[]
+  // The expansion's lights exist from the first compile, dark until
+  // claimed, so no program is ever built under a different light count
+  // (render/light-rig.js).
+  const rig=lightRig(scene)
   const u={time:prop(0),night:prop(0),sun:prop(new T.Vector3(.26,.225,-.94).normalize()),
     focus:prop(4.65),wind:prop(.55),lit:prop(1),paint:prop(1),sunRay:prop(new T.Vector3()),
-    dusk:prop(0),vision:prop(0),weave:prop(swatches(sheets?.shares.weave))}
-  const ctx={canvas,renderer,scene,camera,low,portions,pads,sheets,u,art,quality,shapes,ticks,
+    dusk:prop(0),vision:prop(0),real:prop(1),weather:prop(new T.Vector4()),
+    storm:prop(new T.Vector4()),day:prop(new T.Vector4(0,0,0,1)),weave:prop(swatches(sheets?.shares.weave))}
+  const ctx={canvas,renderer,scene,camera,low,portions,pads,sheets,u,art,quality,shapes,ticks,rig,freezeStatic,
     tick(fn){ticks.push(fn)},
     // Taken out once this frame's have run: a tick may take itself out.
     untick(fn){const i=ticks.indexOf(fn);if(i>=0)ticks[i]=null},
@@ -79,6 +86,7 @@ export function makeStage(renderer,{sky,art={},low=false,portions=false,pads=fal
   ctx.cut=()=>{
     cutInk()
     style.cut()
+    print.cut()
   }
   let feet,box=0,full=0,share=1
   ctx.finish=()=>{
@@ -174,7 +182,7 @@ export function makeStage(renderer,{sky,art={},low=false,portions=false,pads=fal
     feet?.(actor)
     lightPass(shadow.update,actor)
     frame.shadow=-mark+(mark=perf.now())
-    print.expose(actor)
+    print.expose(actor,dt)
     frame.draw=perf.now()-mark
   }
   return ctx

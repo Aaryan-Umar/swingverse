@@ -2,6 +2,9 @@ uniform sampler2D film, depths, aura1, aura2, aura3, aura4;
 uniform sampler2D shafts;
 uniform sampler2D reflected;
 uniform mat4 invProj;
+uniform mat4 world;
+uniform mat4 prevViewProj;
+uniform vec2 blur; // strength 0..1, taps (quality-gated, 0 = off)
 uniform vec2 shaftPx;
 uniform vec2 stepSize;
 uniform float nearZ,farZ,focus,paint,night,vision,inkLoad;
@@ -75,6 +78,36 @@ vec3 scan(vec2 p, float z) {
   float gap=clamp(slip*paint,0.,4.4);
   vec2 offset=vec2(gap*min(1.3,1./(stepSize.y*930.)),.17*gap)*px;
   vec4 center=texture2D(film,p);
+  // First-person motion blur: reproject this pixel into last frame
+  // and gather along the screen velocity. Peripheral only -- the
+  // middle of the frame, the hands (near depth) and the figure stay
+  // clear -- and only while the lens asks (blur.x) and the quality
+  // level allows taps (blur.y). No extra pass, no extra target:
+  // at most six fetches in a shader that already runs.
+  if(blur.x>.003&&blur.y>1.5){
+    float edge=smoothstep(.1,.55,length((p-.5)*vec2(stepSize.y/stepSize.x,1.)));
+    float nearClear=smoothstep(1.1,2.6,z);
+    float amount=blur.x*edge*nearClear;
+    if(amount>.003){
+      vec4 ray=invProj*vec4(p*2.-1.,1.,1.);
+      vec3 viewPos=ray.xyz/ray.w;
+      viewPos*=z/max(.001,-viewPos.z);
+      vec4 prev=prevViewProj*world*vec4(viewPos,1.);
+      vec2 vel=(p-(prev.xy/prev.w*.5+.5))*amount;
+      float vlen=length(vel);
+      vel*=min(1.,.055/max(vlen,.0001));
+      vec3 sum=center.rgb;float weight=1.;
+      for(int i=1;i<6;i++){
+        if(float(i)>=blur.y)break;
+        float f=float(i)/(blur.y-1.)-.5;
+        vec4 tap=texture2D(film,p-vel*f);
+        // Never smear the figure's ink across the street or back.
+        float keep=step(.5,center.a)==step(.5,tap.a)?1.:.15;
+        sum+=tap.rgb*keep;weight+=keep;
+      }
+      center.rgb=sum/weight;
+    }
+  }
   // Zero is the runner, one is scenery. Light spills add only RGB so
   // their transparent margins cannot cut holes in a moving drawing.
   actorMask=clamp(1.-center.a,0.,1.);
@@ -271,7 +304,9 @@ void main(){
     work+=figure*orange*vec3(.064,.012,.0);
   }
   work=edgeActor(work,p,z);
-  work=impressionInk(work,p,q,dots,grain);
+  // The blue/red silhouette clone is a comic-print effect: extra.y is
+  // the comic amount, exactly 0 in Real style.
+  if(extra.y>.001)work=impressionInk(work,p,q,dots,grain);
   if(extra.x>.001)work=flourishes(work,p,grain);
   col=mix(col,work,paint);
   gl_FragColor=vec4(filmic(max(col,vec3(0.))),1.);

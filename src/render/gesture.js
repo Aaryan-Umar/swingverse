@@ -59,7 +59,7 @@ export function gesture(ctx,hdr,quad){
     const turn=run?smoothstep(shift,.092,.48):0
     lastTurn=run?lastTurn+(turn-lastTurn)*(1-Math.exp(-dt*38)):0
     previousView.copy(camera.quaternion)
-    uniforms.orbit.value=ctx.low?0:.55*lastTurn*(1.-smoothstep(u.vision.value,.03,.47))
+    uniforms.orbit.value=ctx.low?0:.55*lastTurn*(1.-smoothstep(u.vision.value,.03,.47))*(1-(u.real?.value??0))
     const p=ctx.actor?.root.position
     const air=a&&(a.mode==='air'||a.mode==='jump'||a.mode==='swing')
     const onImpact=a?.mode==='land'&&a.impact>9
@@ -82,11 +82,11 @@ export function gesture(ctx,hdr,quad){
     if(run)uniforms.previous.value.multiplyMatrices(cameraLast,camera.matrixWorld)
     cameraLast.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
     prev=t
-    speed.set(run?Math.min(1,.01666667/dt):0,stride,weight,a?.hand||1)
+    speed.set(run?Math.min(1,.01666667/dt):0,stride*(1-(u.real?.value??0)),weight,a?.hand||1)
     uniforms.impression.value=ink[active].texture
     slip.set(0,0,0,0)
     echoes.set(0,0,0,0)
-    if(!a||!p||ctx.low||u.paint.value<.01){
+    if(!a||!p||ctx.low||u.paint.value<.01||(u.real?.value??0)>=.5){
       history=0
       return
     }

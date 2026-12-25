@@ -2,7 +2,7 @@ import {
   V, PI, TAU, sin, cos, abs, max, min, mix, smooth, sat, signed, ribbon,
   CLOTH, rng, JACKET, HOOD, PRINT, RIB, METAL, INK,
 } from './atelier.js'
-import { dusk } from './wardrobe.js'
+import { dusk, COAT, TRIM, UNDER } from './wardrobe.js'
 
 const blue = dusk.jacket, river = 0x2a2c53, ink = 0x0c0b1a
 const red = dusk.lining, brick = 0x9f1a26, cream = 0xffe6ba, pool = 0x3cded3
@@ -128,7 +128,12 @@ function bobbin(table,side) {
 // Each pattern returns a position, skeleton weights, drape and pigment.
 // Edge tape and seam strokes can reuse the same surface and weights.
 export function tailor(table) {
-  const {put,panel,joint} = table
+  const {put,panel,joint,wear} = table
+  // The part each piece is cut as (wardrobe.js): COAT is only the shell
+  // a suit is slimmed from -- torso, sleeves, collar. Everything that
+  // makes it a jacket is TRIM and the knit beneath is UNDER; a suit
+  // removes both, a jacket recolours them as coat.
+  wear(COAT)
   const lay = ({p,w,b,c,uv},kind,colour) => put(p,w,colour??c,kind,uv,b)
 
   // Parametric ribbons, including narrow tapered brush marks. Width goes
@@ -199,6 +204,7 @@ export function tailor(table) {
   const heights = [...torso.slice(0,8).map(p=>p[0]), ...steps(950,1380,41),1397,1412,1425,1441,1455,1466,1472]
   panel(72, heights.length-1, (u,v,i,j)=>lay(body(TAU*(u<=.5?u:u-1), heights[j],0,u<=.5?1:-1),PRINT))
 
+  wear(TRIM)
   // Folded zipper tape with a raised grosgrain storm flap. The two sides
   // separate above the slider to make room for the red drawstrings.
   const front = trace(body,heights,72,0)
@@ -271,6 +277,7 @@ export function tailor(table) {
   braid(5,(u,v)=>toggle(.78*u,.14+v*.85,5),0xf34826)
   braid(2,(u,v)=>toggle(.68*u,.68+v*.13,5.6),cream)
 
+  wear(UNDER)
   // The knit beneath the jacket remains tucked in when the elastic
   // rides up on the leading hip.
   const lining = [
@@ -285,6 +292,7 @@ export function tailor(table) {
     return put(p,bodySkin(p),j===5?0x623145:ink,RIB,[u,v])
   },{closed:true})
 
+  wear(COAT)
   // Mock neck and folded band beneath the zipper.
   const collar = [
     [1230,120,112],[1300,114,143],[1380,100,127],[1432,81,100],
@@ -309,6 +317,7 @@ export function tailor(table) {
   ]
   const stations = [-92,-85,-70,-49,-30,-6,...steps(6,480,48),488,493,501,518,525,539,542,545]
   for (const side of both) {
+    wear(TRIM)
     bobbin(table,side)
     const suffix = side>0?'_l':'_r'
     const arm = 'upperarm'+suffix, fore = 'lowerarm'+suffix, wrist = 'hand'+suffix
@@ -344,7 +353,9 @@ export function tailor(table) {
       const c = tone(h>488?0x15152d:blue, light*(1+.014*fold)*(.65+.35*smooth(-1,.21,R)))
       return {p,w,c,uv:[a/TAU,h/540]}
     }
+    wear(COAT)
     panel(40,stations.length-1,(u,v,i,j)=>lay(sleeve(TAU*u-PI,stations[j]),JACKET),{closed:true,reverse:side<0})
+    wear(TRIM)
     const cut = trace(sleeve,stations,40,-PI)
     // Two sail-shaped darts point back to the shoulder. Offset piping
     // continues down the outside seam and disappears in the folds.
@@ -468,6 +479,7 @@ export function tailor(table) {
     const w=['spine_03',1,side>0?'upperarm_l':'upperarm_r',0]
     return {p,w,b:[free*22,1.1*sin(PI*u),side,slide],c,uv:[u,h]}
   }
+  wear(TRIM)
   // A raised rolled hem round the opening and two join lines on the
   // back. Keep all mark vertices under the same wind field as the fold.
   for(const side of both) {

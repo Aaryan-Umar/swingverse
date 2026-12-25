@@ -168,8 +168,14 @@ test('the roadway is the city road sheet: two-way streets read with the centre l
   assert.ok(Math.abs(length-(200-7)) < .01,'the block laid end to end: '+length)
   for (const t of tiles) assert.ok(t.from === undefined || t.to-t.from <= atlas[t.key][3]+1e-6,'never past its part')
   // The crossing's piece fills the ground between the four heads.
-  const piece = tiles.filter(t => t.poly), xs = piece.flatMap(t => t.poly.map(p => p[0])), zs = piece.flatMap(t => t.poly.map(p => p[1]))
-  assert.equal(piece.length,8,'a fan of a triangle each side of each head')
+  const piece = tiles.filter(t => t.poly && !t.apron), xs = piece.flatMap(t => t.poly.map(p => p[0])), zs = piece.flatMap(t => t.poly.map(p => p[1]))
+  assert.equal(piece.length,12,'a fan of a triangle each side of each head and its centre')
+  // The four street ends each close with a half-disc apron past the
+  // last point, kerb to kerb, not a square stop.
+  const aprons = tiles.filter(t => t.apron)
+  assert.equal(aprons.length,24,'six fan triangles an apron, four ends')
+  const ax = aprons.flatMap(t => t.poly.map(p => p[0]))
+  assert.ok(Math.min(...ax) < 800 && Math.max(...ax) > 1200,'aprons reach past the street ends')
   assert.ok(Math.abs(Math.min(...xs)-991) < .01 && Math.abs(Math.max(...xs)-1009) < .01 && Math.abs(Math.max(...zs)-7) < .01,'the piece spans both roadways')
 })
 
@@ -263,13 +269,15 @@ test('the city lamps, signals, castings and pavements stand where its rules put 
   // A 100 m face along x, its street to +z: lamps 3.45 m out, off the corners.
   const plan = {streets:[{cls:1}],edges:[{k:0,j:0,x:50,z:0,yaw:0,length:100,face:'S',street:0,outer:true,borough:true}]}
   const f = faces(plan,[0,-10,256,10]), out = {lamp:new Instances(),pool:new Instances()}
-  assert.deepEqual(f[0].lamps,[-37.5,-12.5,12.5,37.5])
+  // Avenue spacing 30 m a side, staggered half a spacing across the
+  // street and kept 8 m off the corners.
+  assert.deepEqual(f[0].lamps,[-50/3,50/3])
   let n = 0
   lampFaces(plan,f,-19.2,() => .5,out)
   const a = out.lamp.array()
   for (let o = 0; o < a.length; o += 8, n++) assert.ok(Math.abs(a[o+2]-3.45) < 1e-4,'inside the kerb')
-  assert.equal(n,4)
-  assert.equal(out.pool.count,4,'each lamp throws its pool')
+  assert.equal(n,2)
+  assert.equal(out.pool.count,2,'each lamp throws its pool')
   // Its castings, as the city's: a gully just past the kerb at each end of
   // the face, a cover in the crossing and one 21 m along each way from it.
   const {streetMetal} = await import('../src/island/road/posts.js')
