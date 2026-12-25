@@ -38,6 +38,7 @@ export function shadows({work = null} = {}) {
   })
   const lighten = mesh => {
     const s = mesh.userData.shadow, g = mesh.geometry
+    if (!g.index) return Promise.resolve() // non-indexed shell geometry
     return run(g.index.array,g.getAttribute('position').array).then(index => {
       if (!index?.length) return
       const small = g.index.array instanceof Uint16Array ? Uint16Array.from(index) : index

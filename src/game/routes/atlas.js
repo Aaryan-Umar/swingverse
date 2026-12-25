@@ -14,6 +14,8 @@ import './atlas.css'
 import { band, colours } from './minimap.js'
 import { project, unproject, matrix, fit, keep, zoom, pan, named, place, ranks, measureBar, runs, onward, squares, CELL, mapKey, goWords, howWords } from './plot.js'
 import { mapName, cityName } from '../../map.js'
+import { mapPlaces, setWaypoint } from '../../map-places.js'
+import { createProgression } from '../../progression.js'
 import { perf } from '../../perf.js'
 
 const { paper, ink, cool, ground, river, arrow, roofs } = colours
@@ -52,7 +54,7 @@ const looks = {
 // itself, once confirmed. `routes()`, the course
 // raced now, when it is not the city's own.
 export function atlas({ host, view, race, routes=()=>race, camera, motor, low=false, device=()=>'keyboard', trip=null }) {
-  let made = null, sheet, canvas, c, how, from = null, bar, roam = false, pin = null, tap = null
+  let made = null, sheet, canvas, c, how, from = null, bar, roam = false, pin = null, tap = null, padCursor = false
   let plan = null, preparing = null, v = null, limits = [1e-3,CLOSEST], box = null
   let frame = 0, size = [0,0,1], drawn = 0, list = [], ways = []
   const shown = new Map(), sides = new Map(), widths = new Map(), held = new Map()
@@ -296,10 +298,23 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
   // not be moved.
   function pick(x,y) {
     if (!roam || !v || !trip) return
-    const at = trip.aim(...unproject(v,x,y))
-    pin = at
-    bar.hidden = !at
-    if (at) bar.querySelector('[data-go="yes"]').focus({preventScroll:true})
+    // Picking a building/subway marker guides to it (HUD arrow +
+    // distance in free roam) and pins its exact spot for Go here.
+    let best = null, bestDist = 22
+    for (const place of mapPlaces()) {
+      const [px,py] = project(v,place.x,place.z)
+      const d = Math.hypot(px-x,py-y)
+      if (d < bestDist) { bestDist = d; best = place }
+    }
+    if (best) {
+      setWaypoint(best)
+      pin = trip.aim(best.x,best.z) ?? [best.x,best.z]
+    } else {
+      setWaypoint(null)
+      pin = trip.aim(...unproject(v,x,y))
+    }
+    bar.hidden = !pin
+    if (pin) bar.querySelector('[data-go="yes"]').focus({preventScroll:true})
     ask()
   }
   function drop() {
@@ -386,10 +401,21 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
     c.setTransform(k,0,0,k,0,0)
     // The race under the names, so every name reads whole.
     course()
+    places()
+    tracker()
     const fading = names(dt)
     marker()
     you()
     furniture()
+    if (padCursor) {
+      const [cx,cy] = [size[0]/2,size[1]/2]
+      c.globalAlpha = 1; c.strokeStyle = sun; c.lineWidth = 2.4
+      c.beginPath(); c.arc(cx,cy,13,0,2*Math.PI); c.stroke()
+      c.beginPath()
+      c.moveTo(cx-20,cy); c.lineTo(cx-6,cy); c.moveTo(cx+6,cy); c.lineTo(cx+20,cy)
+      c.moveTo(cx,cy-20); c.lineTo(cx,cy-6); c.moveTo(cx,cy+6); c.lineTo(cx,cy+20)
+      c.stroke()
+    }
     return fading || tracing
   }
 
@@ -581,6 +607,107 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
     c.globalAlpha = 1
   }
 
+  // Explorable buildings and subway entrances (expansion registry):
+  // amber diamonds and green M discs with names, always drawn so
+  // they are easy to travel to — pick one and confirm to go there.
+  function places() {
+    const list = mapPlaces()
+    if (!list.length) return
+    c.globalAlpha = 1
+    for (const place of list) {
+      const [x,y] = project(v,place.x,place.z)
+      if (x < -40 || y < -40 || x > size[0]+40 || y > size[1]+40) continue
+      const subway = place.kind === 'subway', exit = place.kind === 'exit', crime = place.kind === 'crime'
+      const collectible = place.kind === 'backpack' || place.kind === 'photo'
+      const s = subway||crime ? 9 : exit||collectible ? 6.5 : 8
+      c.beginPath()
+      if (subway || exit || crime || collectible) c.arc(x,y,s,0,2*Math.PI)
+      else {
+        c.moveTo(x,y-s); c.lineTo(x+s,y); c.lineTo(x,y+s); c.lineTo(x-s,y)
+        c.closePath()
+      }
+      c.fillStyle = subway ? '#2fbf71' : exit ? '#f2c230' : crime ? '#ff2a3c'
+        : place.kind === 'backpack' ? '#ffc24d'
+        : place.kind === 'photo' ? '#7fd4ff'
+        : place.kind === 'landmark' ? '#7fd4ff' : '#ffb03a'
+      c.fill()
+      c.lineWidth = 2.2
+      c.strokeStyle = ink
+      c.stroke()
+      c.textAlign = 'center'
+      c.textBaseline = 'middle'
+      if (subway || crime || collectible) {
+        c.font = "800 10px Barlow,sans-serif"
+        c.fillStyle = crime ? '#fff' : '#06281a'
+        c.fillText(crime ? '!' : place.kind === 'backpack' ? 'B'
+          : place.kind === 'photo' ? '◉' : 'M',x,y+.5)
+      }
+      // Collectibles are many: their names wait for a close zoom,
+      // where the marker is a destination rather than clutter.
+      if (!exit && (!collectible || v.s > .12)) {
+        c.font = "700 12px Barlow,sans-serif"
+        if ('letterSpacing' in c) c.letterSpacing = '0px'
+        c.lineWidth = 3.5
+        c.strokeStyle = 'rgba(20,15,40,.85)'
+        c.strokeText(place.name,x,y+s+9)
+        c.fillStyle = paper
+        c.fillText(place.name,x,y+s+9)
+      }
+    }
+    // Legend, bottom centre clear of the scale bar.
+    const label = '◆ landmark    ● subway    ● crime    ● backpack    ● photo spot — pick a marker to travel'
+    c.font = "700 12px Barlow,sans-serif"
+    const w = c.measureText(label).width+24
+    const x = size[0]/2-w/2, y = size[1]-34
+    c.beginPath()
+    c.roundRect(x,y,w,22,11)
+    c.fillStyle = 'rgba(20,15,40,.72)'
+    c.fill()
+    c.fillStyle = paper
+    c.textAlign = 'center'; c.textBaseline = 'middle'
+    c.fillText(label,size[0]/2,y+11.5)
+  }
+
+  // District crime tracker: level, next unlock, and per-district
+  // crimes stopped / backpacks / photo, read fresh from the saved
+  // progression each draw so a crime stopped since opening shows.
+  function tracker() {
+    if (size[0] < 560) return
+    let prog
+    try { prog = createProgression({city:mapName}) } catch { return }
+    const rows = prog.tracker()
+    const rowH = rows.length > 10 ? 15 : 17
+    const w = 248, h = 52+rows.length*rowH+8
+    if (h > size[1]-90) return
+    const x = 10, y = 48
+    c.globalAlpha = 1
+    c.beginPath(); c.roundRect(x,y,w,h,10)
+    c.fillStyle = 'rgba(20,15,40,.78)'; c.fill()
+    c.lineWidth = 1.4; c.strokeStyle = 'rgba(255,237,207,.35)'; c.stroke()
+    c.textAlign = 'left'; c.textBaseline = 'middle'
+    c.font = "800 14px Barlow,sans-serif"; c.fillStyle = paper
+    const p = prog.progress
+    c.fillText(`LVL ${p.level} · ${prog.title}`,x+12,y+16)
+    c.font = "600 11px Barlow,sans-serif"; c.fillStyle = '#ffd98a'
+    const next = prog.nextUnlock
+    c.fillText((p.need ? `${p.into}/${p.need} XP` : 'MAX LEVEL')+
+      (next ? ` · Next LVL ${next.level}: ${next.label}` : ''),x+12,y+34)
+    rows.forEach((row,i) => {
+      const ry = y+52+i*rowH+rowH/2
+      c.font = "700 11.5px Barlow,sans-serif"
+      c.fillStyle = row.complete ? '#7be495' : paper
+      c.fillText((row.complete ? '✓ ' : '')+row.name,x+12,ry)
+      c.textAlign = 'right'
+      c.fillStyle = '#ff8a94'
+      c.fillText(`!${row.crimes}`,x+w-92,ry)
+      c.fillStyle = '#ffc24d'
+      c.fillText(`🎒${row.backpacks}/${row.backpacksTotal}`,x+w-44,ry)
+      c.fillStyle = row.photo ? '#7be495' : '#7fd4ff'
+      c.fillText(row.photo ? '◉✓' : '◉○',x+w-12,ry)
+      c.textAlign = 'left'
+    })
+  }
+
   // The spot picked to go to: a pin of sunlight standing on it.
   function marker() {
     if (!pin) return
@@ -709,7 +836,35 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
     ask()
   }
 
-  return {open,
+  // Gamepad: D-pad/left stick pan, LB/RB and right stick zoom,
+  // A picks at the centre cursor (again to go), X clears the pin.
+  function navigate(step) {
+    if (!v || host.hidden) return
+    padCursor = true
+    const px = Math.min(size[0],size[1])*.22
+    if (step === 0) { if (pin) go(); else pick(size[0]/2,size[1]/2) }
+    else if (step === 4) drop()
+    else if (Math.abs(step) === 3) v = zoom(v,step > 0 ? 1.6 : 1/1.6,size[0]/2,size[1]/2,limits)
+    else if (Math.abs(step) === 1) v = pan(v,size[0]/2,size[1]/2,size[0]/2-step*px,size[1]/2)
+    else if (Math.abs(step) === 2) v = pan(v,size[0]/2,size[1]/2,size[0]/2,size[1]/2-Math.sign(step)*px)
+    v = keep(v,box,limits)
+    ask()
+  }
+  function padAxes(x, y, u, vAxis, dt) {
+    if (!v || host.hidden) return
+    if (Math.abs(x) > .08 || Math.abs(y) > .08) {
+      padCursor = true
+      const speed = Math.min(size[0],size[1])*1.15*dt
+      v = pan(v,size[0]/2,size[1]/2,size[0]/2-x*speed,size[1]/2-y*speed)
+    }
+    if (Math.abs(vAxis) > .08) {
+      padCursor = true
+      v = zoom(v,Math.exp(-vAxis*dt*1.8),size[0]/2,size[1]/2,limits)
+    }
+    v = keep(v,box,limits)
+    ask()
+  }
+  return {open, navigate, padAxes,
     get showing(){ return !!made && !host.hidden },
     get from(){ return from }}
 }

@@ -59,11 +59,12 @@ const columns = (len,pitch) => Math.max(1,Math.round(len/pitch))
 // wall at each window gap, as wide as the gap, so the windows and their
 // dark spandrels read as recessed strips between them; a bright metal
 // strip stands on each front corner of every pier.
-export function piers(b,ring,y0,y1,{pitch = 2.9,fill = .57,depth = .75,min = 3,lit = false,fade = 0,edge = null} = {}) {
-  edges(b,ring,(b,len) => {
+export function piers(b,ring,y0,y1,{pitch = 2.9,fill = .57,depth = .75,min = 3,lit = false,fade = 0,edge = null,skip = () => false} = {}) {
+  edges(b,ring,(b,len,k) => {
     const n = columns(len,pitch), gap = len/n*(1-fill)
     for (let i = 0; i <= n; i++) {
       const x = -len/2+i*len/n, end = i === 0 || i === n
+      if (skip(k,x)) continue
       const w = end ? gap*.6 : gap, c = x
       if (lit) {
         const ym = y0+(y1-y0)*.45
@@ -347,10 +348,10 @@ export function reveals(b,shapes,ring,street,top,{bay = 6.2,skip = () => false,m
   }
   edges(b,ring,(b,len,k) => {
     const put = frames[k]
-    const n = Math.max(1,Math.floor(len/bay))
+    const n = Math.max(1,Math.floor(len/bay)), skipped = []
     for (let i = 0; i < n; i++) {
       const x = -len/2+(i+.5)*len/n, w = len/n-1.1
-      if (skip(k,x)) continue
+      if (skip(k,x)) { skipped.push([x-len/n/2,x+len/n/2]); continue }
       // Jambs and head, their inner faces the reveal.
       for (const s of [-1,1]) {
         b.box(x+s*(w/2+.3),street+3,out/2,.6,6,out,limestone)
@@ -360,12 +361,23 @@ export function reveals(b,shapes,ring,street,top,{bay = 6.2,skip = () => false,m
       put(x,street+5.9,out/2,w+1.2,1.2,out)
       b.box(x,street+6.55,out/2+.08,w+1.4,.18,out+.16,limeShade)
     }
-    // Belt courses: over the shops and at the top of the base.
-    for (const [y,h] of [[street+6.8,.5],[top-1.6,.9]]) {
-      b.box(0,y,.35,len,h,.7,limeShade)
-      put(0,y,.35,len,h,.7)
-      b.box(0,y+h/2+.06,.42,len,.12,.84,limestone)
+    // Belt courses: over the shops, in runs that stop at the skipped
+    // bays (an entrance, the lobby's glazed front), and at the top of
+    // the base, whole.
+    const belt = (y,h,runs) => {
+      for (const [a,c] of runs) {
+        if (c-a < .3) continue
+        b.box((a+c)/2,y,.35,c-a,h,.7,limeShade)
+        put((a+c)/2,y,.35,c-a,h,.7)
+        b.box((a+c)/2,y+h/2+.06,.42,c-a,.12,.84,limestone)
+      }
     }
+    const runs = []
+    let from = -len/2
+    for (const [a,c] of skipped) { runs.push([from,a]); from = Math.max(from,c) }
+    runs.push([from,len/2])
+    belt(street+6.8,.5,runs)
+    belt(top-1.6,.9,[[-len/2,len/2]])
   },min)
 }
 

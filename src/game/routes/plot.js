@@ -146,7 +146,7 @@ export function howWords(roam,ending,kind) {
   if (!roam) return 'View only'
   const pick = ending ? 'a spot to end the run and go there' : 'a spot to go there'
   return kind === 'touch' ? 'Tap '+pick+' · drag · pinch to zoom' :
-    kind === 'gamepad' ? 'B to close' : 'Click '+pick+' · drag · scroll to zoom'
+    kind === 'gamepad' ? 'Left stick pan · right stick zoom · A pick/go · X clear pin · LB/RB zoom · B/Y close' : 'Click '+pick+' · drag · scroll to zoom'
 }
 
 // What the map's key, a click or tap on the corner map, Y on a gamepad, or

@@ -6,7 +6,8 @@
 // folded in, a sloping top and a tall spire, lit along its folds.
 import {Batch} from '../../world/batch.js'
 import {above,inside,Layer,STREET,WATER,paint,facade,rect,chamfer,prism,walls,lid,loft,drum,
-  block,column,footprint,lofted,finish,cornice,ccw,fins,bands,outline,every,done,edges} from './kit.js'
+  block,column,footprint,lofted,finish,cornice,ccw,fins,bands,outline,every,done,edges,
+  hollowPrism} from './kit.js'
 
 const terracotta = {color:0xd8b49a,kind:'ceramic'}
 const terracottaShade = {color:0xb08f7a,kind:'ceramic',ao:.85}
@@ -137,18 +138,30 @@ export const crystal6 = {
   bins:['1087268'],ids:[2069889090],center:CRYSTAL,radius:72,top:above(CTIP,...CRYSTAL),build:crystal
 }
 
-// The main library on Fifth Avenue: a long marble palace, its centre a
-// portico of three arches behind paired columns under an attic of
-// statuary, tall arched windows along the wings, a balustrade over the
-// cornice; before it the raised terrace with its steps, the two lions on
-// their plinths, fountains, flagpoles and planted urns. The park behind
-// it is not drawn here.
+// The main library on Fifth Avenue: a long marble palace, hollowed at
+// ground level behind its front where the explorable Rose Main
+// Reading Room (expansion/interiors.js) stands inside the footprint,
+// its glazed facade on the front line and its open doorway reached
+// through the centre portico's paired columns under an attic of
+// statuary, tall arched windows along the wings outside the room's
+// span, a balustrade over the cornice; before it the raised terrace
+// with its steps, the two lions on their plinths, fountains,
+// flagpoles and planted urns. The park behind it is not drawn here.
 const LIB = ccw([661.8,-40.6,661.8,-5.7,662.5,-5.7,662.5,6,661.8,6,661.8,40.8,651.7,40.8,617.8,40.7,617.8,46.9,588.4,46.9,
   588.4,40.4,543.6,40.3,543.6,-40.7,554.6,-40.7,554.6,-41.6,565,-41.6,565,-41.2,640.6,-41.1,640.6,-41.4,650.9,-41.4,
   650.9,-40.7])
+// The library ring with the reading-room cavity cut into the Fifth
+// Avenue front (portico projection included, so the colonnade stands
+// open over the vestibule): the room (centre 603,26.6, 88 wide, 27
+// deep, front wall 17.5 m over the terrace) sits in x 558.4..647.6,
+// z 12.5..40.7, its doorway at x 603.
+const LIB_NOTCH = ccw([661.8,-40.6,661.8,-5.7,662.5,-5.7,662.5,6,661.8,6,661.8,40.8,
+  647.6,40.75,647.6,12.5,558.4,12.5,558.4,40.35,543.6,40.3,543.6,-40.7,554.6,-40.7,
+  554.6,-41.6,565,-41.6,565,-41.2,640.6,-41.1,640.6,-41.4,650.9,-41.4,650.9,-40.7])
 const FRONT = 40.7, PORCH = 46.9, LX = 603, TERRACE = 1.8, CURB = 74
+const CUT = STREET+TERRACE+17.5
 const marble = {color:0xe9e1d2,kind:'stone'}, marbleShade = {color:0xc4b9a6,kind:'stone',ao:.85}
-const windowLit = {color:0xffd9a2,kind:'glass',glow:.9}, bronzeDoor = {color:0x5a4034,kind:'iron'}
+const windowLit = {color:0xffd9a2,kind:'glass',glow:.9}
 const water = {color:0x7fb4c8,kind:'glass',glow:.15}
 
 function arched(b,x,y0,w,h,z,st) {
@@ -168,10 +181,14 @@ function library() {
   // Heights inside the building, from the street to its roof; the
   // balustrade over it stays at its real 1.2 m (the registry's top).
   const at = inside(25.2,...LIBRARY), top = at(24)
-  prism(W,LIB,STREET-.4,top,{color:[.91,.88,.82],kind:'stone'},{face:facade('home',{pitch:4.6,floor:7.5,xFill:.5,yFill:.62,seed:1911,family:[6,2]})})
+  // Hollowed for the reading room below the cut; the full palace,
+  // portico projection and all, stands above it.
+  hollowPrism(W,shapes,LIB,LIB_NOTCH,STREET-.4,CUT,top,
+    {color:[.91,.88,.82],kind:'stone'},
+    {face:facade('home',{pitch:4.6,floor:7.5,xFill:.5,yFill:.62,seed:1911,family:[6,2]}),
+     colliderTop:top+1.2})
   cornice(T,LIB,top,paint(0xd9cfbe,'stone'),{out:1,h:1.6})
   lid(T,[LIB],top,paint(0x7a7280,'tar'))
-  footprint(shapes,[LIB],WATER,top+1.2)
   // The balustrade over the cornice.
   edges(b,LIB,(b,len) => {
     b.box(0,top+.15,-.1,len,.3,.5,marble)
@@ -179,21 +196,28 @@ function library() {
     for (let x = -len/2+.4; x < len/2; x += .5) b.rod([x,top+.3,-.1],[x,top+.95,-.1],.09,marble,4)
   },3)
   // Fifth Avenue front: wings of tall arched windows, the portico.
-  // The front's parts by their real heights over the terrace.
-  const y0 = at(TERRACE), up = h => at(TERRACE+h), terrace = y0-STREET
+  // The terrace stands at its real height, level with the reading
+  // room's floor and doorway; the front's other parts keep their
+  // scaled heights over it.
+  const y0 = STREET+TERRACE, up = h => at(TERRACE+h), terrace = TERRACE
   const span = (a,c) => [(up(a)+up(c))/2,up(c)-up(a)]
   for (const x of [549,556,563,570,577,584,622,629,636,643,650,657]) {
-    arched(b,x,up(3),3,up(10.5)-up(3),FRONT+.05,windowLit)
-    b.box(x+3.5,(y0+top)/2,FRONT+.35,.9,top-y0,.7,marble)
+    // Inside the room's span the glazed facade is the front: no
+    // painted window or pilaster may cross the opening below the cut.
+    if (x < 558 || x > 648)
+      arched(b,x,up(3),3,up(10.5)-up(3),FRONT+.05,windowLit)
+    const py0 = x+3.5 > 558 && x+3.5 < 648 ? CUT : y0
+    b.box(x+3.5,(py0+top)/2,FRONT+.35,.9,top-py0,.7,marble)
   }
-  for (const [i,x] of [592.5,603,613.5].entries()) {
-    arched(b,x,y0,7,up(9)-y0,PORCH+.05,{color:0x2a2230,kind:'stone',ao:.7})
-    b.box(x,(y0+up(5.2))/2,PORCH+.15,3,up(5.2)-y0,.15,i === 1 ? {color:0xffcf8a,kind:'light',glow:1.2} : bronzeDoor)
-  }
-  for (const x of [589.5,591.3,600.6,602.4,603.6,605.4,614.7,616.5].map(v => v-.1)) {
+  // The portico stands open: no arch backing or door leaf, the
+  // reading room's doorway is reached between the paired columns,
+  // which stand on the piers between the three arches (the centre
+  // arch, and the doorway behind it, left clear) and are solid.
+  for (const x of [589.4,591.2,596.9,598.7,607.3,609.1,614.8,616.6]) {
     b.rod([x,y0,PORCH+1.6],[x,up(13.5),PORCH+1.6],.55,marble,10)
     b.box(x,y0+.3,PORCH+1.6,1.6,.6,1.6,marbleShade)
     b.box(x,up(13.5)+.4,PORCH+1.6,1.5,.8,1.5,marbleShade)
+    column(shapes,x,PORCH+1.6,WATER,up(13.5),.55)
   }
   const [ey,eh] = span(14.3,16.1), [ay,ah] = span(16.1,19.9)
   b.box(LX,ey,PORCH+1.4,31,eh,2.6,marble)
@@ -208,6 +232,10 @@ function library() {
   const tz0 = PORCH+.1, tz1 = CURB-1
   b.box(LX,STREET+terrace/2,(tz0+tz1)/2,118,terrace,tz1-tz0,{color:0xcfc6b6,kind:'stone'})
   block(shapes,LX,(tz0+tz1)/2,59,(tz1-tz0)/2,WATER,y0)
+  // The portico vestibule's floor, terrace level from the columns
+  // back to the reading room's threshold.
+  b.box(LX,STREET+terrace/2,(40.2+tz0)/2,29.4,terrace,tz0-40.2,{color:0xcfc6b6,kind:'stone'})
+  block(shapes,LX,(40.2+tz0)/2,14.7,(tz0-40.2)/2,WATER,y0)
   for (const s of [-1,1]) {
     const x0 = s < 0 ? 545 : 617, x1 = s < 0 ? 589 : 661
     b.box((x0+x1)/2,y0+.5,tz1-.3,x1-x0,1,.6,marble)

@@ -40,3 +40,88 @@ export function createHud(quality,renderer,governor){
     }
   }
 }
+
+// ---- entry guidance: prompt chip, first-time toast, map legend ----
+// Pure wording, so tests can pin it: state is {kind, name, room,
+// exitDir} from the landmark interiors guide (streetDoor / inside /
+// exit / near), or null when nothing should show. exitDir is the
+// compass end the doorway is at, per building and city; without it
+// the wording stays direction-neutral.
+export function entryPrompt(state) {
+  if (!state?.kind) return null
+  const name = state.name ?? 'this landmark'
+  const room = state.room ? ` — ${state.room}` : ''
+  const away = Number.isFinite(state.dist) && state.dist > 6
+    ? ` · ${Math.round(state.dist / 5) * 5} m` : ''
+  switch (state.kind) {
+    case 'streetDoor':
+      return `Enter ${name}${room} — walk through the glowing street door${away}`
+    case 'inside':
+      return state.exitDir
+        ? `Inside ${name}${room} — leave through the glowing doorway at the ${state.exitDir} end`
+        : `Inside ${name}${room} — leave through the glowing doorway you came in by`
+    case 'exit':
+      return `Walk through the doorway to leave ${name} for the sidewalk`
+    case 'near':
+      return `${name} is explorable${room} — follow the glowing street door${away}`
+    default: return null
+  }
+}
+export const ENTRY_TOAST =
+  'Explorable landmarks: Grand Central, the NYPL Rose Reading Room and the ' +
+  'Empire State, Chrysler and Flatiron lobbies are open — walk through the ' +
+  'glowing street door at ground level to go inside, and back out the same way.'
+// DOM side. One chip reused for prompt/toast (toast wins while it
+// shows), plus a legend chip shown while the big map is open. All
+// pointer-events none; text only changes when the wording does.
+export function createEntryGuide(legendText) {
+  if (typeof document === 'undefined')
+    return {prompt() {}, toastOnce() {}, mapLegend() {}}
+  const chip = document.createElement('div')
+  chip.id = 'entry-guide'
+  chip.setAttribute('aria-hidden', 'true')
+  chip.style.cssText = 'position:fixed;left:50%;bottom:86px;transform:translateX(-50%);' +
+    'z-index:7;max-width:min(560px,92vw);padding:9px 16px;border-radius:99px;' +
+    'background:rgba(16,14,28,.82);border:1px solid rgba(255,196,86,.75);' +
+    'color:#fff3d6;font:700 14px/1.35 system-ui,sans-serif;text-align:center;' +
+    'pointer-events:none;display:none'
+  const legend = document.createElement('div')
+  legend.id = 'entry-map-legend'
+  legend.setAttribute('aria-hidden', 'true')
+  legend.textContent = legendText ?? ''
+  legend.style.cssText = 'position:fixed;left:50%;top:70px;transform:translateX(-50%);' +
+    'z-index:60;max-width:min(720px,94vw);padding:8px 14px;border-radius:14px;' +
+    'background:rgba(20,15,40,.88);border:1px solid rgba(255,196,86,.7);' +
+    'color:#fff3d6;font:700 13px/1.4 system-ui,sans-serif;text-align:center;' +
+    'pointer-events:none;display:none'
+  document.body.append(chip, legend)
+  let shown = '', toastUntil = 0, toastSeen = false
+  const paint = text => {
+    if (text === shown) return
+    shown = text
+    chip.textContent = text
+    chip.style.display = text ? '' : 'none'
+  }
+  return {
+    prompt(state, now = performance.now()) {
+      if (now < toastUntil) return
+      paint(entryPrompt(state) ?? '')
+    },
+    // First approach to any explorable building, once per browser.
+    toastOnce(now = performance.now()) {
+      if (toastSeen) return false
+      toastSeen = true
+      try {
+        if (localStorage.getItem(TOAST_KEY)) return false
+        localStorage.setItem(TOAST_KEY, '1')
+      } catch { /* private mode: still show it this session */ }
+      toastUntil = now + 9000
+      paint(ENTRY_TOAST)
+      return true
+    },
+    mapLegend(open) {
+      const display = open && legendText ? '' : 'none'
+      if (legend.style.display !== display) legend.style.display = display
+    }
+  }
+}

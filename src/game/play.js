@@ -1,4 +1,5 @@
 import {makePlayer} from '../player/index.js'
+import {clone as cloneRig} from 'three/addons/utils/SkeletonUtils.js'
 import {away} from '../player/cut.js'
 import {onSigns} from '../player/signs.js'
 import {createMotor} from './motor.js'
@@ -10,13 +11,41 @@ import {canyon} from '../render/canyon.js'
 
 export const beat=1/60
 
+// The expansion (helicopters, subway, interiors, street life: most of a
+// megabyte of code and baked NPC data) is its own chunk, asked for as
+// the page starts so it downloads and parses beside the scene and the
+// city build instead of inside the first chunk the loading eyes wait
+// on. play() awaits the same promise, so nothing about when the
+// systems are built changes.
+let expansionModule=null
+export function preloadExpansion(){
+  if (!expansionModule) {
+    expansionModule = import('../expansion/index.js')
+    // play() awaits it and hears any failure there; until then a
+    // failed prefetch must not surface as an unhandled rejection.
+    expansionModule.catch(() => {})
+  }
+  return expansionModule
+}
+
 // `first` is who plays from the start, {id,asset,look}, when it is not Rook.
-export function play(ctx,asset,first){
+export async function play(ctx,asset,first,tick=async()=>{}){
   const {scene,u,camera}=ctx
   // Each person is built once, when first chosen, and kept for a change back.
   const cast=new Map()
+  // Spidermiles and Peter Parker wear Rook's rig with a different look.
+  // Clone the scan before anyone is cut from it: cutting replaces the scan
+  // in its scene, so the original cannot be cut a second time. The spare
+  // stays pristine as the template; each of them is cut from a clone of it.
+  const spare={scene:cloneRig(asset.scene)}
+  const clones=new Map()
+  const baseFor=id=>{
+    if(id!=='spidermiles'&&id!=='peter')return asset
+    if(!clones.has(id))clones.set(id,{scene:cloneRig(spare.scene)})
+    return clones.get(id)
+  }
   const build=(id,model,look,sewn=null)=>{
-    if(!cast.has(id))cast.set(id,makePlayer(model,u,look,sewn))
+    if(!cast.has(id))cast.set(id,makePlayer(model||baseFor(id),u,look,sewn))
     return cast.get(id)
   }
   // The same, with the costly cutting done in a worker first (player/cut.js):
@@ -25,9 +54,10 @@ export function play(ctx,asset,first){
   const others=new Set()
   const later=async(id,model,look)=>{
     if(!cast.has(id)){
-      const sewn=await away(model||asset,id)
+      const source=model||baseFor(id)
+      const sewn=await away(source,id)
       if(!cast.has(id))others.add(id)
-      return build(id,model||asset,look,sewn)
+      return build(id,source,look,sewn)
     }
     return cast.get(id)
   }
@@ -43,7 +73,8 @@ export function play(ctx,asset,first){
       if(!made||made===actor)continue
       const body=made.root.getObjectByProperty('isSkinnedMesh',true)
       body?.geometry.dispose()
-      if(id==='rook')continue
+      // Rook, Spidermiles and Peter share the city's one scan: keep them.
+      if(id==='rook'||id==='spidermiles'||id==='peter')continue
       others.delete(id)
       // Its paint, cloth and bones are its own; a texture the player is
       // drawn with too is left.
@@ -58,8 +89,9 @@ export function play(ctx,asset,first){
     return gone
   }
   let playing=first?.id||'rook'
-  let actor=build(playing,first?.asset||asset,first?.look)
+  let actor=build(playing,first?.asset,first?.look)
   scene.add(actor.root)
+  await tick('player')
   const motor=createMotor(ctx)
   ctx.actor=actor
   ctx.action=motor.action
@@ -68,6 +100,10 @@ export function play(ctx,asset,first){
   // The city's race, or a course a player made in its place (course below).
   const own=createRoutes(ctx)
   let routes=own
+  await tick('routes')
+  const {createExpansion}=await preloadExpansion()
+  const expansion=await createExpansion(ctx,{motor,lens,routes:{get state(){return routes.state}},
+    respawn:(position,heading)=>reset({position,heading,start:t}),summit:()=>summit(),tick})
   const shade=canyon(ctx.towers??ctx.shapes,ctx.canyon)
   const standoff=onSigns(ctx)
   const state={paused:false,paint:true,night:false,summit:false}
@@ -124,7 +160,9 @@ export function play(ctx,asset,first){
         motor.yaw+=actor.flipDance()
       }
     }
+    expansion.before(t,beat,input)
     motor.step(t,beat,input,lens.yaw,lens.pitch)
+    expansion.after(t,beat)
     // A thrown corner swing asks the view to come round with it.
     if(motor.action.swivel)lens.look({dx:motor.action.swivel,locked:look?.locked})
     // Climbing the face of an awning can carry the body well away
@@ -151,6 +189,7 @@ export function play(ctx,asset,first){
 
   function render(dt,hide=false){
     u.paint.value=+state.paint
+    expansion.frame()
     routes.draw(camera,{paused:state.paused,hide})
     ctx.render(t,dt,motor.position,actor)
     routes.painted(dt,ctx.canvas)
@@ -169,14 +208,15 @@ export function play(ctx,asset,first){
   // Someone else takes the same place, pose and outfit. Without a model,
   // Rook from the scene pack.
   function swap(id,model,look){
-    const next=build(id,model||asset,look)
+    const next=build(id,model,look)
     if(next===actor)return next
     // The one who leaves stops dancing, so they do not resume on return.
     if(actor.dancing)actor.toggleDance()
     next.root.position.copy(actor.root.position)
     next.root.rotation.copy(actor.root.rotation)
+    next.setHood?.(actor.hoodUp)
     next.wear(actor.outfit)
-    scene.remove(actor.root)
+    scene.remove(actor.root);actor.viewmodel?.group.parent?.remove(actor.viewmodel.group)
     scene.add(next.root)
     actor=ctx.actor=next
     playing=id
@@ -195,9 +235,10 @@ export function play(ctx,asset,first){
   }
 
   reset()
+  await tick('ready')
   // A person built as the player is, without playing them: for others
   // drawn as the game's own character. The same one when they do play.
-  const castOf=(id,model,look)=>build(id,model||asset,look)
+  const castOf=(id,model,look)=>build(id,model,look)
   return {lens,get actor(){return actor},get playing(){return playing},swap,cast:castOf,castLater:later,uncast,motor,step,render,reset,summit,state,listen,race:own,web:fiber.dye,
-    course,get routes(){return routes},get t(){return t},get challengeOn(){return own.active},get finished(){return own.finished}}
+    course,expansion,get routes(){return routes},get t(){return t},get challengeOn(){return own.active},get finished(){return own.finished}}
 }

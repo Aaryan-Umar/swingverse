@@ -5,6 +5,8 @@
 // the rim, never hidden behind the player's marker. The other players in
 // the city are small pale dots, under the checkpoints and the marker. A 2D
 // canvas, redrawn a dozen times a second; nothing is allocated per redraw.
+import { mapPlaces } from '../../map-places.js'
+
 const paper = '#ffedcf', ink = '#201b34', cool = '#47d8c7'
 const ground = '#2e2c3a', river = '#26548c', arrow = '#ff7a4a'
 // The roofs, in bands of height above the street: low and dusky, the
@@ -202,6 +204,42 @@ export function minimap(parent,blocks,water,north=[0,1]) {
       c.strokeStyle = ink
       c.stroke()
       c.globalAlpha = 1
+    }
+    // Explorable buildings (amber diamonds) and subway entrances
+    // (green discs) from the expansion registry, held on the rim
+    // when beyond reach so they always point the way.
+    for (const place of marks ? [] : mapPlaces()) {
+      if (place.kind === 'exit' || place.kind === 'landmark') continue
+      let x = sx(place.x,place.z)-r, y = sy(place.x,place.z)-r
+      const d = Math.hypot(x,y), rim = edge-6*scale
+      // Backpacks/photo spots only show inside the map's reach: held
+      // on the rim, two dozen of them would ring the whole map.
+      const collectible = place.kind === 'backpack' || place.kind === 'photo'
+      if (collectible && d > rim) continue
+      if (d > rim) { x *= rim/d; y *= rim/d }
+      const crime = place.kind === 'crime'
+      const s2 = (place.kind === 'subway' ? 4.6 : crime ? 5.4+Math.sin(now*6)*.8
+        : collectible ? 4.2 : 4)*scale
+      c.beginPath()
+      if (place.kind === 'subway' || crime || collectible) c.arc(r+x,r+y,s2,0,2*Math.PI)
+      else {
+        c.moveTo(r+x,r+y-s2); c.lineTo(r+x+s2,r+y)
+        c.lineTo(r+x,r+y+s2); c.lineTo(r+x-s2,r+y); c.closePath()
+      }
+      c.fillStyle = place.kind === 'subway' ? '#2fbf71' : crime ? '#ff2a3c'
+        : place.kind === 'backpack' ? '#ffc24d'
+        : place.kind === 'photo' ? '#7fd4ff' : '#ffb03a'
+      c.fill()
+      c.lineWidth = 1.6*scale
+      c.strokeStyle = ink
+      c.stroke()
+      if (place.kind === 'subway' || crime || collectible) {
+        c.font = `800 ${7*scale}px Barlow,sans-serif`
+        c.textAlign = 'center'; c.textBaseline = 'middle'
+        c.fillStyle = crime ? '#fff' : '#06281a'
+        c.fillText(crime ? '!' : place.kind === 'backpack' ? 'B'
+          : place.kind === 'photo' ? '◉' : 'M',r+x,r+y+.5*scale)
+      }
     }
     // You, always pointing up.
     const s = 6*scale

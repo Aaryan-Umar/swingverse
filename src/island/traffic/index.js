@@ -1,8 +1,10 @@
-// The island's traffic: the city's own fleet (world/street/fleet.js), its
-// cars, lights and timing, driven round the island's circuits
-// (./routes.js) in place of the city's grid, and its parked cars along
-// the island's kerbs. Cars on the move are bodies the player can land on,
-// as in the city; a parked car's body comes and goes with its tile.
+// The island's traffic: the native route data (./routes.js circuits in
+// place of the city's grid, parked cars along the kerbs) with the
+// native models, posed by our reacting-driver sim (./own-cars.js,
+// created inside world/street/fleet.js, which draws the native models
+// at the sim's lagged poses). Cars on the move are bodies the player can
+// land on, as in the city; a parked car's body comes and goes with
+// its tile.
 import {fleet,kerbBody} from '../../world/street/fleet.js'
 import {optics} from '../../world/street/light.js'
 import {traffic} from './routes.js'
@@ -51,6 +53,12 @@ export function kerbBodies(cars) {
 export function islandTraffic(ctx,plan) {
   const lights = optics()
   ctx.mapTraffic = traffic(ctx.low ? onPhone(plan) : plan)
+  // Our drivers brake/honk/stop for the player and obey the traffic
+  // density setting (./own-cars.js, wired in fleet()): renderer,
+  // colliders and headlights all read the same lagged poses. The
+  // expansion fills ctx.streetLifeTraffic with the player, density and
+  // a honk once it starts; until then traffic runs exactly as native.
+  ctx.streetLifeTraffic ??= {player:null,density:1,honk:null}
   // A parked car's bodies join the streamed tiles' colliders rather than
   // the fixed ones: the fleet makes none of them (lent), and each tile's
   // are made as the tile comes (kerbBodies), not kept for the whole island.

@@ -1,6 +1,9 @@
 // Grand Central Terminal and the slab behind it. The terminal: a stone
-// block on its lot, three great arched windows on 42nd Street and on each
-// side, paired columns between them, the main cornice and attic, the
+// block on its lot, hollowed at ground level on 42nd Street where the
+// explorable main concourse (expansion/interiors.js) stands inside the
+// footprint behind its glazed front and open doorway, three great
+// arched windows on each side, paired columns before the front, the
+// main cornice and attic, the
 // copper roof over the concourse, and the clock group crowning the 42nd
 // Street front (a lit clock face between two sculpted masses). Behind it,
 // straddling Park Avenue, the octagonal precast slab on its podium,
@@ -10,9 +13,16 @@
 // (47.9 m) but not the slab, so the slab's 246 m are the building's own.
 import {Batch} from '../../world/batch.js'
 import {above,inside,Layer,STREET,WATER,paint,facade,rect,chamfer,prism,walls,lid,loft,box,drum,
-  block,column,footprint,lofted,grow,finish,cornice,parapet,ccw,ngon} from './kit.js'
+  block,column,footprint,lofted,grow,finish,cornice,parapet,ccw,ngon,hollowPrism} from './kit.js'
 
 const TERMINAL = ccw([796.2,441.7,738,441.5,738.1,439.1,717.8,439,718.1,353.1,738.2,353.2,738.2,350.1,805.1,350.4,804.7,441.8])
+// The terminal ring with the concourse cavity cut into the 42nd
+// Street front: the room (centre 734.6,396, 84 wide, 32 deep, front
+// wall 22.3 m tall) sits in x 718..751.5, z 353.5..438.5, its glazed
+// facade on the front line and its doorway at z 396.
+const TERMINAL_NOTCH = ccw([796.2,441.7,738,441.5,738.1,439.1,717.8,439,717.9,438.5,
+  751.5,438.5,751.5,353.5,718,353.5,718.1,353.1,738.2,353.2,738.2,350.1,805.1,350.4,804.7,441.8])
+const CUT = STREET+22.3
 const PODIUM = ccw([918.4,351.8,918.2,441.3,917.4,442,821.6,441.7,821.6,435.7,805,435.7,805.2,356.7,821.7,356.8,821.7,352,822.1,351,917.7,351.2])
 const MAIN = 28, ATTIC = 34, TOP = 45.8
 // The front on 42nd Street faces downtown (-x).
@@ -58,8 +68,9 @@ export function build() {
   const W = new Layer(true), T = new Layer(), F = new Layer()
   const shapes = []
 
-  // The terminal's block, cornice and attic.
-  prism(W,TERMINAL,STREET-.4,at(MAIN),stone,{face:looks})
+  // The terminal's block, hollowed for the concourse below the cut
+  // (its glazed front fills the opening), cornice and attic.
+  hollowPrism(W,shapes,TERMINAL,TERMINAL_NOTCH,STREET-.4,CUT,at(MAIN),stone,{face:looks})
   cornice(T,TERMINAL,at(MAIN),stoneShade,{out:1.1,h:1.6})
   const attic = rect(761.5,MZ,42,44)
   walls(T,attic,at(MAIN),at(ATTIC),stone)
@@ -67,14 +78,16 @@ export function build() {
   lid(T,[TERMINAL],at(MAIN)-.02,roof)
   // The concourse roof: a long copper hip over the middle of the block.
   loft(T,rect(761.5,MZ,40,40),rect(761.5,MZ,12,32),at(ATTIC),at(41),copper)
-  footprint(shapes,[TERMINAL],WATER,at(MAIN))
   footprint(shapes,[grow(TERMINAL,1.1)],at(MAIN)-1.6,at(MAIN))
-  block(shapes,761.5,MZ,42,44,WATER,at(ATTIC))
+  // The attic as drawn, from the main roof up: below it the hollowed
+  // block's own colliders stand, and the concourse stays open.
+  block(shapes,761.5,MZ,42,44,at(MAIN),at(ATTIC))
   // The hip roof as drawn, in steps.
   lofted(shapes,rect(761.5,MZ,40,40),rect(761.5,MZ,12,32),at(ATTIC),at(41),1.5)
 
-  // Three arches on 42nd Street, three on each side; paired columns.
-  for (const v of [-16,0,16]) arch(T,[FRONT,MZ],-1,0,0,1,v,at(4.5),10,12.5)
+  // No arches on 42nd Street: the concourse's glazed front is the
+  // facade there now, between the paired columns. Three arches on
+  // each side remain.
   for (let i = 0; i < 4; i++) {
     const v = -24+i*16
     for (const s of [-1.6,1.6]) {
@@ -105,7 +118,8 @@ export function build() {
   for (let i = 0; i < clock.length; i += 2) pts.push([cx-1.4,at(ATTIC+7.2)+clock[i+1],MZ+clock[i]])
   for (let i = 0; i < pts.length; i++) T.tri([cx-1.4,at(ATTIC+7.2),MZ],pts[i],pts[(i+1)%pts.length],[-1,0,0],clockFace)
   drum(T,cx+1.2,MZ,at(ATTIC+4.5),at(TOP),2.3,1,8,gilt)
-  block(shapes,cx,MZ,2,11,WATER,at(TOP))
+  // As drawn, from the attic up, so it does not fill the concourse.
+  block(shapes,cx,MZ,2,11,at(ATTIC),at(TOP))
 
   // The slab's podium on its data footprint, then the slab.
   prism(W,PODIUM,STREET-.4,slab(SLAB.podium),precast,{face:slabLooks})

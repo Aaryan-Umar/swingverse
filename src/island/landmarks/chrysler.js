@@ -9,11 +9,21 @@
 // street); the footprint data's 288.6 m falls inside the crown, so the
 // data and this landmark share one frame without scaling.
 import {Batch} from '../../world/batch.js'
-import {above,inside,ccw,Layer,STREET,WATER,paint,facade,rect,notched,chamfer,prism,walls,lid,loft,drum,box,rod,
-  block,column,footprint,finish,cornice,parapet} from './kit.js'
+import {above,inside,ccw,Layer,STREET,paint,facade,rect,notched,chamfer,prism,walls,lid,loft,drum,box,rod,
+  block,column,finish,cornice,parapet,hollowPrism} from './kit.js'
 
 // The lot from the footprint data.
 const LOT = ccw([718.9,617.2,701.2,614.7,701.2,564.2,761.9,564.3,761.8,626.1,753.6,626.1,729.2,619.4])
+// The lot ring with the lobby cavity cut into the west base: the
+// explorable lobby (expansion/interiors.js; centre 716.6,595, 46
+// wide, 30 deep, front wall 15.5 m tall) sits in x 701.2..732.8,
+// z 571.4..618.6, its glazed facade on the west line, doorway at
+// z 595. The room's north-west corner stands just past the lot's
+// diagonal corner, so the notch keeps a stone wall north of it,
+// along the diagonal, rather than leaving the glass corner bare.
+const LOT_NOTCH = ccw([729.2,619.4,700.6,618.8,732.8,618.6,732.8,571.4,701.2,571.4,
+  701.2,564.2,761.9,564.3,761.8,626.1,753.6,626.1])
+const CUT = STREET+15.5
 const CX = 731.5, CZ = 595.2
 
 const SETBACKS = [
@@ -64,11 +74,12 @@ export function build() {
   const W = new Layer(true), T = new Layer(), F = new Layer()
   const shapes = []
 
-  // The base on the lot, its cornice, the entrance on Lexington Avenue.
-  prism(W,LOT,STREET-.4,at(BASE),brickWarm,{face:base})
+  // The base on the lot, hollowed for the lobby below the cut (its
+  // glazed front fills the opening), its cornice, the entrance on
+  // Lexington Avenue.
+  hollowPrism(W,shapes,LOT,LOT_NOTCH,STREET-.4,CUT,at(BASE),brickWarm,{face:base})
   cornice(T,LOT,at(BASE),trim,{out:.5,h:.9})
   parapet(T,LOT,at(BASE),1,brickWarm)
-  footprint(shapes,[LOT],WATER,at(BASE))
   box(T,CX,STREET,564.2-.5,9,14,1,trim)
   box(T,CX,STREET,564.2-1.05,6,9,.2,doorway)
 
@@ -80,7 +91,8 @@ export function build() {
     lid(T,[r],y1,roof)
     cornice(T,r,y1,trim,{out:.4,h:.7})
     parapet(T,r,y1,1,brick)
-    block(shapes,CX,CZ,s.h,s.h,WATER,y1)
+    // As drawn, from the setback's own base, so the lobby stays open.
+    block(shapes,CX,CZ,s.h,s.h,y0,y1)
     y0 = y1
   }
   // The winged ornaments on the 30th floor corners.
@@ -100,8 +112,8 @@ export function build() {
   for (const [sx,sz] of [[1,1],[1,-1],[-1,1],[-1,-1]])
     box(T,CX+sx*(SHAFT.h-SHAFT.notch/2),y0,CZ+sz*(SHAFT.h-SHAFT.notch/2),SHAFT.notch+.3,at(SHAFT.top)-y0,SHAFT.notch+.3,
       paint(0x55526a,'brick'))
-  block(shapes,CX,CZ,SHAFT.h,SHAFT.h-SHAFT.notch,WATER,at(SHAFT.top))
-  block(shapes,CX,CZ,SHAFT.h-SHAFT.notch,SHAFT.h,WATER,at(SHAFT.top))
+  block(shapes,CX,CZ,SHAFT.h,SHAFT.h-SHAFT.notch,y0,at(SHAFT.top))
+  block(shapes,CX,CZ,SHAFT.h-SHAFT.notch,SHAFT.h,y0,at(SHAFT.top))
   // Bands of dark brick at the floors the building is known by.
   for (const h of [140,175,205]) for (const [sx,sz] of [[1,0],[-1,0],[0,1],[0,-1]])
     box(T,CX+sx*(SHAFT.h+.1),at(h),CZ+sz*(SHAFT.h+.1),sx ? .3 : 2*SHAFT.h-2*SHAFT.notch,1.2,sz ? .3 : 2*SHAFT.h-2*SHAFT.notch,
@@ -122,7 +134,7 @@ export function build() {
   const foot = chamfer(CX,CZ,CROWN.h,CROWN.h,1.5)
   walls(T,foot,y61,at(CROWN.top),steelDark)
   lid(T,[foot],at(CROWN.top),steelDark)
-  block(shapes,CX,CZ,CROWN.h,CROWN.h,WATER,at(CROWN.top))
+  block(shapes,CX,CZ,CROWN.h,CROWN.h,y61,at(CROWN.top))
   for (const [i,t] of terraces().entries()) {
     const square = r => rect(CX,CZ,r,r)
     // The vertical step, then the arch as a cloister vault: every face
@@ -135,14 +147,14 @@ export function build() {
     }
     lid(T,[square(lower.r)],lower.y,steel)
     arches(T,t)
-    block(shapes,CX,CZ,(t.R+lower.r)/2,(t.R+lower.r)/2,WATER,(t.y0+STEP+lower.y)/2)
-    block(shapes,CX,CZ,lower.r,lower.r,WATER,lower.y)
+    block(shapes,CX,CZ,(t.R+lower.r)/2,(t.R+lower.r)/2,t.y0,(t.y0+STEP+lower.y)/2)
+    block(shapes,CX,CZ,lower.r,lower.r,t.y0,lower.y)
   }
   const crest = terraces().at(-1).rings.at(-1).y
   // The spire.
   drum(T,CX,CZ,crest-1,at(TIP),1.5,.06,6,steel)
   drum(T,CX,CZ,crest-1,crest+6,2,1.3,6,steel)
-  column(shapes,CX,CZ,WATER,at(TIP),.9)
+  column(shapes,CX,CZ,crest-1,at(TIP),.9)
 
   far(F,crest)
   const b = new Batch()

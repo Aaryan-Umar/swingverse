@@ -576,6 +576,7 @@ export function racePanel({host,board:own,view,device,outfits}) {
     input.setSelectionRange(caret,caret+1)
   }
   function navigate(step) {
+    if (Math.abs(step) > 3) return
     if (performance.now()-opened < 450) return
     const focus = document.activeElement
     const visible = [...host.querySelectorAll('button,input:not([tabindex="-1"]),.list,a[data-pad]')].filter(b=>b.offsetParent && !b.disabled)

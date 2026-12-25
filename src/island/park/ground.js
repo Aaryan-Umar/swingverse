@@ -15,6 +15,7 @@ import {kinds} from '../dress/kit.js'
 import {features} from './features.js'
 import {addWalks} from './walks.js'
 import {hues} from '../../world/trees.js'
+import {LAWN_LIFT} from '../road/page.js'
 
 // The home map's park colours: its turf and the meadow's longer grass;
 // the gravel of the walks and the darker setts along their edges.
@@ -221,9 +222,12 @@ export const ground = {
     const chunks = new Map()
     for (const park of list) {
       const isCentral = park === central
-      // Lawns, with the lakes cut out.
+      // Lawns, with the lakes cut out. Under the road sheet
+      // (road/page.js LAWN_LIFT): a park outline in the data often runs
+      // across the carriageway at its edge, and the asphalt, not the
+      // grass, is what a junction shows.
       const shade = .92+.16*((park.index*7)%5)/4
-      lid(lawns,[...park.rings,...park.water.map(w => w.rings[0])],STREET+.06,{color:lawn.map(c => c*shade),kind:'leaf'})
+      lid(lawns,[...park.rings,...park.water.map(w => w.rings[0])],STREET+LAWN_LIFT,{color:lawn.map(c => c*shade),kind:'leaf'})
       for (const w of park.water) {
         // Above the island's land, which runs under the parks; the lawn's hole shows it.
         water.push({rings:w.rings,y:STREET+.02})
@@ -245,7 +249,7 @@ export const ground = {
       }
       if (isCentral) {
         wall(stone,park,STREET)
-        for (const ring of meadowRings(park)) lid(lawns,[ring],STREET+.075,{color:meadow,kind:'leaf'})
+        for (const ring of meadowRings(park)) lid(lawns,[ring],STREET+LAWN_LIFT+.002,{color:meadow,kind:'leaf'})
       }
       // The crowns seen from afar, for the larger parks (the big park's
       // closer woods thinned to the same count of crowns as before).

@@ -290,9 +290,15 @@ export function blockEngine({walls,direct,tiers,reach,plan = null,streetAt = () 
         collect:result => result
       })
       // The roofs the engine fans out, but for those the island lids.
+      // Sections and masses line up one to one (a roof section a mass,
+      // no paving: pave is false); if they ever do not, keep every
+      // section rather than none — dropping them all left every fanned
+      // roof in the tile a hollow parapet ring. The island's lid sits
+      // a hair below the fan either way (build.js).
       const keep = [], masses = out.blocks.flatMap(p => p.masses)
       const sections = out.layers.decks?.sections ?? []
       if (sections.length === masses.length) sections.forEach((s,i) => { if (!masses[i].lidded) keep.push(s) })
+      else keep.push(...sections)
       if (wanted.has('coarse')) {
         const g = out.layers.decks?.b.indexCount ? out.layers.decks.b.geometry(true) : null
         if (g) {

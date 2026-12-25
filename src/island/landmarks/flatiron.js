@@ -6,7 +6,10 @@
 // windows that ripple along both long fronts, the capital's arched windows
 // under a frieze of rosettes, the great cornice on its consoles and
 // dentils, and the attic above it with its balustrade. At the point the
-// one-storey glass prow shop. After dark the piers and the base are washed
+// one-storey glass prow shop, cut open where the explorable lobby's
+// glazed gallery (expansion/interiors.js) runs out through it to the
+// street door, the tapered room hollowed inside the wedge behind it.
+// After dark the piers and the base are washed
 // warm from the street, the point floodlit from the plaza and the crown
 // brightest under the cornice. North of the point the plaza (paving.js;
 // its trees, lamps, tables and people are dress/squares.js) and up
@@ -15,7 +18,7 @@
 // Drawn in the island's frame with its walls (the lit rooms), its trim
 // and the city's batch; every part that stands out far enough to land on
 // or swing from has its collider beside it.
-import {inside,ccw,STREET,WATER,paint,facade,prism,walls,lid,loft,cornice,parapet,footprint,block,grow,edges} from './kit.js'
+import {inside,ccw,STREET,WATER,paint,facade,prism,walls,lid,loft,cornice,parapet,footprint,block,grow,edges,wallSegment} from './kit.js'
 import {reverse} from '../polygon.js'
 import {pave} from './paving.js'
 import {drum,turned,lofted,rect,column} from './kit.js'
@@ -23,6 +26,29 @@ import {drum,turned,lofted,rect,column} from './kit.js'
 // The footprint, from the data (rounded at the prow, north).
 export const WEDGE = ccw([-852.3,98.8,-845.1,98.8,-844.5,99.5,-844.8,100.3,-851,102.8,-853.4,105.5,-903.2,126.5,-904.8,126.2,
   -906.1,125.1,-906.5,123.5,-906.3,100.7,-905.6,98.9,-904.4,98,-903,97.6,-854,97.9])
+// The explorable lobby's cavity (expansion/interiors.js): the tapered
+// room (centre -880,107.2, 22 wide at the back narrowing to 8.8 at
+// the front, 34 deep, front wall 13.5 m tall) and its glazed entry
+// gallery running along the prow axis to the street door at -847,99.
+// In room-local metres (u across, v toward the door) the cavity is
+// the room trapezoid widened past its walls, narrowing to the
+// gallery corridor and out through the prow; below the cut the
+// wedge's colliders leave it open, above it the wedge is whole.
+const ROOM_YAW = Math.atan2(.97,-.241)
+const roomAt = ([u,v]) => [
+  -880+u*Math.cos(ROOM_YAW)+v*Math.sin(ROOM_YAW),
+  107.2-u*Math.sin(ROOM_YAW)+v*Math.cos(ROOM_YAW)]
+// Clipped to the wedge: the corridor sides leave through the south
+// front and the prow's north curve, and the cavity follows the
+// wedge's own boundary round the point between those exits, so it
+// never stands outside the footprint it is cut from.
+const CAVITY = [
+  ...[[11.7,-17.7],[5.1,17.3],[3.5,17.3]].map(roomAt),
+  [-856.7,97.85],[-854,97.9],[-852.3,98.8],[-845.1,98.8],[-844.5,99.5],
+  [-844.8,100.3],[-851,102.8],[-852,103.85],
+  ...[[-3.5,17.3],[-5.1,17.3],[-11.7,-17.7]].map(roomAt),
+].flat()
+const CUT = STREET+13.5
 // Where the building's heights are read.
 export const IRON_AT = [-825,190]
 // Real heights (m): the base's top, the band above the transition storey,
@@ -127,10 +153,11 @@ function rib(b,x,y0,y1,w,d,st,top = false) {
   if (top) b.quad([l,y1,d],[r,y1,d],[r,y1,0],[l,y1,0],st)
 }
 
-// Collision slabs over a long edge standing `d` out of it.
-function skin(shapes,s,y0,y1,d,off = 0) {
-  const [x,z] = s.p(0,off+d/2)
-  shapes.push({x,y:(y0+y1)/2,z,w:s.len,h:y1-y0,d,yaw:s.yaw,tag:'building',grip:true})
+// Collision slabs over a long edge standing `d` out of it, over the
+// local span [u0,u1] of the edge (the whole edge by default).
+function skin(shapes,s,y0,y1,d,off = 0,u0 = -s.len/2,u1 = s.len/2) {
+  const [x,z] = s.p((u0+u1)/2,off+d/2)
+  shapes.push({x,y:(y0+y1)/2,z,w:u1-u0,h:y1-y0,d,yaw:s.yaw,tag:'building',grip:true})
 }
 
 // The base: rusticated piers between tall windows, the shopfronts at the
@@ -138,27 +165,35 @@ function skin(shapes,s,y0,y1,d,off = 0) {
 function base(W,T,b,shapes,long) {
   const y0 = STREET, ys = at(H.shop), y1 = at(H.base)
   faced(W,WEDGE,ys,y1,'limeWall',{face:baseLooks,glow:[-.5,-.2],shade:[-.2,-.08]})
-  // The shop storey behind the piers: glass in bronze, lit after dark.
-  walls(T,grow(WEDGE,-.25),y0,ys,shopDay)
+  // The shop storey behind the piers: glass in bronze, lit after dark,
+  // cut where the lobby gallery runs out through the prow (the prow
+  // edges and the south edge's prow segment); the base wall above
+  // the shop storey stands whole over the gallery roof.
+  walls(T,grow(WEDGE,-.25),y0,ys,shopDay,{skip:k => [0,1,2,3,14].includes(k)})
   lid(T,[grow(WEDGE,.05),reverse(grow(WEDGE,-.3))],ys,lime,{down:true})
   for (const s of long) {
     b.push(s.mx,0,s.mz,s.yaw)
     const {lime,limeLit} = s.t
     const n = cols(s.len,3.4), p = s.len/n
+    // Where the gallery leaves through the prow and the south front's
+    // prow end, no pier or shopfront may cross it below the shop
+    // storey's top; the pier above that stands as before.
+    const gallery = x => s.k === 0 || (s.k === 13 && s.p(x,0)[0] > -859)
     for (let i = 0; i <= n; i++) {
       const x = -s.len/2+i*p, end = i === 0 || i === n, w = end ? 1.1 : p*.38
+      const py0 = gallery(x) ? ys : y0
       // The pier: blocks of stone with deep joints between them.
       const course = 1.15, d0 = .55
-      for (let y = y0, j = 0; y < y1-.2; y += course, j++) {
+      for (let y = py0, j = 0; y < y1-.2; y += course, j++) {
         const t = Math.min(y1,y+course-.16), d = j%2 ? d0 : d0-.08
         b.quad([x-w/2,y,d],[x+w/2,y,d],[x+w/2,t,d],[x-w/2,t,d],limeLit)
         b.quad([x-w/2,t,d],[x+w/2,t,d],[x+w/2,t,0],[x-w/2,t,0],lime)
       }
       // The pier's sides, whole.
-      b.quad([x+w/2,y0,d0],[x+w/2,y0,0],[x+w/2,y1,0],[x+w/2,y1,d0],lime)
-      b.quad([x-w/2,y0,0],[x-w/2,y0,d0],[x-w/2,y1,d0],[x-w/2,y1,0],lime)
-      b.quad([x-w/2,y0,.06],[x+w/2,y0,.06],[x+w/2,y1,.06],[x-w/2,y1,.06],limeJoint)
-      if (i === n) continue
+      b.quad([x+w/2,py0,d0],[x+w/2,py0,0],[x+w/2,y1,0],[x+w/2,y1,d0],lime)
+      b.quad([x-w/2,py0,0],[x-w/2,py0,d0],[x-w/2,y1,d0],[x-w/2,y1,0],lime)
+      b.quad([x-w/2,py0,.06],[x+w/2,py0,.06],[x+w/2,y1,.06],[x-w/2,y1,.06],limeJoint)
+      if (i === n || gallery(x+p/2)) continue
       // The shop window between this pier and the one beyond: lit glass, a
       // bronze frame and mullion, the transom and its sign band, and an
       // awning on every other bay.
@@ -175,7 +210,12 @@ function base(W,T,b,shapes,long) {
       }
     }
     b.pop()
-    skin(shapes,s,y0,y1,.5)
+    // The base's collision skin, stopped where the gallery leaves:
+    // none across the prow edge, and the south skin ends west of it
+    // (local u -22.5 is x -856; the gallery's own glass walls and the
+    // cavity colliders stand in their place).
+    if (s.k === 13) skin(shapes,s,y0,y1,.5,0,-22.5,s.len/2)
+    else if (s.k !== 0) skin(shapes,s,y0,y1,.5)
   }
   // The heavy band over the base and the one over the transition storey.
   cornice(T,WEDGE,y1,limeLit,{out:.9,h:1.1})
@@ -370,26 +410,42 @@ function roofOf(T,b,shapes,long,y) {
 }
 
 // The prow: the rounded point's own vertical lines, the one-storey glass
-// shop at its foot in bronze, lit from within.
+// shop at its foot in bronze, lit from within, cut open where the
+// lobby gallery runs out to its street door at the point: the shop's
+// walls stand only west of the gallery corridor, its roof and
+// cornice whole over the entry.
 function prow(T,b,shapes) {
   const ring = ccw([-856,98.2,-848,98.4,-843.6,99.4,-843.2,100.2,-844,101.2,-848,102.4,-856,105])
   const y0 = STREET, y1 = at(H.shop)-1.2
-  walls(T,ring,y0+.5,y1-1,shop)
-  walls(T,ring,y0,y0+.5,bronze)
-  walls(T,ring,y1-1,y1,bronzeLit)
+  const kept = [[-856,98.2,-851.7,98.31],[-848,102.4,-846.6,101.85],[-856,105,-848,102.4]]
+  for (const [ax,az,bx,bz] of kept) {
+    wallSegment(T,ax,az,bx,bz,y0+.5,y1-1,shop,-850,100.5)
+    wallSegment(T,ax,az,bx,bz,y0,y0+.5,bronze,-850,100.5)
+    wallSegment(T,ax,az,bx,bz,y1-1,y1,bronzeLit,-850,100.5)
+  }
   lid(T,[ring],y1,paint(0x5a4a52,'tar'))
   cornice(T,ring,y1,bronze,{out:.3,h:.4})
-  // Mullions round the curve.
+  // Mullions round the curve, on the walls that stand.
   const n = ring.length/2
   for (let k = 0; k < n-1; k++) {
     const ax = ring[2*k], az = ring[2*k+1], bx = ring[2*k+2], bz = ring[2*k+3]
     const len = Math.hypot(bx-ax,bz-az), m = Math.max(1,Math.round(len/1.3))
     for (let i = 0; i <= m; i++) {
       const x = ax+(bx-ax)*i/m, z = az+(bz-az)*i/m
+      if (k === 0 && x > -851.7) continue
+      if (k >= 1 && k <= 3) continue
+      if (k === 4 && x > -846.6) continue
       b.rod([x,y0+.5,z],[x,y1-1,z],.07,bronze,4)
     }
   }
-  footprint(shapes,[ring],WATER,y1)
+  // The standing walls' colliders, slabs just inside their faces.
+  for (const [ax,az,bx,bz] of kept) {
+    const len = Math.hypot(bx-ax,bz-az)
+    let nx = (bz-az)/len, nz = -(bx-ax)/len
+    if ((-850-(ax+bx)/2)*nx+(100.5-(az+bz)/2)*nz < 0) { nx = -nx; nz = -nz }
+    shapes.push({x:(ax+bx)/2+nx*.25,y:(WATER+y1)/2,z:(az+bz)/2+nz*.25,
+      w:len,h:y1-WATER,d:.5,yaw:Math.atan2(-(bz-az),bx-ax),tag:'building',grip:true})
+  }
   // The point's curve, the palest stone, catching the light from either
   // side: a bright edge down the prow by day, so the silhouette says
   // wedge even point-on, and floodlit from the plaza after dark.
@@ -452,10 +508,13 @@ function worth(T,b,shapes) {
 
 export function flatiron(W,T,b,F,shapes) {
   const long = sides(WEDGE)
-  footprint(shapes,[WEDGE],WATER,at(H.top))
+  // Hollow below the lobby cut, whole above it: the room and its
+  // gallery stand open inside the wedge, the shaft over them solid.
+  footprint(shapes,[WEDGE,CAVITY],WATER,CUT)
+  footprint(shapes,[WEDGE],CUT,at(H.top))
   // A solid core at the back, so the footprint's strips leave no hollow
-  // between them there.
-  block(shapes,-902.2,112,3.2,10.5,WATER,at(H.top))
+  // between them there, kept west of the lobby's back wall.
+  block(shapes,-902.95,112,2.45,10.5,WATER,at(H.top))
   base(W,T,b,shapes,long)
   shaft(W,T,b,shapes,long)
   crownOf(W,T,b,shapes,long)

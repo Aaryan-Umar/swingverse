@@ -341,11 +341,26 @@ export function path(loop,junctions,plan = null) {
     phases[i] = want[i] ?? (q ? phases[(i-1+L)%L] : 0)
   }
   const need = i => ((i+1 < L ? stops[i+1].s : stops[0].s+total)-stops[i].s)/SLOWEST+RAMP+LAG
+  // A queue must not arrive at a bar before the queue ahead has left
+  // it: where a circuit turns, the signal phase drops by the cross
+  // street's fifteen seconds, and on a short stretch the queue behind
+  // reached the bar while the queue ahead still waited there, the two
+  // drawn in the same place. Departing that bar a little early (a
+  // higher phase) is the lesser wrong: the cross traffic it waits for
+  // set off fifteen seconds before it either way. duration is the
+  // fleet's own timing for the stretch (drive: pace from the phase
+  // gap, four seconds of start and stop), and the margin lets the
+  // ahead queue's tail clear the bar.
+  const stretch = i => (i+1 < L ? stops[i+1].s : stops[0].s+total)-stops[i].s
   for (let pass = 0; pass < 4*L+8; pass++) {
     let changed = false
     for (let i = 0; i < L; i++) {
       const k = (i+1)%L, most = phases[i]+CYCLE-need(i)
       if (phases[k] > most+1e-9) { phases[k] = most; changed = true }
+      const gap = phases[i]-phases[k]
+      const pace = Math.max(5.05,7.41-Math.max(0,gap-3.14)*.49)
+      const least = phases[i]-(stretch(i)/pace+RAMP)+6.5
+      if (phases[k] < least-1e-9) { phases[k] = least; changed = true }
     }
     if (!changed) break
   }

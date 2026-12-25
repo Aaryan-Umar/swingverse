@@ -424,6 +424,16 @@ export function acrobat({rig,root,uniforms}) {
       bend=mix(bend,9,drawn)
       fold=mix(fold,-6,drawn)
     }
+    // Timed pull: the free arm hauls down, knees drive through and
+    // the hips punch up the line for a beat after a good Shift tap.
+    const yank=(action.pullQuality??0)*sin(PI*min(1,(action.pullAge??9)/.48))
+    if(yank>0) {
+      lean-=13*yank; fold+=10*yank; twist-=8*yank
+      longLift+=26*yank; longKnee=mix(longKnee,34,.6*yank)
+      shortLift+=18*yank; shortKnee=mix(shortKnee,52,.6*yank)
+      reach=mix(reach,-64,.7*yank); elbow=mix(elbow,96,.7*yank)
+      bend=mix(bend,26,.6*yank); spread=mix(spread,34,.5*yank)
+    }
     // Wrapped round the corner of a building, the whole figure lies in
     // toward the wall. The outside leg sweeps wide and the eyes are
     // already down the next street.
@@ -513,6 +523,14 @@ export function acrobat({rig,root,uniforms}) {
   // then a full turn about the spine on the way up to it.
   const top=hang({spine,pelvis,leg,arm,pitch,yaw,roll})
   let figure=0, trick=null, lastTrick=null, trickTime=0, trickSpan=1, trickSide=1, flipUntil=-1
+  // The body's whole turn, for the first-person camera (game/camera.js
+  // via movement.js): continuous angles in camera terms -- pitch
+  // down-positive, roll head-left-positive, yaw left-positive -- with
+  // amount 0..1 while a flip, barrel, twist, somersault or landing
+  // tumble owns the body. Mutated in place; read a tick stale by the
+  // lens, which is one frame of a continuous turn.
+  const bodyTurn={pitch:0,roll:0,yaw:0,amount:0,kind:null}
+  let queuedFlip=null, queuedAt=-9
   const trickAxis=V(), trickTurn=Q()
   function crest(beat,v) {
     const line=top.draw(beat,v,bank,figure)
@@ -1325,6 +1343,16 @@ export function acrobat({rig,root,uniforms}) {
     const hoist=action.hoist!=null
     const first=hoist && (!riding || reset)
     const beat=rig.beat
+    // F/B chosen flips: on the line they queue for the release, in
+    // free flight they start at once if there is room to finish.
+    if(action.flip && flips[action.flip]) {
+      if(action.mode==='swing') { queuedFlip=action.flip; queuedAt=t }
+      else if(!trick && !somersault && roomFor(action,flips[action.flip].span)) {
+        trick=action.flip; trickTime=1e-4
+        trickSpan=flips[trick].span; trickSide=flips[trick].side
+        trickAxis.copy(X); lastTrick=trick; nextTurn=t+3.4
+      }
+    }
     if(somersault && beat.age>=1.42*somersault) somersault=0
     const phase=somersault ? elapsed/somersault : 0
     // Carry the tuck into a requested dive if the knees have already
@@ -1368,10 +1396,14 @@ export function acrobat({rig,root,uniforms}) {
         if(full && beat.speed>=30 && lift<9 && roomFor(action,flips.front.span)) turns.push('front')
         if(clear && room>6 && lift>9 && lift<34) turns.push('twist')
         if(clear && room>8 && beat.speed>=27 && lift>-3 && lift<14) turns.push('barrel')
+        if(queuedFlip && t-queuedAt<2.5 && clear && roomFor(action,flips[queuedFlip].span)) {
+          turns.length=0; turns.push(queuedFlip)
+        }
+        queuedFlip=null
         const open=turns.filter(name=>name!==lastTrick)
         const keen=beat.variation>.38 || lift>19 || timed
         const n=beat.variation*7.31
-        const pick=keen && open.length ? open[Math.floor((n-Math.floor(n))*open.length)] : null
+        const pick=open.length && (keen || turns.length===1) ? open[Math.floor((n-Math.floor(n))*open.length)] : null
         lastTrick=pick
         if(pick==='flip') {
           somersault=1.12-.128*smooth(32,84,Math.hypot(rise,beat.speed))
@@ -1542,6 +1574,8 @@ export function acrobat({rig,root,uniforms}) {
     if(reset) {
       trick=null
       flipUntil=-1
+      bodyTurn.pitch=bodyTurn.roll=bodyTurn.yaw=bodyTurn.amount=0
+      bodyTurn.kind=null
     }
     if(trick) {
       const closing=mode!=='air' || move==='zip' || action.dive || (action.touchdown??Infinity)<.3
@@ -1553,16 +1587,42 @@ export function acrobat({rig,root,uniforms}) {
         joints.hip.b.quaternion.premultiply(trickTurn)
       }
     }
+    // Report the turn the pose above just made. A trick's angle is
+    // the one laid over the hips below; the somersault's is its
+    // shoulder curve (coast.js: pitch -24..-367 degrees over the
+    // span, a backflip over the shoulder), normalised to start at 0.
+    bodyTurn.pitch=bodyTurn.roll=bodyTurn.yaw=bodyTurn.amount=0
+    bodyTurn.kind=null
+    if(trick) {
+      const angle=TAU*trickSide*smooth(0,1,trickTime/trickSpan)
+      bodyTurn.kind=trick
+      bodyTurn.amount=sin(PI*smooth(0,1,trickTime/trickSpan))**.5
+      if(flips[trick]) bodyTurn.pitch=angle
+      else if(trick==='barrel') bodyTurn.roll=-angle
+      else bodyTurn.yaw=angle
+    } else if(somersault && mode==='air') {
+      const u=sat(elapsed/somersault)
+      bodyTurn.kind='flip'
+      bodyTurn.pitch=-TAU*smooth(0,1,u)
+      bodyTurn.amount=sin(PI*u)**.5
+    }
     // Named for the sound of the cloth going round.
     fly.turn=trick || (mode==='air' && move!=='zip' && t<flipUntil ? 'flip' : null)
   }
   fly.turn=null
+  fly.bodyTurn=bodyTurn
   function expression() {
     look.set(aimX,aimY,look.z,furrow)
     motion.set(drag,jolt,motion.z,motion.w)
   }
   // Poses played on the roof, for movement.js. Each draws the whole figure.
-  fly.tumble=(u,side)=>{ tumble(u,side); expression() }
+  fly.tumble=(u,side)=>{
+    tumble(u,side); expression()
+    // The landing roll goes over the front (tumble pitch 26..371
+    // degrees): the camera goes with it.
+    bodyTurn.pitch=TAU*sat(u)*.96; bodyTurn.roll=bodyTurn.yaw=0
+    bodyTurn.amount=sin(PI*sat(u))**.5; bodyTurn.kind='roll'
+  }
   fly.threePoint=(age,side,depth,rise)=>{ threePoint(age,side,depth,rise); expression() }
   return fly
 }

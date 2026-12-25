@@ -16,6 +16,7 @@ import {TILE} from '../format.js'
 import {PAVEMENT} from '../dress/streets.js'
 import {random} from '../style.js'
 import {atlas,sheetUV,tileCorners} from '../../world/street/paving.js'
+import {contains} from '../park/shapes.js'
 
 // The roadway's lanes pick the sheet's part: a one-way street by its
 // lanes (one, two, three, four and more), a two-way street the wide part
@@ -73,7 +74,14 @@ export function streetPlan(plan,[x0,z0,x1,z1]) {
   for (const g of own) { node(g.a); node(g.b) }
   // A junction in the tile none of its streets' middles fall in.
   plan.junctions.forEach((j,n) => { if (inside(j.x,j.z)) node(n) })
-  return {segments:own,junctions:[...nodes.values()].filter(n => inside(n.x,n.z)),at:(g,end) => node(end ? g.b : g.a)}
+  const all = [...nodes.values()]
+  return {segments:own,junctions:all.filter(n => inside(n.x,n.z)),
+    // Junctions just over the boundary at the ends of the tile's own
+    // streets: not dressed here, but their signal posts can stand
+    // within metres of this tile's (road/posts.js signalJunctions).
+    nearby:all.filter(n => !inside(n.x,n.z) &&
+      n.x >= x0-40 && n.x < x1+40 && n.z >= z0-40 && n.z < z1+40),
+    at:(g,end) => node(end ? g.b : g.a)}
 }
 // The plan's streets by the tile their middle falls in, for streetPlan.
 export function byTile(plan) {
@@ -112,6 +120,12 @@ export function roadPlan(plan,bounds) {
   const tone = r => { const t = .916+r()*.084; return [t,.992*t,.96*t] }
   for (const g of plan.segments) {
     if (!g.own) continue
+    // A no-traffic street whose middle lies in a park (E 9 St through
+    // Tompkins Square, Jefferson St through Seward Park) is a park path
+    // in the centreline data, not a carriageway: no road sheet, and no
+    // crosswalk head, across the lawn. Its junction mouths still get
+    // their fans below, where the crossing streets run.
+    if (g.oneway === 2 && contains(...middle(g.points))) continue
     const p = g.points, n = p.length, legs = []
     let total = 0
     for (let i = 2; i < n; i += 2) {
@@ -127,14 +141,18 @@ export function roadPlan(plan,bounds) {
     const ends = [[p[0],p[1]],[p[n-2],p[n-1]]].map(([x,z],end) => {
       const node = plan.at(g,end), way = node?.ways.find(w => w.segment === g && w.end === end)
       const d = way ? clear(node,way) : 0
-      return {trim:Math.min(d,total/2),crossing:d > 0}
+      // The sheet's head paints a crosswalk and stop line: only where a
+      // street actually crosses. A sharp bend (two ways) still trims
+      // for its junction piece, but paints no crossing across itself,
+      // and a highway arm gets no crosswalk across its carriageway.
+      return {trim:Math.min(d,total/2),
+        crossing:d > 0 && node.ways.length >= 3 && g.cls !== 3}
     })
     const a = ends[0].trim, b = total-ends[1].trim
-    if (b-a < .5) continue
     const color = tone(r)
     // The length [t0, t1] of the street, the sheet read from `from` down
     // it, facing along the street (dir 1) or back: one tile a leg.
-    const lay = (t0,t1,from,dir) => {
+    const lay = (t0,t1,from,dir,lift) => {
       for (const l of legs) {
         const lo = Math.max(t0,l.from), hi = Math.min(t1,l.from+l.len)
         if (hi-lo < .05) continue
@@ -142,7 +160,7 @@ export function roadPlan(plan,bounds) {
         const x = l.ax+l.ux*at-l.uz*shift, z = l.az+l.uz*at+l.ux*shift
         const yaw = Math.atan2(l.ux*dir,l.uz*dir)
         const v = from+(dir > 0 ? lo-t0 : t1-hi), d = hi-lo
-        const tile = {x,z,yaw,key:part,d,width,from:v,to:v+d,color}
+        const tile = {x,z,yaw,key:part,d,width,from:v,to:v+d,color,lift}
         // Corner offsets from the centre line (the far end first, as tileCorners).
         tile.lane = tileCorners(tile,0).map(([cx,,cz]) => {
           const o = (cx-l.ax)*-l.uz+(cz-l.az)*l.ux
@@ -150,6 +168,16 @@ export function roadPlan(plan,bounds) {
         })
         tiles.push(tile)
       }
+    }
+    // A short street between two wide crossings (a divided avenue's
+    // carriageway link) is trimmed away at both ends, and the two
+    // junction fans do not always meet over its bend: lay its plain
+    // sheet whole, a hair under the fans, so no wedge of bare land
+    // opens in the middle of the road.
+    if (b-a < .5) {
+      const [p0] = PLAIN[part]
+      lay(0,total,p0,1,LIFT-.008)
+      continue
     }
     // Half a block of the sheet from each crossing (32 m at most), the
     // rest in its plain lengths.
@@ -171,16 +199,52 @@ export function roadPlan(plan,bounds) {
   // the others), the sheet's junction part laid along its first way.
   const [x0,z0,x1,z1] = bounds
   for (const node of plan.junctions) {
-    if (node.x < x0 || node.x >= x1 || node.z < z0 || node.z >= z1 || node.ways.length < 2) continue
+    if (node.x < x0 || node.x >= x1 || node.z < z0 || node.z >= z1) continue
+    // A street that ends: a flattened half-disc apron past its last
+    // point, kerb to kerb, instead of the sheet stopping square in
+    // whatever ground lies beyond. Highways end at ramps, not aprons.
+    if (node.ways.length === 1) {
+      const w = node.ways[0]
+      if (w.segment.cls === 3) continue
+      const [k0,k1] = w.segment.sides, [left,right] = w.end ? [k1,k0] : [k0,k1]
+      const r = (left+right)/2, mid = (right-left)/2
+      const r2 = random(((Math.round(node.x*7)*83492791)^(Math.round(node.z*7)*2654435761))>>>0)
+      const part = 'small', color = tone(r2), [pu,pv,pw,ph] = atlas[part], m = .045
+      const uv = (al,ac) => [(pu+m+(ac+r)/(2*r)*(pw-2*m))/64,1-(pv+m+(al+r)/(2*r)*(ph-2*m))/64]
+      const centre = [node.x+w.uz*mid,node.z-w.ux*mid]
+      const lane = ([x,z]) => [x-node.x,z-node.z,r+PAVEMENT,r+PAVEMENT]
+      let prev = null
+      for (let k = 0; k <= 6; k++) {
+        const th = Math.PI*k/6, ac = mid+r*Math.cos(th), al = -.72*r*Math.sin(th)
+        const p = [node.x+w.ux*al+w.uz*ac,node.z+w.uz*al-w.ux*ac]
+        if (prev) tiles.push({poly:[centre,prev.p,p,centre],
+          uv:[uv(0,mid),uv(prev.al,prev.ac),uv(al,ac),uv(0,mid)],
+          lane:[lane(centre),lane(prev.p),lane(p),lane(centre)],key:part,color,apron:true})
+        prev = {p,al,ac}
+      }
+      continue
+    }
+    if (node.ways.length < 2) continue
     const corners = [], heads = []
-    for (const w of node.ways) {
-      const trim = Math.min(clear(node,w),lengthOf(w.segment.points)/2)
-      if (trim < .5) { heads.length = 0; break }
+    // One short way must not kill the whole junction piece: its head
+    // is clamped to half a metre, and only a junction no way needs
+    // clearing at (a straight-through bend) is skipped, where the
+    // segment tiles already meet.
+    const trims = node.ways.map(w =>
+      Math.min(clear(node,w),lengthOf(w.segment.points)/2))
+    if (Math.max(...trims) < .5) continue
+    for (const [wi,w] of node.ways.entries()) {
+      const trim = Math.max(.5,trims[wi])
       // The roadway either side of the centre line, looking out along w
       // (across: to its right).
       const [k0,k1] = w.segment.sides, [left,right] = w.end ? [k1,k0] : [k0,k1]
       heads.push({w,trim,left,right})
       for (const m of [-left,right]) corners.push([node.x+w.ux*trim+w.uz*m,node.z+w.uz*trim-w.ux*m])
+      // The head's centre too: without it the fan's edge between a
+      // head corner and a near kerb corner cuts across the way's
+      // centre line short of its head, leaving a wedge of no road
+      // at acute junctions.
+      corners.push([node.x+w.ux*trim,node.z+w.uz*trim])
     }
     if (heads.length < 2) continue
     // Where the kerbs of each two streets meet, short of their heads: the
@@ -219,8 +283,20 @@ export function roadPlan(plan,bounds) {
 }
 
 // Lay the tiles into a layer (build.js Layer with a 'lane' of 4) at the
-// street y, a little above the land so the two never fight.
-export const LIFT = .015
+// street y, a little above the land so the two never fight. The sheet
+// also stands above every unclipped ground polygon: the parks' lawns
+// (LAWN_LIFT, park/ground.js and build.js buildBase) and the pavement
+// band round each building (build.js), whose outlines in the data run
+// across carriageways and junction corners — 73 of the 216 named parks
+// overlap a drawn carriageway, the High Line's polygon over 10 Ave among
+// them. At the old heights (lawn .06 over sheet .015) that grass
+// covered the junction and its crosswalks; now the asphalt and its
+// markings win wherever a carriageway is drawn, and the grass shows
+// only where no road is. Raised paving that is trimmed clear of
+// carriageways (the pavement slabs, the lot strips, the median) stays
+// above the sheet, as a kerb should.
+export const LIFT = .02
+export const LAWN_LIFT = .008
 export function layRoad(layer,tiles,y) {
   const up = [0,1,0]
   for (const t of tiles) {
@@ -233,7 +309,7 @@ export function layRoad(layer,tiles,y) {
       for (let k = 0; k < 4; k++) layer.more.lane.set(lane[k],4*(base+k))
       continue
     }
-    const [a,b,c,d] = tileCorners(t,y+LIFT), uv = t.from === undefined ? sheetUV(t.key) : sheetUV(t.key,t.from,t.to)
+    const [a,b,c,d] = tileCorners(t,y+(t.lift ?? LIFT)), uv = t.from === undefined ? sheetUV(t.key) : sheetUV(t.key,t.from,t.to)
     // The layer winds a quad as a, c, b and a, d, c: given in the order
     // that faces it up.
     const style = {color:t.color,kind:'asphalt'}
