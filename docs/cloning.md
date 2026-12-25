@@ -2,7 +2,8 @@
 
 Everything needed to recreate this fork — including its Cloudflare
 deployment at `swing.kronosdev.workers.dev`, on your own workers.dev
-subdomain — from the repository alone. State as of 2026-12-25.
+subdomain — from the repository plus its MediaFire asset bundle.
+State as of 2026-12-25.
 
 ## Branches: stable and testing
 
@@ -17,12 +18,10 @@ build from `main`, then bring the testing branch up to date with
 `main` before the next round. A fix that must reach the stable build
 goes onto `main` and is merged back into the testing branch.
 
-Current state (2026-12-25): the first promotion has not happened yet.
-`main` still sits at the upstream base the fork started from, so a
-clone of `main` alone does not yet contain the expansion — clone the
-testing branch to recreate this fork and its current deployment, as
-below. Once the first promotion lands, `main` is the branch to clone
-for the stable game and the testing branch is for work in progress.
+Current state (2026-12-25): the first promotion has landed — `main`
+holds the stable expansion snapshot and is the branch to clone to
+recreate the live game. The testing branch is for work in progress
+and may be ahead of, behind, or broken relative to `main`.
 
 ## Prerequisites
 
@@ -39,60 +38,71 @@ for the stable game and the testing branch is for work in progress.
 ```sh
 git clone https://github.com/Aaryan-Umar/swingverse.git
 cd swingverse
-git checkout feat/spidermiles-world-expansion   # testing branch: the expansion (main = stable, see above)
+git checkout main   # stable; feat/spidermiles-world-expansion = testing
 npm ci
-npm run setup   # checks Node/FFmpeg/Blender and names every missing piece
+npm run assets  # downloads the MediaFire bundle and unzips it into place
+npm run setup   # verifies everything is present
+npm run dev     # build + serve at http://127.0.0.1:4173/
 ```
 
 A plain clone lands on the repository's default branch. Choose
 deliberately: `git checkout main` for the stable line,
-`git checkout feat/spidermiles-world-expansion` for the testing line
-with the newest work. The rest of this guide (asset bundle, build,
-deploy) describes the testing branch until the first promotion, after
-which the same steps apply to `main` for a stable build.
+`git checkout feat/spidermiles-world-expansion` for the testing line.
+The asset bundle, build and deploy steps below apply to either.
 
 ## What is in the clone
 
-Everything except the generated `out/` pieces: all code, every skin,
-jacket and outfit (316 files, ~104 MB in `src/player/suit-data/`,
-wardrobe in `src/player/wardrobe.js`), KTX2 textures
-(`docs/ktx2.md`), subway/interior/train asset binaries
-(`src/expansion/glb-data/`), paintings, city data and tests. The
-tracked tree is ~173 MB, mostly binary assets. Git LFS is not used;
-a plain clone gets everything. (If the repo ever moves to normal
-pushes, `*.ktx2`, `src/expansion/glb-data/*.bin` and `*.glb` are the
-LFS candidates.)
+All code, docs and tests, the wardrobe definitions
+(`src/player/wardrobe.js`), the island city data, the painting and
+portrait WebPs, and every asset embedded in JavaScript (helicopter,
+props, animations). Git LFS is not used.
 
 ## What is not, and why
 
-`out/` is gitignored. It holds generated files (scene pack, sounds,
-builds, screenshots — several GB locally) and the character model
-`out/scans/Carla.glb`. The model is built from two free Renderpeople
-downloads (`rp_carla_rigged_001_FBX.zip`,
-`rp_nathan_animated_003_walking_FBX.zip`) under Renderpeople's terms,
-so it is not redistributed in this repository. Two ways to fill the
-gap: the asset bundle (fast) or building it yourself (licence-clean
-for anyone).
+Two groups of files are not in the GitHub clone:
+
+- **397 binary asset files** the snapshot push cannot carry: suit
+  geometry/textures (`src/player/suit-data/`, 316 files), subway /
+  interior / train data (`src/expansion/glb-data/`, 24), PBR textures
+  (`art/textures/`, 54) and the painting KTX2s (`art/*.ktx2`, 3).
+  Some are script-regenerable once their sources exist; the suit and
+  GLB sets need source downloads and intermediates that are not in
+  the repo, so they are not easily regenerated from a clone alone.
+- **The generated `out/` pieces**: character model
+  `out/scans/Carla.glb`, the other people, scene pack and sounds.
+  `out/` is gitignored; the model is built from two free Renderpeople
+  downloads (`rp_carla_rigged_001_FBX.zip`,
+  `rp_nathan_animated_003_walking_FBX.zip`) under Renderpeople's
+  terms, so it is not redistributed in this repository.
+
+Two ways to fill the gap: the asset bundle (fast) or building it
+yourself (licence-clean for anyone, but see the note in 2b).
 
 ## 2a. Fast path: the asset bundle (MediaFire)
 
-Download
-[swingverse-assets-bundle.zip](https://www.mediafire.com/file/jhndt8b0jp0z75z/swingverse-assets-bundle.zip/file)
-(~38 MB) and unzip it at the repository root, so the generated
-pieces land in `out/`:
+One command downloads
+[swingverse-mediafire-bundle.zip](https://www.mediafire.com/file/rbsqb1e2krq5tds/swingverse-mediafire-bundle.zip)
+(152 MB, 426 files), verifies its checksum, and unzips it into the
+correct places:
 
 ```sh
-unzip swingverse-assets-bundle.zip   # creates out/scans, out/pack.bin, out/people, out/sound
-ls out/scans/Carla.glb out/pack.bin out/people out/sound/crossings.mp3
+npm run assets  # download + verify + install the bundle
 npm run setup   # should now report ready (Blender/FFmpeg not needed)
 npm run dev     # build + serve at http://127.0.0.1:4173/
 ```
 
-The bundle holds `out/scans/` (~25 MB, the character model),
-`out/pack.bin` (~7 MB, the packed scene), `out/people/` (~1 MB, the
-other playable people) and `out/sound/` (~5 MB, city sounds and
-score). If your unzip nests them under an extra folder, move that
-folder's `out/` to the repository root and re-check the `ls` above.
+The bundle holds the 397 binary files above plus the 29 generated
+`out/` pieces: `out/scans/Carla.glb` and `out/scans/people/*.glb`
+(the character models), `out/pack.bin` (the packed scene),
+`out/people/*.bin` (the other playable people) and
+`out/sound/crossings.mp3` + `rooftops-0..15.mp3` (city sounds and
+score). Paths inside the zip are repo-relative.
+
+If MediaFire is unreachable from the script, download the zip in a
+browser and install it by hand — either
+`npm run assets -- --file /path/to/swingverse-mediafire-bundle.zip`
+or unzip it at the repository root yourself. `npm run assets --
+--check` reports what is installed without downloading anything.
 
 Licence caution: the bundle contains the Renderpeople-derived
 character model. It is a personal-rebuild convenience for people
@@ -101,6 +111,14 @@ redistribution right in the model or in any other asset recorded in
 `ASSET-LICENCES.md`. Do not re-upload it as your own.
 
 ## 2b. Build it yourself (no bundle)
+
+Note: the steps below rebuild only the generated `out/` pieces. The
+397 binary asset files also have to be regenerated or re-downloaded
+from their sources (`ASSET-LICENCES.md` records each one; the suit
+and subway/interior/train sets need account-gated source downloads
+and pipeline intermediates), so this path does not recreate the live
+game exactly without that extra work. The bundle in 2a is the
+complete path.
 
 1. Download the two Renderpeople FBX archives named above from
    renderpeople.com/free-3d-people into one directory, then build
@@ -146,10 +164,8 @@ stable from a clean `main`, testing from
 a deploy from either branch replaces the same live site — a testing
 deploy overwrites the stable build and vice versa. Check
 `git branch --show-current` (and that the tree is clean for a stable
-deploy) before running `npm run deploy`. Until the first promotion
-to `main`, deploys of this fork come from the testing branch and are
-testing deploys, including the current
-`swing.kronosdev.workers.dev`.
+deploy) before running `npm run deploy`. The current
+`swing.kronosdev.workers.dev` is the stable build from `main`.
 
 This recreates `swing.kronosdev.workers.dev` under your account.
 The address is `<worker-name>.<your-subdomain>.workers.dev`: the
@@ -199,7 +215,7 @@ databases or bindings:
   `PORT` (local preview server only).
 - CI deployment is separate, manual and off by default; it is the
   only path that uses repository secrets (`CLOUDFLARE_API_TOKEN`,
-  `CLOUDFLARE_ACCOUNT_ID`, `SWINGVERSE_ASSETS_URL`) — see
+  `CLOUDFLARE_ACCOUNT_ID`) — see
   `docs/integrations.md`. Run it from `main` for the stable
   deployment; running it from the testing branch deploys a testing
   build over the same Worker. A local `npm run deploy` uses your

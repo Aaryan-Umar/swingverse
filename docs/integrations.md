@@ -34,9 +34,7 @@ The `deploy` job runs only when all of these are true:
    ships: run it from `main` for the stable deployment. Running it
    from `feat/spidermiles-world-expansion` deploys a testing build,
    and because there is one `swing` Worker it replaces the stable
-   build at the same address until `main` is deployed again. (Until
-   the first promotion to `main`, this fork's deploys come from the
-   testing branch and are testing deploys.)
+   build at the same address until `main` is deployed again.
 2. The repository variable `ENABLE_CI_DEPLOY` is set to `true`
    (Settings → Secrets and variables → Actions → Variables).
 3. These repository secrets exist (same settings page → Secrets). The
@@ -45,16 +43,11 @@ The `deploy` job runs only when all of these are true:
      Workers on the account (Cloudflare dashboard → My Profile → API
      Tokens; the "Edit Cloudflare Workers" template fits).
    - `CLOUDFLARE_ACCOUNT_ID` — the account that owns the `swing` Worker.
-   - `SWINGVERSE_ASSETS_URL` — a URL serving a `.tar.gz` of the real
-     generated files the repo does not hold: `pack.bin` and
-     `people/*.bin` (the contents of `out/` from a machine that has the
-     character model, e.g. `tar -czf assets.tar.gz -C out pack.bin people`).
-     Host it somewhere private; anyone with the URL can download the
-     character packs. The job refuses a `pack.bin` under 1 MB, so a stub
-     can never be deployed over the live game.
 
-The job then generates the score (`npm run sound`, ffmpeg is preinstalled
-on the runner), builds `out/edge`, and deploys with the same wrangler
+The job then downloads the real assets with `npm run assets` (the
+MediaFire bundle, checksum-verified; a failed download stops the job
+so a stub can never be deployed over the live game), builds
+`out/edge`, and deploys with the same wrangler
 version as `npm run deploy`. It is attached to the `production`
 environment, so required reviewers can be added there if wanted.
 

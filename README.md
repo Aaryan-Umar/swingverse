@@ -148,19 +148,21 @@ The pill at the top right names the course raced now: the city's name on the cit
 
 ## Build it yourself
 
-You need Node 24, npm, FFmpeg with `libmp3lame`, and a browser with hardware-accelerated WebGL 2. To build the character you also need Blender 5.2 and ImageMagick. A clone contains everything except the character model (licence, below); [`docs/cloning.md`](docs/cloning.md) is the complete version, including the optional asset bundle ([swingverse-assets-bundle.zip on MediaFire](https://www.mediafire.com/file/jhndt8b0jp0z75z/swingverse-assets-bundle.zip/file)) that supplies the generated `out/` pieces so a clone can skip Blender and FFmpeg, and the full steps to recreate the Cloudflare deployment on your own workers.dev subdomain.
+You need Node 24, npm, and a browser with hardware-accelerated WebGL 2. A GitHub clone holds the code but not the binary assets (suits, subway/interior/train data, textures) or the generated `out/` pieces (character model, people, scene pack, sounds); one command downloads that bundle from MediaFire and unzips it into place. [`docs/cloning.md`](docs/cloning.md) is the complete version, including building everything yourself instead (Blender 5.2, ImageMagick and FFmpeg with `libmp3lame`) and the full steps to recreate the Cloudflare deployment on your own workers.dev subdomain.
 
 Pick the branch first (see [Branches](#branches)): `main` is the
 stable line, `feat/spidermiles-world-expansion` is the testing line
-where the expansion is developed. Until the first promotion to
-`main`, the testing branch is the one that contains this fork, so
-build from it:
+where the expansion is developed.
 
 ```sh
-git checkout feat/spidermiles-world-expansion   # testing; main = stable
+git checkout main   # stable; feat/spidermiles-world-expansion = testing
 npm ci
-npm run setup   # checks prerequisites and names anything missing
+npm run assets  # downloads the MediaFire asset bundle and installs it
+npm run setup   # verifies everything is present
+npm run dev     # builds and serves at http://127.0.0.1:4173/
 ```
+
+The bundle is [swingverse-mediafire-bundle.zip on MediaFire](https://www.mediafire.com/file/rbsqb1e2krq5tds/swingverse-mediafire-bundle.zip) (152 MB, 426 files); `npm run assets` fetches, checksum-verifies and extracts it, so there is nothing to unzip by hand. The steps below are the build-it-yourself alternative for the character model and generated pieces.
 
 ### 1. Get the character model
 
@@ -249,8 +251,7 @@ Deploy from the branch that matches the build you mean to ship (see
 testing deploy. Both go to the same `swing` Worker, so either one
 replaces the live site — check `git branch --show-current` before
 deploying, and do not deploy a dirty working tree as the stable
-build. Until the first promotion lands on `main`, deploys of this
-fork come from the testing branch and are testing deploys.
+build. The live site is the stable build from `main`.
 
 The [Worker config](wrangler.jsonc) serves `out/edge`. The page, the scene, play counts, the race and the crowd go through [`worker/index.js`](worker/index.js) (`run_worker_first`); every other file is sent by Cloudflare's asset host without running the Worker, with the type, caching and framing rules the Worker would give it, which the build writes into `out/edge/_headers` from [`worker/files.js`](worker/files.js). A file missing there still reaches the Worker, which answers 404. The build stops if it writes a file that would be served any other way.
 

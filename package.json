@@ -26,7 +26,8 @@
     "island:data": "node tools/island/build.mjs",
     "edge": "npm run pack && vite build --mode edge",
     "deploy": "npm run edge && npx wrangler@4.173.1 deploy",
-    "setup": "node scripts/setup.mjs"
+    "setup": "node scripts/setup.mjs",
+    "assets": "node scripts/download-assets.mjs"
   },
   "dependencies": {
     "@fontsource/barlow": "5.2.6",
