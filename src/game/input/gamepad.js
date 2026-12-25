@@ -1,33 +1,35 @@
-// Bits follow the browser's standard gamepad button order.
-const A=1, B=2, Y=1<<3, LB=1<<4, RB=1<<5, LT=1<<6, RT=1<<7, VIEW=1<<8, MENU=1<<9, RS=1<<11
+// Bits follow the browser's standard gamepad button order. Pads that
+// report a non-standard mapping still get the same layout as a fallback:
+// most Xbox/PlayStation/Switch pads are standard in Chrome, and a pad
+// that is not is better playable than ignored.
+const A=1, B=2, X=1<<2, Y=1<<3, LB=1<<4, RB=1<<5, LT=1<<6, RT=1<<7, VIEW=1<<8, MENU=1<<9, LS=1<<10, RS=1<<11
 const UP=1<<12, DOWN=1<<13, LEFT=1<<14, RIGHT=1<<15
+const DPAD=UP|DOWN|LEFT|RIGHT
 
-// There is no polling until the browser reports a recognised standard pad.
+// There is no polling until the browser reports a usable pad.
 // Keep the menu responsive even when the simulation is paused.
 export function gamepad(on, state, held, ui, invoke) {
   let index, frame, previous = 0, blocked = 0
+  let rsAt = 0, rsZoomed = false, viewAt = 0, viewHeld = false
   let lastMode = '', lastMove = null
-  const pad = {x:0,y:0,run:false,dx:0,dy:0,zoom:0,reset,dispose:disconnect,rumble,feel,haptic}
+  let navDir = 0, navAt = 0, lastPoll = 0
+  const pad = {x:0,y:0,run:false,crouch:false,walk:false,strafe:false,emote:null,dx:0,dy:0,zoom:0,reset,dispose:disconnect,rumble,feel,haptic}
 
-  // The pad in use, if it can rumble.
   function actuator() {
     if (index === undefined) return null
     const g = navigator.getGamepads?.()[index]
     const act = g?.connected && g.vibrationActuator
     return act?.playEffect ? act : null
   }
-  // Whether the pad can rumble: the pause menu offers Vibration for it then.
   function haptic() { return !!actuator() }
 
   function rumble(strong = 0, weak = 0, duration = 60) {
-    // Vibration off in the pause menu silences the pad as it does the phone.
     if (state.haptics === false || ui.device !== 'gamepad') return
     const act = actuator()
     if (!act) return
     try {
       act.playEffect('dual-rumble', {
-        startDelay: 0,
-        duration,
+        startDelay: 0, duration,
         weakMagnitude: Math.max(0, Math.min(1, weak)),
         strongMagnitude: Math.max(0, Math.min(1, strong))
       })?.catch?.(() => {})
@@ -58,6 +60,8 @@ export function gamepad(on, state, held, ui, invoke) {
     previous = 0
     pad.x = pad.y = pad.dx = pad.dy = pad.zoom = 0
     pad.run = false
+    pad.crouch = false; pad.walk = false; pad.strafe = false; pad.emote = null; rsZoomed = true
+    navDir = 0; viewHeld = false
     lastMode = ''
     lastMove = null
   }
@@ -69,6 +73,15 @@ export function gamepad(on, state, held, ui, invoke) {
     reset()
     blocked = 0
     ui.unplug()
+    // Another pad already plugged in takes over without a replug.
+    const next = [...(navigator.getGamepads?.() ?? [])].find(usable)
+    if (next) adopt(next)
+  }
+  const usable = g => !!g?.connected && g.axes.length >= 4
+  function adopt(g) {
+    index = g.index
+    previous = 0; blocked = 0
+    frame = requestAnimationFrame(poll)
   }
 
   function scale(x, y, dead) {
@@ -80,6 +93,9 @@ export function gamepad(on, state, held, ui, invoke) {
     if (!g?.connected) return disconnect()
     frame = requestAnimationFrame(poll)
     if (!document.hasFocus()) return
+    const now = performance.now()
+    const dt = Math.min(.05, lastPoll ? (now-lastPoll)/1000 : 1/60)
+    lastPoll = now
     let bits = 0
     for (let i=0;i<16;i++) {
       const b = g.buttons[i]
@@ -87,44 +103,100 @@ export function gamepad(on, state, held, ui, invoke) {
     }
     blocked &= bits
     bits &= ~blocked
-    const down = bits & ~previous
+    const down = bits & ~previous, up = previous & ~bits
     previous = bits
     const [x,y,u,v] = g.axes
     const move = scale(x,y,.16), aim = scale(u,v,.14)
     if (move || aim || down) ui.activity('controller')
-    if (down & MENU) return invoke('togglePause')
-    // View restarts on the summit from anywhere, a race's results card included.
-    if (down & VIEW) return invoke('reset')
-    // Y opens the big map, from play or the pause menu, and closes it.
-    if (down & Y) return invoke('map')
+    if (down) invoke('introSkip')
+    const lt = !!(bits & LT)
+    if (down & MENU) {
+      if (lt) invoke('leaderboard')
+      else invoke('togglePause')
+      return
+    }
+    // View: tap toggles first/third person, hold restarts. LT+View is
+    // the leaderboard (Tab's job), so a stray tap never wipes a run.
+    if (down & VIEW) { viewAt = now; viewHeld = false }
+    if ((bits & VIEW) && !viewHeld && now-viewAt > 650) {
+      viewHeld = true
+      if (!lt) invoke('reset')
+    }
+    if ((up & VIEW) && !viewHeld && now-viewAt < 650) {
+      if (lt) invoke('leaderboard')
+      else invoke('toggleView')
+    }
     if (state.paused) {
-      if (down & B) invoke('togglePause')
+      // Analog sticks: left moves focus (with repeat), right scrolls /
+      // pans the map. ui.padAxes routes to the atlas when it is open.
+      ui.padAxes?.(x*move, y*move, u*aim, v*aim, dt)
+      const dir = Math.abs(y) > .55 && Math.abs(y) >= Math.abs(x) ? (y > 0 ? 2 : -2)
+        : Math.abs(x) > .55 ? (x > 0 ? 1 : -1) : 0
+      if (dir && dir !== navDir) { ui.navigate(dir); navDir = dir; navAt = now }
+      else if (dir && now-navAt > 420) { ui.navigate(dir); navAt = now-260 }
+      else if (!dir) navDir = 0
+      if (down & LB) ui.navigate(-3)
+      else if (down & RB) ui.navigate(3)
+      else if (down & B) invoke('togglePause')
       else if (down & A) ui.navigate(0)
+      else if (down & X) ui.navigate(4)
+      else if (down & Y) invoke('map')
       else if (down & UP) ui.navigate(-2)
       else if (down & DOWN) ui.navigate(2)
       else if (down & LEFT) ui.navigate(-1)
       else if (down & RIGHT) ui.navigate(1)
       return
     }
-    // A click of the right stick faces the race's sphere.
-    if (down & RS) invoke('face')
+    if ((down & Y) && !lt) return invoke('map')
+    if ((down & Y) && lt) invoke('dance')
+    // LT chords for the keyboard-only verbs: flips, dance (above),
+    // hide HUD, walk/strafe toggles. Bare buttons keep their jobs.
+    if (lt && (down & A)) invoke('flipFront')
+    if (lt && (down & B)) invoke('flipBack')
+    if (lt && (down & RS)) invoke('hide')
+    if (lt && (down & LS)) pad.walk = !pad.walk
+    if (lt && (down & X)) { /* throw, below */ }
+    if (down & RS) { rsAt = now; rsZoomed = false }
+    if ((up & RS) && !rsZoomed && !lt && now-rsAt < 350)
+      invoke('face')
     pad.x = x*move
     pad.y = -y*move
     pad.dx = -u*aim*2.8
     pad.dy = v*aim*1.6
-    pad.zoom = (!!(bits & LB) - !!(bits & RB))*4
-    pad.run = !!(bits & LT)
+    // LT is also the combat chord modifier: LT+X throws, LT+RB is
+    // the web gadget (crouch LB + that plants the trip web instead).
+    const chord = lt && !!(bits & (X|RB))
+    const zoomChord = !!(bits & RS) && !!(bits & (LB|RB))
+    if (zoomChord) rsZoomed = true
+    pad.zoom = zoomChord ? (!!(bits & LB) - !!(bits & RB))*4 : 0
+    pad.run = lt && !chord && !(bits & (A|B|Y|RS|LS))
+    pad.strafe = lt && !!(bits & LB) && !zoomChord
     held.grip.set('pad',bits & RT)
-    held.jump.set('pad',bits & A)
-    held.dive.set('pad',bits & B)
+    held.jump.set('pad',(bits & A) && !lt)
+    held.dive.set('pad',(bits & B) && !lt)
+    held.attack?.set('pad',(bits & X) && !chord)
+    held.webShot?.set('pad',(bits & RB) && !chord && !zoomChord)
+    held.throwProp?.set('pad',chord && (bits & X))
+    held.gadget?.set('pad',chord && (bits & RB))
+    held.tripWeb?.set('pad',chord && (bits & RB) && (bits & LB))
+    pad.crouch = !!(bits & LB) && !zoomChord && !lt
+    held.dodge?.set('pad',(bits & LS) && !lt)
+    if (!lt && (down & DPAD)) {
+      // While dancing, left/right switch the dance instead of emoting.
+      if (down & LEFT) { if (state.dancing) invoke('previousDance'); else pad.emote = 'selfie' }
+      else if (down & RIGHT) { if (state.dancing) invoke('nextDance'); else pad.emote = 'point' }
+      else pad.emote = down & UP ? 'wave' : 'thumbs'
+    }
   }
 
   on(window,'gamepadconnected',e=>{
-    const g = e.gamepad
-    if (index !== undefined || g.mapping !== 'standard' || g.axes.length < 4) return
-    index = g.index
-    frame = requestAnimationFrame(poll)
+    if (index !== undefined || !usable(e.gamepad)) return
+    adopt(e.gamepad)
   })
   on(window,'gamepaddisconnected',e=>{if(e.gamepad.index === index) disconnect()})
+  // A pad plugged in before the page loaded only reports on a press in
+  // some browsers; if it is already visible, take it now.
+  const already = [...(navigator.getGamepads?.() ?? [])].find(usable)
+  if (already) adopt(already)
   return pad
 }

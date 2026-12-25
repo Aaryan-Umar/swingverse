@@ -36,11 +36,18 @@ const title = word => word[0].toUpperCase()+word.slice(1)
 // false leaves it out where the device cannot do it.
 export const SETTINGS = [
   {do:'toggleSound', name:'Sound', show:onOff('sound','sound','muted')},
-  {do:'toggleNight', name:'Sky', choice:true,
-    show:s=>({on:!!s.night, value:s.night?'Dusk':'Sunset', icon:s.night?'moon':'sun'})},
+  {do:'cycleSky', name:'Sky', label:'Sky and day night cycle', choice:true,
+    show:s=>({value:title(s.sky||'cycle'), icon:s.sky==='night'?'moon':'sun'})},
+  {do:'cycleWeather', name:'Weather', choice:true,
+    show:s=>({value:title(s.weather||'auto'), icon:'cloud'})},
+  {do:'toggleHealth', name:'Health', label:'Health and fall damage', show:onOff('health','heart','heart')},
   {do:'quality', name:'Graphics', choice:true, show:s=>({value:title(s.quality||'auto'), icon:'gauge'})},
   // The camera assist: on, the view turns by itself to follow the player.
   {do:'toggleAssist', name:'Auto cam', label:'Auto camera, follows you', show:onOff('assist','auto','manual')},
+  // First person from the eyes, or the third-person boom (V, or a click
+  // of the left stick). A choice, lit both ways.
+  {do:'toggleView', name:'View', label:'View, first or third person', choice:true,
+    show:s=>({value:s.view==='first'?'First':'Third', icon:s.view==='first'?'manual':'auto'})},
   // One switch for the phone's pulse and the gamepad's rumble: shown where
   // the phone can vibrate (navigator.vibrate, which an iPhone lacks) or the
   // pad in use can rumble.
@@ -53,6 +60,20 @@ export const SETTINGS = [
   // The music: the radio, or the game's own score where the radio is not
   // offered (radio/index.js names it then), on or off, as M and the switch
   // under the map do.
+  {do:'cycleTraffic', name:'Traffic', label:'Traffic density', choice:true,
+    show:s=>({value:title(s.traffic||'full'), icon:'car'})},
+  {do:'cyclePeople', name:'People', label:'Pedestrian density', choice:true,
+    show:s=>({value:title(s.people||'full'), icon:'people'})},
+  {do:'cycleStyle', name:'Style', label:'Graphics style', choice:true,
+    show:s=>({value:title(s.style||'real'), icon:'gauge'})},
+  {do:'toggleHood', name:'Hood', label:'Hood up or down', show:onOff('hood','sun','moon')},
+  {do:'toggleDevMode', name:'Dev mode', label:'Dev mode, show test suit variants A to Q, freeze capture and expressive lenses', show:onOff('devMode','code','code')},
+  {do:'copyFreezeReport', name:'Freeze log', label:'Copy freeze report', onlyDev:true, choice:true,
+    show:s=>({value:s.freezeCopied?'Copied ✓':s.freezeHitches?`${s.freezeHitches} · copy`:'Copy report',icon:'code'})},
+  {do:'toggleDevStats', name:'Stats', label:'Stats overlay, FPS, memory and renderer load', onlyDev:true,
+    show:onOff('devStats','gauge','gauge')},
+  {do:'cycleAnimLab', name:'Anim lab', label:'Animation lab, compare Mixamo, SupaVoxel and Stride', onlyDev:true, choice:true,
+    show:s=>({value:{mixamo:'Mixamo',supavoxel:'SupaVoxel',stride:'Stride'}[s.animLab||'mixamo'],icon:'code'})},
   {do:'toggleMusic', name:'Radio', label:'Radio', show:onOff('music','radio','quiet')}
 ]
 
@@ -61,13 +82,14 @@ export const SETTINGS = [
 export const spoken = (entry, look) => (entry.label||entry.name)+('on' in look && !entry.choice ? '' : ': '+look.value)
 
 // Whether a setting is offered to this kind of player on this device.
-export const offered = (entry, mode, device={}) =>
+export const offered = (entry, mode, device={}, state={}) =>
+  (!entry.onlyDev || !!state.devMode) &&
   (!entry.only || entry.only.includes(mode)) && (!entry.able || !!entry.able(device,mode))
 
 export function setting(entry, state, device={}, mode='keys') {
   const look = entry.show(state)
   const kind = entry.choice ? 'choice' : 'switch'
-  const hidden = offered(entry,mode,device) ? '' : ' hidden'
+  const hidden = offered(entry,mode,device,state) ? '' : ' hidden'
   const pressed = 'on' in look ? ` aria-pressed="${look.on}"` : ''
   return `<button data-do="${entry.do}" type="button" class="${kind}"${pressed} aria-label="${spoken(entry,look)}"${hidden}>`+
     `${icon(look.icon)}<span>${entry.name}</span><b>${look.value}</b></button>`
@@ -79,12 +101,17 @@ export function setting(entry, state, device={}, mode='keys') {
 export function markup({signup=false, state={}, device={}, mode='keys'}={}) {
   return `
         <div class="page">
-        <header>
-          <h2 id="pause-title">Paused</h2>
+        <header class="pause-head">
+          <div class="pause-title-wrap">
+            <p class="pause-eyebrow">Swingverse</p>
+            <h2 id="pause-title">Paused</h2>
+            <p class="pause-subtitle">Take a breath. The city can wait.</p>
+          </div>
           ${button('resume','Resume','play','Esc')}
         </header>
+        <div class="pause-section"><span>Play</span><i></i></div>
         <div class="actions" role="group" aria-label="Menu">
-          ${tile('entry','Account','swatch')}
+          ${tile('entry','Customizer','swatch')}
           ${tile('crowd','Multiplayer','people')}
           ${button('board','Leaderboard','trophy','Tab')}
           ${tile('map','Map','map')}
@@ -96,6 +123,7 @@ export function markup({signup=false, state={}, device={}, mode='keys'}={}) {
           <button data-do="leaveCourse" type="button" hidden>${icon('exit')}<span>Leave course</span></button>
           <button data-do="ownCourse" type="button" hidden>${icon('course')}<span>Your course</span></button>
         </div>
+        <div class="pause-section settings-head"><span>Settings</span><i></i><small>Saved automatically</small></div>
         <div class="settings" role="group" aria-label="Settings">
           ${SETTINGS.map(entry=>setting(entry,state,device,mode)).join('\n          ')}
         </div>

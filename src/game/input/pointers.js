@@ -98,6 +98,9 @@ export function pointers(on, canvas, state, held, ui, invoke, feel=()=>{}) {
   // and is never a look: the browser's own (autoscroll, or a paste) is
   // stopped here, on the game alone. The wheel still zooms.
   on(canvas,'mousedown',e=>{
+    if (captured() && !state.paused && (e.button === 0 || e.button === 2)) {
+      held[e.button === 0 ? 'attack' : 'webShot']?.set('mouse',true); return
+    }
     if (e.button !== 1) return
     prevent(e)
     if (state.paused) return
@@ -105,6 +108,10 @@ export function pointers(on, canvas, state, held, ui, invoke, feel=()=>{}) {
     ui.activity('keys')
   })
   on(canvas,'auxclick',e=>{ if (e.button === 1) prevent(e) })
+  on(window,'mouseup',e=>{
+    if (e.button === 0) held.attack?.set('mouse',false)
+    if (e.button === 2) held.webShot?.set('mouse',false)
+  })
   on(canvas,'wheel',e=>{
     if (state.paused) return
     prevent(e)

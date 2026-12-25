@@ -7,6 +7,20 @@ const { clamp, smoothstep } = MathUtils
 // OVER_MIN m) above the grip and still climbing away from it.
 const LOOSE = 3, OVER = .5, OVER_MIN = 8
 
+// A moving anchor (the helicopter's skids) is a deliberate catch, never a
+// substitute for the building line the pick chose: it only takes a throw
+// no building answered, aimed almost straight at it, whose arc bottom
+// (anchor height less the line's length, less the hand's height over the
+// feet) stays clear of the ground under the throw. The expansion's first
+// version let any helicopter inside a 63-degree cone steal the throw from
+// a building, which swapped the tuned short arc for a huge slow pendulum
+// on a moving point and dragged its bottom toward the street.
+export function acceptMovingAnchor(moving,building,ground) {
+  if (!moving || building) return false
+  const bottom = moving.point.y-moving.dist-1.28
+  return moving.dot > .85 && moving.dist < 175 && bottom > ground+1.5
+}
+
 // A one-way rope constraint. Take up slack as we approach, pay in line
 // under load, and keep the tangential velocity on release.
 export function strand(geo,body,p,v,action) {
@@ -18,7 +32,7 @@ export function strand(geo,body,p,v,action) {
   let turn = 0, boost = 0, span, elapsed, peak = 0, back = false
   // `solid`: what a cast line hangs from (-1 for a hoist). `slack`: a held
   // line has gone over the top of its arc. `loose`: for how long.
-  let solid = -1, slack = false, loose = 0
+  let solid = -1, slack = false, loose = 0, pulled = false
 
   function reset() {
     drift.set(0,0,0)
@@ -31,10 +45,40 @@ export function strand(geo,body,p,v,action) {
     turn = boost = action.releaseRise = 0
   }
 
+  // Timed pull (Shift tapped on the line): one per catch, best as the
+  // line comes through the low point under load. A well-timed pull
+  // reels a little line in and drives the legs through the bottom;
+  // too early or too late it does almost nothing and is not spent, so
+  // the press can be retried as the bottom arrives. Returns quality.
+  function pull(heading) {
+    if (!action.anchor || pulled) return 0
+    origin.copy(p).y += 1.28
+    axis.subVectors(action.anchor,origin)
+    const dist = axis.length()
+    if (dist < 6) return 0
+    const ahead = axis.dot(course)/dist
+    const window = (1-smoothstep(ahead,.02,.62))*smoothstep(ahead,-.38,-.04)
+    const loaded = smoothstep(v.length(),14,34)*smoothstep(action.age,.05,.25)
+    const quality = window*loaded
+    if (quality < .12) return 0
+    pulled = true
+    axis.multiplyScalar(1/dist)
+    tangent.copy(course).lerp(heading,.35)
+    tangent.addScaledVector(axis,-tangent.dot(axis))
+    if (tangent.lengthSq() > .01) {
+      tangent.normalize()
+      v.addScaledVector(tangent,1.6+3.6*quality)
+    }
+    length = Math.max(3,length*(1-.075*quality))
+    action.pullQuality = quality
+    action.pullAge = 0
+    return quality
+  }
+
   function release(wait=0) {
     cancel()
     if (action.anchor) {
-      last = action.anchor
+      last = action.anchor.moving ? action.anchor.clone() : action.anchor
       hand = -action.hand
     }
     if (wait <= .31) drift.set(0,0,0)
@@ -42,10 +86,12 @@ export function strand(geo,body,p,v,action) {
     action.hand = 0
     action.tension = 0
     action.anchor = null
+    action.anchorMoving = false
     action.slack = 0
     fast = peak = 0
     solid = -1
     slack = false
+    pulled = false
   }
 
   function attach(dt,heading,pitch,power) {
@@ -56,19 +102,26 @@ export function strand(geo,body,p,v,action) {
     origin.copy(p).y += 1.28
     const angle = clamp(pitch,-.93,.93)
     aim.copy(heading).multiplyScalar(Math.cos(angle)).y = -Math.sin(angle)
-    const anchor = pick(origin,aim,v,last,hand,power,action.clearance)
+    let anchor = pick(origin,aim,v,last,hand,power,action.clearance)
+    // A moving anchor (the helicopter's skids) only takes a throw no
+    // building answered and that was aimed at it (acceptMovingAnchor).
+    const moving = geo.swingAnchor?.(origin,aim,v)
+    if (moving && !anchor &&
+        acceptMovingAnchor(moving,anchor,body.below(p.x,p.y,p.z)?.y ?? -22.2))
+      anchor = moving.point
     if (!anchor) {
       delay = .065
       return false
     }
     cancel()
-    back = slack = false
+    back = slack = pulled = false
     solid = found()
     course.copy(heading)
     axis.subVectors(anchor,origin)
     length = axis.length()
     action.hand = axis.x*course.z-axis.z*course.x > 0 ? 1 : -1
     action.anchor = anchor
+    action.anchorMoving = !!anchor.moving
     action.slack = 0
     catchSpeed()
     return true
@@ -88,6 +141,7 @@ export function strand(geo,body,p,v,action) {
     if (!clear(origin,point)) return false
     release()
     if (heading) course.copy(heading)
+    pulled = false
     action.anchor = point.clone()
     action.hand = hand
     length = origin.distanceTo(point)
@@ -107,6 +161,7 @@ export function strand(geo,body,p,v,action) {
     const loaded = smoothstep(action.age,.102,.285)*smoothstep(Math.max(action.tension,peak),.08,.54)*
       smoothstep(speed,13,31)*smoothstep(across,8,19)
     const weight = loaded*smoothstep(angle,-.22,.195)
+    action.releaseGrade = angle < -.05 ? 'dive' : angle < .28 ? 'speed' : 'height'
     const timing = smoothstep(angle,.02,manual ? .2 : .34)*(1-.45*smoothstep(angle,.8,1.2))
     const quality = loaded*timing*(manual ? 1 : .55)
     const rush = smoothstep(speed,57,97)
@@ -196,6 +251,7 @@ export function strand(geo,body,p,v,action) {
   // grip, or the corner of its own tower. A climb's line sees as it
   // always has.
   function visible(strict) {
+    if (action.anchorMoving) return true
     origin.copy(p).y += 1.28
     return !geo.occluded(origin,action.anchor,strict ? -1 : solid)
   }
@@ -246,7 +302,12 @@ export function strand(geo,body,p,v,action) {
       if (back) {
         const along = v.dot(tangent)
         v.addScaledVector(tangent,Math.sign(along)*2.4*smoothstep(Math.abs(along),1,6)*taut*dt)
-      } else v.addScaledVector(tangent,power*help*taut*dt)
+      } else {
+        // Near the street the legs stop pumping the arc downward; the
+        // clearance reel below owns the bottom of a shallow swing.
+        const nearGround = action.clearance < 7 && v.y < 0 ? (powered ? .08 : .35) : 1
+        v.addScaledVector(tangent,power*help*taut*nearGround*dt)
+      }
     }
 
     // Keep a little daylight beneath the boots when the bottom of a long
@@ -256,7 +317,19 @@ export function strand(geo,body,p,v,action) {
     const near = body.below(p.x,p.y+1,p.z)
     const surface = Math.max(floor?.y ?? -20,near?.y ?? -20)
     const margin = hoisting ? 7 : 4.6
-    const low = clamp((surface+margin-p.y-v.y*lead)/5,0,1)
+    let low = clamp((surface+margin-p.y-v.y*lead)/5,0,1)
+    // The arc's own bottom counts too, not just where the feet are now:
+    // a shallow line to a low roof (the common throw in a low city) has
+    // its bottom under the street long before the feet get near it, and
+    // the reel below was gated by the line's steepness, so it never
+    // shortened in time and the swing dragged through the floor. Engage
+    // the same clearance help while still travelling toward the bottom;
+    // an arc whose bottom already clears the surface is untouched.
+    if (!hoisting && anchor.y < 85 && surface < -5) {
+      const bottom = anchor.y-length-1.28
+      const arc = clamp((surface+margin-bottom)/7,0,1)
+      low = Math.max(low,arc*smoothstep(ahead,-10,6))
+    }
     // While under tension, the lower arc bends more gently than free
     // fall. Check for narrow obstacles between here and the next rooftop.
     let hazard = 0
@@ -287,10 +360,18 @@ export function strand(geo,body,p,v,action) {
     const drive = hoisting ? (powered ? 19 : 11)-clamp(pitch,-.82,.84)*6+Math.max(0,-pitch)*6 :
       (powered ? 3.4 : 1.8)+Math.max(0,-pitch)*13
     const takeUp = Math.max(drive+(31-drive)*low,38*hazard)
+    // The clearance part of the reel is not gated by `lift` (the line's
+    // steepness): a shallow line is exactly the one whose bottom is in
+    // the street, and it must still shorten. Squared, so a marginal arc
+    // is nudged and only a floor-bound one is hauled in hard.
     const reel = hoisting ? (powered ? 34 : 25)*taut :
-      takeUp*lift*smoothstep(ahead,-12,5)*taut
+      Math.max(takeUp*lift,(36+(powered?Math.max(0,v.length()-42)*1.6:0))*low*low)*smoothstep(ahead,-12,5)*taut
     length = Math.max(3,dist-.75,Math.min(length,dist)-reel*dt)
-    const radial2 = v.dot(axis)
+    // Moving anchor: constraint acts on velocity relative to the
+    // anchor, so the ship carries the player instead of the line
+    // stretching behind it and snapping taut.
+    const anchorVel = action.anchorMoving ? anchor.velocity : null
+    const radial2 = v.dot(axis)-(anchorVel ? anchorVel.dot(axis) : 0)
     const side2 = Math.max(0,v.lengthSq()-radial2*radial2)
     // Solve the sphere at the end of this step. Only the radial component
     // may change. Limit the first catch so a fast dive rounds into the arc.
@@ -350,7 +431,9 @@ export function strand(geo,body,p,v,action) {
     const side = Math.max(0,v.lengthSq()-radial*radial)
     const radius = Math.sqrt(Math.max(0,length*length-side*dt*dt))
     const cap = Math.min(150,84+side/dist)
-    const load = clamp((dist-radius)/dt-radial,0,dt*cap)
+    const anchorVel = action.anchorMoving ? action.anchor.velocity : null
+    const relRadial = radial-(anchorVel ? anchorVel.dot(axis) : 0)
+    const load = clamp((dist-radius)/dt-relRadial,0,dt*cap)
     v.addScaledVector(axis,load)
     action.slack = Math.max(0,length-dist)
     const tension = clamp(load/dt*.022,0,1)
@@ -362,5 +445,5 @@ export function strand(geo,body,p,v,action) {
   // Swinging back along the line it was cast on, with the stick still
   // asking for that way: a pendulum's return, not a turn.
   const returning = heading => !!action.anchor && v.x*course.x+v.z*course.z < 0 && heading.dot(course) > 0
-  return {reset,attach,swing,release,hoist,visible,launch,follow,cancel,returning}
+  return {reset,attach,swing,release,hoist,visible,launch,follow,cancel,returning,pull}
 }

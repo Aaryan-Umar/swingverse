@@ -2,7 +2,7 @@
 // color, and the outfits its races have earned. Kept in one key, read before the first
 // frame. None of it leaves the browser: what is earned comes from the
 // race's own records here.
-import { outfits, outfit, dusk } from '../player/wardrobe.js'
+import { outfits, outfit, dusk, visibleOutfits } from '../player/wardrobe.js'
 import { webs, web, plain } from './fiber/webs.js'
 import { people, person, rook } from '../player/people/index.js'
 
@@ -10,7 +10,9 @@ export const closetKey = 'swing-character'
 // Hundredths of a second, as the race keeps time: 1:30.00.
 export const goldTime = 9000
 // What a locked set asks for, in words.
-export const asks = {finish:'Finish the race', gold:'Finish under 1:30'}
+export const asks = {finish:'Finish the race', gold:'Finish under 1:30',
+  lvl4:'Reach level 4 — stop crimes, find backpacks, take photos',
+  lvl9:'Reach level 9 — keep the city safe'}
 
 // What a best time earns. `best` is in hundredths, or null without a finish.
 export function earned(best) {
@@ -22,6 +24,13 @@ export function earned(best) {
   return won
 }
 export const open = (set,won) => !set.unlock || won.has(set.unlock)
+// The visible V2 successor of a dev-only set: each original suit moves
+// to its own rebuild; the FFH A-Q variants (and Far From Home) to FFH
+// V2; Black Symbiote, like the original Symbiote, to Symbiote V2 --
+// the only Symbiote shown with Dev Mode off.
+const successors = {homecoming:'homecomingv2',upgraded:'ffhv2',across:'acrossv2',
+  iron:'ironv2',classic:'classicv2',symbiote:'symbiotev2','black-symbiote':'symbiotev2'}
+export const v2Successor = id => outfit(successors[id] ?? 'ffhv2')
 
 // The stored record, made safe: known ids or none, and known unlocks.
 export function parse(text) {
@@ -47,7 +56,12 @@ const browser = {
 // `best()` gives the fastest finish this browser knows of, in hundredths, or
 // null. A stored outfit that is not, or no longer, open falls back to the
 // person's own.
-export function closet({store = browser, best = ()=>null} = {}) {
+// `extraUnlocks()` gives unlock keys earned outside the race (progression
+// levels, progression.js). They open sets exactly like race wins but
+// are never written into this record, and Dev Mode neither grants
+// them nor is granted by them.
+export function closet({store = browser, best = ()=>null, devMode = ()=>false,
+    extraUnlocks = ()=>new Set()} = {}) {
   let text = null
   try { text = store.get(closetKey) } catch { /* Storage blocked: the defaults. */ }
   const saved = parse(text)
@@ -55,26 +69,42 @@ export function closet({store = browser, best = ()=>null} = {}) {
   let fastest = null
   try { fastest = best() } catch { /* No record to read. */ }
   for (const w of earned(fastest)) won.add(w)
+  const wonNow = () => {
+    let extra = new Set()
+    try { extra = extraUnlocks() ?? new Set() } catch { /* no progression */ }
+    return new Set([...won,...extra])
+  }
   let line = web(saved.rope) || plain, dyed = !!saved.rope
-  let who = person(saved.person) || rook
+  // Spidermiles is who a fresh player starts as; anyone picked stays picked.
+  const fallback = person('spidermiles') || rook
+  let who = person(saved.person) || fallback
   // Each person has an outfit of their own, worn until the player picks one;
   // a picked outfit then stays on whoever plays.
-  const own = p => { const set = outfit(p.outfit); return set && open(set,won) ? set : dusk }
+  const own = p => {
+    let set = outfit(p.outfit)
+    if (set?.dev && !devMode()) set = v2Successor(set.id)
+    return set && open(set,wonNow()) ? set : dusk
+  }
   let worn = outfit(saved.outfit)
-  let picked = !!worn && open(worn,won)
+  let picked = !!worn && open(worn,wonNow())
   if (!picked) worn = own(who)
-  // Rook is not written down, so a record from before people stays the same;
-  // nor is an outfit or a rope color nobody picked.
+  // A hidden dev-only suit cannot remain the clean player's worn suit:
+  // move to its own V2 successor. Turning Dev Mode on makes it selectable again.
+  let migrated=false
+  if (worn.dev && !devMode()) { worn=v2Successor(worn.id); picked=true; migrated=true }
+  // The default person is not written down, so a record from before people
+  // stays the same; anyone else picked (Rook included) is, so they stick.
+  // Nor is an outfit or a rope color nobody picked.
   const keep = () => {
     const record = {won:[...won]}
     if (picked) record.outfit = worn.id
     if (dyed) record.rope = line.id
-    if (who !== rook) record.person = who.id
+    if (who !== fallback) record.person = who.id
     try { store.set(closetKey,JSON.stringify(record)) } catch { /* This page only. */ }
   }
   // Write back only what this browser has learnt since: no key for a player
   // who never changes or earns anything.
-  if (won.size > saved.won.length || (saved.outfit && saved.outfit !== worn.id)) keep()
+  if (migrated || won.size > saved.won.length || (saved.outfit && saved.outfit !== worn.id)) keep()
 
   return {
     get worn() { return worn },
@@ -104,12 +134,13 @@ export function closet({store = browser, best = ()=>null} = {}) {
     },
     get won() { return new Set(won) },
     // Every set, in order, with whether it is open and what it asks.
-    get list() { return outfits.map(set=>({set,open:open(set,won),ask:set.unlock ? asks[set.unlock] : ''})) },
+    get list() { const now=wonNow(); return visibleOutfits(outfits,devMode()).map(set=>({set,open:open(set,now),ask:set.unlock ? asks[set.unlock] : ''})) },
     // Choose a set. A locked one changes nothing and says what it asks.
     choose(id) {
       const set = outfit(id)
       if (!set) return {set:worn}
-      if (!open(set,won)) return {set:worn,locked:asks[set.unlock]}
+      if (set.dev && !devMode()) return {set:worn,locked:'Turn on Dev Mode'}
+      if (!open(set,wonNow())) return {set:worn,locked:asks[set.unlock]}
       if (set !== worn || !picked) {
         worn = set
         picked = true

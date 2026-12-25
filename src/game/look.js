@@ -7,7 +7,7 @@ import { webs } from './fiber/webs.js'
 // The people's ids, as a plain list the Worker can read without the people
 // themselves (a test keeps it equal to people/index.js).
 export const looks = {
-  person:['rook','tam','nia','kai'],
+  person:['rook','tam','nia','kai','spidermiles','peter'],
   outfit:outfits.map(set=>set.id),
   rope:webs.map(r=>r.id),
 }

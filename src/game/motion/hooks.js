@@ -87,6 +87,16 @@ export function hooks(geo) {
         + sq(Math.max(0,7-ahead)/6) + sq(Math.max(0,5-Math.abs(across))/4)
         + sq(Math.max(0,Math.sqrt(dx*dx+dz*dz)-dy*1.1)/16)
         + (across*side < 0 ? .35 : 0)
+      // An arc whose bottom (grip height less the line's length) is far
+      // under the surface below the throw can only be saved by reeling,
+      // and a shallow one cannot reel fast enough: it drags through the
+      // street. Prefer a grip whose bottom clears, when one is offered;
+      // a floor-bound grip still beats no grip at all, so this is a
+      // capped penalty, never a rejection. `clearance` is the height
+      // over that surface, so y-clearance is the surface itself (the
+      // hand's 1.28 m over the feet is inside the tolerance).
+      const bottom = ay-Math.sqrt(distance2)-1.28
+      if (ay < 85 && y-clearance < -5) cost += Math.min(1.2,sq(Math.max(0,y-clearance-bottom)/14))
       const entry = pool[candidates.length] ??= {point:new Vector3(),cost:0}
       entry.point.set(ax,ay,az)
       entry.id = source

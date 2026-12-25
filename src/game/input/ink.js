@@ -37,8 +37,20 @@ const marks = {
   // The ways out of a page of the menu: Back to the menu, and an X back to the game.
   back: '<path d="M10.4 4.3 12.6 6 8.3 10.6l12.6-.5.1 3.4-12.8.3 4.6 4.3-2 2.1L2.7 12z"/>',
   close: '<path d="m4.8 3.2 7.4 7.1 7-7.4 2 2.1-6.9 7.4 7 7-2.4 2.3-6.8-7.2-7.2 7.3-2-2.3 6.9-7-7.3-7z"/>',
+  heart: '<path d="M12 21C5 15.5 2 11.8 2 7.9 2 4.8 4.4 2.5 7.2 2.5c1.9 0 3.7 1 4.8 2.7 1.1-1.7 2.9-2.7 4.8-2.7 2.8 0 5.2 2.3 5.2 5.4 0 3.9-3 7.6-10 13.1Z"/>',
+  cloud: '<path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.2 4.8 4.8 0 0 1 17.5 18Z"/><path class="line" d="m7 20-1 2m6-2-1 2m6-2-1 2"/>',
+  car: '<path d="M4 16 5.6 9.5A2 2 0 0 1 7.5 8h9a2 2 0 0 1 1.9 1.5L20 16v4h-2.6v-2H6.6v2H4Zm3.2 0h9.6l-1-5H8.2Zm-.4 2.6a1.7 1.7 0 1 0 0-3.4 1.7 1.7 0 0 0 0 3.4Zm10.4 0a1.7 1.7 0 1 0 0-3.4 1.7 1.7 0 0 0 0 3.4Z"/>',
   pulse: '<path class="line" d="M8.2 3.4 16 3.2l-.3 17.6-7.4-.2ZM3.6 8.2l-.3 7.6M20.6 8l-.2 7.8"/>',
-  still: '<path class="line" d="M8.2 3.4 16 3.2l-.3 17.6-7.4-.2ZM3 2.8l18 18.4"/>'
+  still: '<path class="line" d="M8.2 3.4 16 3.2l-.3 17.6-7.4-.2ZM3 2.8l18 18.4"/>',
+  code: '<path class="line" d="m8 5-6 7 6 7m8-14 6 7-6 7M14 3l-4 18"/>',
+  attack: '<path d="M13.5 2.5 4 13.5h6L8.5 21.5 19 9.5h-6.5z"/>',
+  // Combat touch buttons: a roll, a web, a thrown crate, a web burst
+  // and a trip line between two anchors.
+  dodge: '<path class="line" d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M21.5 2.5 18 7l5.5.6z"/>',
+  webShot: '<path class="line" d="M12 12 3 3m9 9 9-9m-9 9-9 9m9-9 9 9M12 5.5 18.5 12 12 18.5 5.5 12Z"/><circle cx="12" cy="12" r="2.2"/>',
+  throwProp: '<path d="M4 10.5 12 4l8 6.5v9L12 21l-8-1.5z"/><path class="line" d="M4 10.5h16M12 4v6.5"/>',
+  gadget: '<circle cx="12" cy="12" r="3.4"/><path class="line" d="M12 2v4.5M12 17.5V22M2 12h4.5M17.5 12H22M5 5l3.2 3.2M15.8 15.8 19 19M19 5l-3.2 3.2M8.2 15.8 5 19"/>',
+  tripWeb: '<path class="line" d="M3 18 21 8"/><circle cx="3.5" cy="18" r="2.4"/><circle cx="20.5" cy="8" r="2.4"/><path d="M10 16.5 13.5 9l2 1-3.5 7.5z"/>'
 }
 
 export const icon = name => '<svg aria-hidden="true" viewBox="0 0 24 24">'+marks[name]+'</svg>'

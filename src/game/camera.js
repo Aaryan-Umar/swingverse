@@ -1,7 +1,10 @@
-import { Vector3,MathUtils } from 'three'
+import { Vector3,Quaternion,MathUtils } from 'three'
 import {clearance} from './clearance.js'
 import {near,share,foot,patience,before,behind,facing as wallward,pace,quicken,
   side,tight,roomy,step,reach,toward,escape,hurry,steep,over} from './follow.js'
+import {undergroundAt} from '../expansion/subway-zones.js'
+import {expansionSettings} from '../expansion/settings.js'
+import {createFirstPerson,eyeAt,wrapAngle,fpNear,TP_NEAR,VIEWS} from './first-person.js'
 
 const {clamp,smoothstep}=MathUtils,{sin,cos,abs,min,max,exp}=Math
 const approach=(a,b,rate,dt)=>b+(a-b)*exp(-rate*dt)
@@ -10,6 +13,9 @@ const rays=[[1,0],[-1,0],[0,1],[0,-1],[.707,.707],[-.707,.707],[.707,-.707],[-.7
 // How far the player can tip the view up and down, and how long a turn to
 // the race's mark takes.
 const lowest=-1.02,highest=1.275,faceTime=.3
+// First person looks further both ways: up at the anchor, down at the
+// body and feet below.
+const fpLowest=-1.45,fpHighest=1.52
 
 // The yaw and pitch that put a point in the middle of the picture from an eye.
 export function bearing(eye,point){
@@ -65,8 +71,91 @@ export function createLens(camera,motor,ctx={}){
   let shield,height,ground,shock,lastYaw,captured=false,panRate,tiltSpeed,reachSpeed,bankLimit
   let rush,plunge,curl,previousProbe,tip,following,override,reframe,stepHeight
   let sag,ease,grab,line,lineAge,heed,regard,slack,bend,duck,roof,roofed,span,below,aloft
+  // First person (first-person.js): the mode, the blend from the boom to
+  // the eyes, and its small motions. The settings are read live, so the
+  // pause menu and Controls page change it under the player's feet.
+  // Other code may read the state -- `ctx.firstPerson`, `lens.view`,
+  // `lens.viewBlend`, `lens.eye` -- the lens is its only writer.
+  const viewSettings=ctx.viewSettings??expansionSettings
+  const fp=createFirstPerson(viewSettings)
+  // The Eyes Open intro always plays third person, whatever view was
+  // saved: while held, the effective view is the boom (real body
+  // drawn, third-person field/near/alignment target) and the chosen
+  // view waits here, still kept in the settings untouched, until
+  // releaseHeldView() at the handoff to play. Null when not held.
+  let heldView=null
+  const eye=new Vector3(),eyeOffset=new Vector3(),eyeGoal=new Vector3(),boomPos=new Vector3()
+  let eyeReady=false,lateralAccel=0,prevPitch=0,pitchRate=0
+  const invQuat=new Quaternion()
+  const prevVel=new Vector3()
+  if(ctx&&typeof ctx==='object')ctx.firstPerson??=fp.state
   // `assist` is the player's choice to have the view follow by itself.
-  const lens={look,reset,update,yaw:0,pitch:0,focus:5.24,flight:0,speed:0,assist:false}
+  const lens={look,reset,update,yaw:0,pitch:0,focus:5.24,flight:0,speed:0,assist:false,
+    fp:fp.state,eye,
+    get view(){return fp.mode},
+    // The chosen view: while the intro holds the boom this is the
+    // view waiting for the handoff, which is what the pause menu
+    // and Controls switches show and flip.
+    get chosenView(){return heldView??fp.mode},
+    get firstPerson(){return fp.first},
+    get viewBlend(){return fp.blend},
+    setView(mode,options){return setView(mode,options)},
+    holdThirdPerson(){return holdThirdPerson()},
+    releaseHeldView(){return releaseHeldView()},
+    // While held, toggling flips the view waiting for the handoff,
+    // never the third-person picture on screen.
+    toggleView(){return setView((heldView??fp.mode)==='first'?'third':'first')}}
+  function setView(mode,{instant=false}={}){
+    if(heldView!==null){
+      // A choice made during the intro is kept for the handoff;
+      // the picture stays third person until then.
+      if(!VIEWS.includes(mode))return heldView
+      heldView=mode
+      if(viewSettings.view!==mode){
+        if(typeof viewSettings.set==='function')viewSettings.set('view',mode)
+        else viewSettings.view=mode
+      }
+      fp.setView('third',{instant:true})
+      pitch=lens.pitch=clamp(pitch,lowest,highest)
+      return heldView
+    }
+    const was=fp.mode
+    fp.setView(mode,{instant})
+    if(fp.mode===was&&!instant)return fp.mode
+    // Keep the kept setting and the lens saying the same thing.
+    if(viewSettings.view!==fp.mode){
+      if(typeof viewSettings.set==='function')viewSettings.set('view',fp.mode)
+      else viewSettings.view=fp.mode
+    }
+    // The boom's own habits start again from the player's exact view.
+    tip=heed=regard=duck=facing=0
+    if(!fp.first)pitch=lens.pitch=clamp(pitch,lowest,highest)
+    return fp.mode
+  }
+  // Hold the boom for the Eyes Open intro: remember the saved/chosen
+  // view, put the effective view on the boom at once, and recompute
+  // the pose now so the body clip, viewmodel, field, near plane and
+  // the camera the intro arcs onto are all third person's, exactly
+  // as a saved-third-person load has them. The kept setting is not
+  // written, so closing the page mid-intro loses nothing.
+  function holdThirdPerson(){
+    if(heldView!==null)return heldView
+    heldView=VIEWS.includes(viewSettings.view)?viewSettings.view:fp.mode
+    fp.setView('third',{instant:true})
+    tip=heed=regard=duck=facing=0
+    pitch=lens.pitch=clamp(pitch,lowest,highest)
+    update(0,{})
+    return heldView
+  }
+  // The intro is complete and play is handed over: step into the
+  // waiting view with the usual blend from the boom (a waiting
+  // third person simply stays). Called no earlier than that.
+  function releaseHeldView(){
+    if(heldView===null)return fp.mode
+    const target=heldView
+    heldView=null
+    return setView(target)
+  }
 
   function reset(state={}){
     yaw=lens.yaw=state.yaw??0
@@ -94,6 +183,14 @@ export function createLens(camera,motor,ctx={}){
 
     lastYaw=yaw
     shield=0
+    // A respawn is no place for a transition: arrive in the chosen
+    // view -- unless the intro is holding the boom, when the chosen
+    // view still waits for the handoff and the respawn is third
+    // person like the rest of the animation.
+    if(heldView!==null&&VIEWS.includes(viewSettings.view))heldView=viewSettings.view
+    fp.setView(heldView!==null?'third':viewSettings.view??fp.mode,{instant:true})
+    eyeReady=false
+    lateralAccel=0;prevVel.set(0,0,0)
     lead=.37
     yawRest=pitchRest=4
     update(0,{})
@@ -107,6 +204,10 @@ export function createLens(camera,motor,ctx={}){
   // sticks turn the view a tick at a time already.
   function look({dx=0,dy=0,zoom:change=0,locked=false,span,pointer}={}){
     captured=locked
+    // First person's own sensitivity, faded in with the blend.
+    const sense=fp.sensitivity(fp.blend)
+    if(sense!==1){dx*=sense;dy*=sense;if(pointer)pointer={dx:pointer.dx*sense,dy:pointer.dy*sense}}
+    const low=fp.first?fpLowest:lowest,high=fp.first?fpHighest:highest
     // A hand on the view ends a turn to the mark, wherever it has got to.
     // It takes the view from the assist as well, at once and for a while.
     if(abs(dx)>.0001||abs(dy)>.0001){
@@ -124,13 +225,17 @@ export function createLens(camera,motor,ctx={}){
     }
     const from=pitch
     yaw+=dx
-    pitch=clamp(pitch+dy,lowest,highest)
+    pitch=clamp(pitch+dy,low,high)
     if(pointer){
       heldYaw+=pointer.dx
-      heldPitch+=clamp(from+pointer.dy,lowest,highest)-from
+      heldPitch+=clamp(from+pointer.dy,low,high)-from
     }
     if(span)spread=span
-    zoom=clamp(zoom+change,1.11,9.5)
+    // No zoom in first person (Nathan): wheel/pinch/pad zoom is
+    // ignored whole while in (or stepping into) the eyes -- it
+    // neither changes the kept field of view nor moves the boom
+    // underneath. Field of view is a settings slider only.
+    if(change&&!fp.first&&fp.blend<=.5)zoom=clamp(zoom+change,1.11,9.5)
     // The grapple immediately sees the player's aim.
     lens.yaw=yaw
     lens.pitch=pitch
@@ -225,6 +330,13 @@ export function createLens(camera,motor,ctx={}){
   // `mark` is where a race leads next, or nothing: a point to keep in view.
   function update(dt,input={},p=motor.position,mark){
     const {velocity:v,action:a}=motor
+    // A view chosen elsewhere (the pause menu's switch) is taken up
+    // here -- while the intro holds the boom it only changes the
+    // view waiting for the handoff, never the picture.
+    if(heldView!==null){
+      if(VIEWS.includes(viewSettings.view))heldView=viewSettings.view
+      if(fp.mode!=='third'||fp.blend!==0)fp.setView('third',{instant:true})
+    }else if(viewSettings.view&&viewSettings.view!==fp.mode)fp.setView(viewSettings.view)
     const instant=dt===0
     if(instant)heldYaw=heldPitch=0
     else {
@@ -234,7 +346,9 @@ export function createLens(camera,motor,ctx={}){
     spread=max(1,spread-1)
     const swim=a.mode==='swim'
     const aerial=a.mode!=='ground'&&a.mode!=='land'&&!swim
-    const water=a.water??(ctx.crossing?-22.2:null)
+    // Underground the eye is below the river's level by design; the
+    // waterline clamp must not haul it back above the station ceiling.
+    const water=undergroundAt(p)?null:a.water??(ctx.crossing?-22.2:null)
     const surface=water==null?-Infinity:water+.277
     const planar=Math.hypot(v.x,v.z)
     const speed=v.length()
@@ -250,6 +364,7 @@ export function createLens(camera,motor,ctx={}){
     rush=approach(rush,express,express>rush?4.2:3.35,dt)
     plunge=approach(plunge,falling,falling>plunge?5.75:4.6,dt)
     const load=smoothstep(a.catchSpeed??0,46,102)*(1-smoothstep(a.catchAge??1,.19,.82))
+    const pullKick=(a.pullQuality??0)*Math.sin(Math.PI*Math.min(1,(a.pullAge??9)/.5))
     if(load>.97&&a.hand&&a.catchAge<.04)curl=a.hand
     if(!load)curl=a.hand||1
     // The line's load presses the eye down through the bottom of an arc,
@@ -273,6 +388,8 @@ export function createLens(camera,motor,ctx={}){
     // still while steering. Only a hands-free coast can follow the arc.
     const steering=abs(input.x??0)>.08||abs(input.y??0)>.08
     if(steering)yawRest=0
+    // Facing the mark is the player's own ask, so it turns the head in
+    // first person too; the unasked assists below rest there.
     if(facing>0&&mark&&!instant){
       // As with a hand on the view: start from the exact picture, and keep
       // the lens's own habits waiting until the turn is over.
@@ -288,7 +405,7 @@ export function createLens(camera,motor,ctx={}){
       facing=facing-dt>1e-6?facing-dt:0
       const share=facing?(smoothstep(faceTime-facing,0,faceTime)-before)/(1-before):1
       yaw+=difference(to.yaw,yaw)*share
-      pitch+=(clamp(to.pitch,lowest,highest)-pitch)*share
+      pitch+=(clamp(to.pitch,fp.first?fpLowest:lowest,fp.first?fpHighest:highest)-pitch)*share
       // Leave a moment to steer for it before a hands-free coast brings
       // the view back round to the flight.
       if(!facing)yawRest=-1
@@ -300,11 +417,11 @@ export function createLens(camera,motor,ctx={}){
     // round behind the way the player is going (follow.js), in a race and
     // out of one, with the stick held or not. Without, only a hands-free
     // coast brings it round to the flight.
-    if(lens.assist){
+    if(lens.assist&&!fp.active){
       if(!instant&&!facing)trail(dt,input,aerial,p)
     }else{
       turning=0
-      if(!captured&&!steering&&aerial&&planar>4.5&&!a.wall&&!a.ascent){
+      if(!fp.active&&!captured&&!steering&&aerial&&planar>4.5&&!a.wall&&!a.ascent){
         const turn=difference(Math.atan2(-v.x,-v.z),yaw)
         const guide=smoothstep(yawRest,.56,1.45)*smoothstep(planar,5,15)
         yaw+=clamp(turn*1.85,-1.42,1.42)*guide*dt
@@ -316,7 +433,7 @@ export function createLens(camera,motor,ctx={}){
     const cy=cos(drawYaw),sy=sin(drawYaw)
     const lateral=v.x*cy-v.z*sy
     const forward=-v.z*cy-v.x*sy
-    if(aerial&&!captured){
+    if(aerial&&!captured&&!fp.active){
       const drop=clamp(-v.y/29,-.78,1.)
       const low=1-smoothstep((a.clearance??150)/max(-v.y,1),.18,.91)
       const angle=.225+.318*drop+.23*smoothstep(p.y,4,50)+plunge*(.31-.508*low)
@@ -324,7 +441,7 @@ export function createLens(camera,motor,ctx={}){
       const adjust=approach(pitch,aim,(3.9+1.45*load)*flight*smoothstep(pitchRest,.36,1.18),dt)
       pitch+=clamp(adjust-pitch,-1.84*dt,1.68*dt)
       travel=max(travel,flight)
-    }else if(!captured&&travel>.2){
+    }else if(!captured&&!fp.active&&travel>.2){
       const settle=smoothstep(pitchRest,.36,.93)
       if(settle>0)pitch=approach(pitch,clamp(pitch,-.24,.161),6*settle,dt)
       travel-=dt*.87
@@ -349,7 +466,7 @@ export function createLens(camera,motor,ctx={}){
       smoothstep(pitchRest,.17,.59)*(1-smoothstep(pitch,.59,.96)):0
     const climb=-.066-.27*smoothstep(v.y/max(18,planar),.16,.88)
     const relax=following&&!override?max(0,diveAim-pitch):0
-    const incline=relax+clamp(climb-pitch,-.59,0)*pull
+    const incline=fp.active?0:relax+clamp(climb-pitch,-.59,0)*pull
     const focusRate=incline>tip?(tip<0?4.15:3.31):5.35+1.75*pull
     tip+=clamp(approach(tip,incline,focusRate,dt)-tip,-(1.81+.48*pull)*dt,1.49*dt)
     // A long fall tips the view steeply down, at the street. In a race the
@@ -359,7 +476,7 @@ export function createLens(camera,motor,ctx={}){
     // the player's, and a hand on the view takes it straight back.
     let keen=0
     aloft=aerial?aloft+dt:0
-    if(mark&&!instant&&aerial){
+    if(mark&&!instant&&aerial&&!fp.active){
       const from=camera.position
       const mx=mark.x-from.x,mz=mark.z-from.z
       const away=Math.hypot(mx,mz)
@@ -421,7 +538,7 @@ export function createLens(camera,motor,ctx={}){
     // under it beforehand, where it keeps the gap in view. Left high, the
     // boom meets the deck and can only pull in to a close-up.
     let cover=Infinity
-    if((mark||roofed>0)&&!instant&&aerial&&speed>15){
+    if((mark||roofed>0)&&!instant&&aerial&&speed>15&&!fp.active){
       for(let i=0;i<3;i++){
         const seconds=i*.2
         feet.set(p.x+v.x*seconds,p.y+1.2+v.y*seconds,p.z+v.z*seconds)
@@ -906,16 +1023,123 @@ export function createLens(camera,motor,ctx={}){
     const widen=smoothstep(1-push,.12,.88)*18
     const portraitLens=(1-smoothstep(zoom,1.16,2.97))*(1.-flight)*(1.-portrait)
     const framing=44+15*portrait+flight*7.4+quick*7.2+widen+11.3*rush+1.8*load-7.5*portraitLens+3.3*sprint
-      +4.6*sag+2.6*grab-4.8*calm
-    const fov=instant?framing:approach(camera.fov,framing,8,dt)
-    if(abs(camera.fov-fov)>.0001){
+      +4.6*sag+2.6*grab-4.8*calm+2.4*pullKick
+    // First person, blended over the boom's pose above. The boom keeps
+    // running underneath -- its state stays warm for the step back, and
+    // the blend is the whole transition -- so the cost is this arithmetic.
+    // The body is clipped in its own shader once the blend is mostly
+    // in (layers.js fpBody): head/chest/shoulders/upper arms are not
+    // drawn, forearms/hands/pelvis/legs/feet are -- a real first-person
+    // body, not a camera parked inside a hollow shell.
+    if(dt>0){
+      // The sideways pull in the world, not the view's frame: turning
+      // the head alone must not lean it.
+      const accel=clamp(((v.x-prevVel.x)*cy-(v.z-prevVel.z)*sy)/dt,-40,40)
+      lateralAccel=approach(lateralAccel,accel,7,dt)
+    }
+    prevVel.copy(v)
+    const wallNormal=a.runWall||a.wall
+    if(dt>0)pitchRate=approach(pitchRate,clamp((drawPitch-prevPitch)/dt,-12,12),10,dt)
+    prevPitch=drawPitch
+    const fpEase=fp.update(instant?0:dt,{speed,planar,vy:v.y,mode:a.mode,move:a.move,
+      grounded:!aerial&&!swim,wall:!!a.wall,tension:a.tension??0,lateral,forward,
+      lateralAccel,inputX:input.x??0,handRest,impact:a.impact??0,load:sag,
+      catchSpeed:a.catchSpeed??0,yawRate:panRate,
+      // The body's turn (flip/barrel/twist/tumble) and the combat
+      // pose envelope, so the camera goes round and shoulders with
+      // the body; lookRate feeds the motion-blur ask.
+      turn:ctx.actor?.bodyTurn??null,combat:a.combat??null,
+      lookRate:Math.hypot(panRate,pitchRate),
+      wallSide:wallNormal?clamp(-(wallNormal.x*cy-wallNormal.z*sy),-1,1):0})
+    ctx.actor?.setFirstPersonBody?.(fpEase>.08?1:0)
+    let wantFov=framing,fpNearPlane=0
+    if(fpEase>0){
+      eyeAt(eyeGoal,p,ctx.actor?.eyes,{swim,wall:!!a.wall||a.move==='wallrun'})
+      // Off a wall the face is close to, and never inside the masonry
+      // the rig leans into: one short cast keeps the eye in the room.
+      if(wallNormal)eyeGoal.addScaledVector(wallNormal,.16)
+      // A few centimetres in front of the rig's eyes, toward where
+      // the player is looking: the kept forearms and legs sit at a
+      // natural arm's/leg's length instead of filling the frame,
+      // and the cast below keeps that offset out of walls.
+      // Momentum lead: at swing speed the pose drives forward
+      // into a lagging eye (Nathan's screenshot), so the eye
+      // leads along the velocity as well as the look, putting
+      // the kept limbs back at arm's length. The cast below
+      // still keeps the whole offset out of walls.
+      const lead=.07+.17*fp.state.momentum
+      eyeGoal.x+=-sin(drawYaw)*lead
+      eyeGoal.z+=-cos(drawYaw)*lead
+      const vPlanar=Math.hypot(v.x,v.z)
+      if(vPlanar>4){
+        const vLead=.2*fp.state.momentum
+        eyeGoal.x+=v.x/vPlanar*vLead
+        eyeGoal.z+=v.z/vPlanar*vLead
+      }
+      eyeGoal.y+=.015
+      boomPos.copy(p);boomPos.y+=1.62
+      const eyeAway=boomPos.distanceTo(eyeGoal)
+      if(eyeAway>.02){
+        const clear=cast(boomPos,eyeGoal,.12)
+        if(clear<eyeAway)eyeGoal.lerpVectors(boomPos,eyeGoal,clear/eyeAway)
+      }
+      eyeGoal.sub(p)
+      if(instant||!eyeReady){eyeOffset.copy(eyeGoal);eyeReady=true}
+      else eyeOffset.lerp(eyeGoal,1-exp(-dt*(aerial?80:26))) // aerial: near-rigid, no momentum lag
+      eye.copy(p).add(eyeOffset)
+      eye.y+=fp.state.bobY+fp.state.dip
+      eye.x+=cy*fp.state.bobSide
+      eye.z+=-sy*fp.state.bobSide
+      // Never under the street or the water, even mid-flip.
+      eye.y=max(eye.y,surface,street(eye.x,eye.z)+.14)
+      boomPos.copy(camera.position)
+      camera.position.lerpVectors(boomPos,eye,fpEase)
+      const fpYaw=drawYaw+fp.state.yawAhead+fp.state.turnYaw
+      // The look stays clamped; the body's turn rides on top of it
+      // unclamped, so a front flip pitches the view down, under and
+      // back up while the player's own pitch never leaves its range.
+      const fpPitch=clamp(drawPitch,fpLowest,fpHighest)+fp.state.pitchAhead+fp.state.turnPitch
+      camera.rotation.set(
+        (-angle+reframe)+(-fpPitch-(-angle+reframe))*fpEase,
+        drawYaw+wrapAngle(fpYaw-drawYaw)*fpEase,
+        roll+(fp.state.roll+fp.state.turnRoll-roll)*fpEase,'YXZ')
+      // A tall screen keeps some width: the vertical field opens as the
+      // aspect narrows, as the boom's framing does.
+      const fpFov=fp.fov()+clamp(1.2-camera.aspect,0,.75)*16
+      wantFov=framing+(fpFov-framing)*fpEase
+      lens.focus=max(.6,arm)+(7-max(.6,arm))*fpEase
+      lens.rise=(angle-reframe)+(fpPitch-(angle-reframe))*fpEase
+      // How far the view has turned from the body's facing: the body
+      // faces the view when motor.yaw is the view's yaw plus PI (the
+      // rig's forward is its local +Z, the camera's is -Z).
+      const turn=Number.isFinite(motor.yaw)?wrapAngle(fpYaw-motor.yaw+Math.PI):0
+      fpNearPlane=fpNear(fpPitch,turn,eye.y-p.y)
+    }else{
+      lens.focus=max(.6,arm)
+      lens.rise=angle-reframe
+    }
+    const nearPlane=TP_NEAR+(fpNearPlane-TP_NEAR)*fpEase
+    const fov=instant?wantFov:approach(camera.fov,wantFov,8,dt)
+    if(abs(camera.fov-fov)>.0001||abs(camera.near-nearPlane)>.0005){
       camera.fov=fov
+      camera.near=nearPlane
       camera.updateProjectionMatrix()
     }
-    lens.focus=max(.6,arm)
-    lens.rise=angle-reframe
     lens.arm=arm
     camera.updateMatrixWorld()
+    // Where the line leaves to, in camera space, so the web hand can
+    // reach for the anchor the web is actually drawn to.
+    let anchorDir=null
+    if(a.anchor&&fpEase>0){
+      camera.updateMatrixWorld()
+      anchorDir=goal.copy(a.anchor).sub(camera.position).normalize()
+        .applyQuaternion(invQuat.copy(camera.quaternion).invert())
+      anchorDir={x:anchorDir.x,y:anchorDir.y,z:anchorDir.z}
+    }
+    ctx.actor?.updateViewmodel?.(camera,{time:performance.now()/1000,dt:instant?0:dt,
+      mode:a.mode,move:a.move,planar,speed,vy:v.y,hand:a.hand,wall:!!a.wall,
+      grounded:!aerial,pitch:lens.rise,tension:a.tension??0,anchorDir,
+      turn:ctx.actor?.bodyTurn??null,combat:a.combat??null},fpEase)
   }
   reset()
   return lens

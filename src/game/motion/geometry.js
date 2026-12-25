@@ -512,5 +512,6 @@ export function geometry(ctx,initialPosition) {
   }
 
   update(0,initialPosition)
-  return {update,query,top,grade,bottom,overlap,sweep,cast,occluded}
+  return {update,query,top,grade,bottom,overlap,sweep,cast,occluded,
+    swingAnchor:(origin,aim,v)=>ctx.swingAnchor?.(origin,aim,v)}
 }
