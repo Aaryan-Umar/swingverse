@@ -190,6 +190,7 @@ export function trim(ctx, root, shrink = smaller) {
   const sent = texture => !!known?.has(texture) && !!known.get(texture).__webglTexture
   function fit(texture, label) {
     if (!texture?.isTexture || texture.isRenderTargetTexture || texture.isDepthTexture ||
+        texture.isCompressedTexture ||
         texture.userData.dynamic || texture.magFilter === NearestFilter) return
     const image = texture.image
     if (!image || image.data || image.isConnected || plan.small.has(image) || sent(texture)) return

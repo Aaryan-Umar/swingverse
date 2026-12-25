@@ -272,6 +272,27 @@ export default defineConfig(({command,mode})=>{
         await icons(out)
       }
     },{
+      // FFH method-variant suit data: fetched binary/WebP assets, kept
+      // out of the JS bundle graph (build memory).
+      name:'suit-data',
+      writeBundle({dir:out}){
+        if(existsSync('src/player/suit-data'))cpSync('src/player/suit-data',out+'/suit',{recursive:true})
+      }
+    },{
+      // KTX2 GLB/texture binaries (src/expansion/glb-data).
+      name:'glb-data',
+      writeBundle({dir:out}){
+        if(existsSync('src/expansion/glb-data'))cpSync('src/expansion/glb-data',out+'/glb',{recursive:true})
+      }
+    },{
+      // Basis transcoder for KTX2 textures (src/render/ktx2.js).
+      name:'ktx2-transcoder',
+      writeBundle({dir:out}){
+        mkdirSync(out+'/ktx2',{recursive:true})
+        for(const f of ['basis_transcoder.js','basis_transcoder.wasm'])
+          cpSync('node_modules/three/examples/jsm/libs/basis/'+f,out+'/ktx2/'+f)
+      }
+    },{
       // The island map's tiles, made by tools/island from open city data.
       name:'island',
       writeBundle({dir:out}){

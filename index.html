@@ -17,16 +17,24 @@
   <!-- Lens outlines are set from the worn mask's real outline
        (title-transition.js lensPaths) once the closet is read; the
        paths below are Spidermiles' own, the fresh-player default.
-       preserveAspectRatio="none" stretches them wide for the
-       loading close-up; the morph restores the true shape as it
-       lands on the real lenses. -->
-  <svg id="dawn-eyes" viewBox="-75 -62 150 124" preserveAspectRatio="none" aria-hidden="true">
+       The element keeps this viewBox's exact aspect (screen.css),
+       so the drawn pair has the real pair's true shape and never
+       transforms: at the reveal the camera sits where the real
+       lenses are already exactly behind these, and they fade by
+       opacity alone. The glow is drawn here, not a CSS filter, so
+       the fade repaints nothing. -->
+  <svg id="dawn-eyes" viewBox="-75 -62 150 124" aria-hidden="true">
     <defs>
       <radialGradient id="lens" cx="50%" cy="38%" r="75%">
         <stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#e8f2f4"/>
         <stop offset="1" stop-color="#a9c3cc"/>
       </radialGradient>
+      <radialGradient id="lens-glow" cx="50%" cy="50%" r="50%">
+        <stop offset="0" stop-color="#cfe8f2" stop-opacity=".33"/>
+        <stop offset="1" stop-color="#cfe8f2" stop-opacity="0"/>
+      </radialGradient>
     </defs>
+    <ellipse cx="0" cy="0" rx="74" ry="60" fill="url(#lens-glow)"/>
     <g fill="none" stroke="#000" stroke-width=".6" opacity=".32">
       <path d="M0 62 L-66 -62M0 62 L-36 -62M0 62 L0 -62M0 62 L36 -62M0 62 L66 -62"/>
       <path d="M-78 -26 Q0 2 78 -26M-78 6 Q0 34 78 6M-66 -66 Q0 -34 66 -66"/>

@@ -1,34 +1,45 @@
 // Eyes Open: the one title transition Nathan picked. The loading
 // screen is a mask close-up — two white lenses blinking on dark red
-// webbing (index.html #dawn-eyes, screen.css). When loading finishes
-// the drawn lenses morph onto the character's real lenses and fade
-// only once they sit exactly on them, then one continuous camera
-// move arcs around the shoulder and settles on the gameplay camera.
-//
-// The morph target is NOT guessed from anatomical coordinates: the
-// idle pose lowers and offsets the head by centimetres (measured:
-// Spidermiles' lens pair centres at (595,440) in a 1280x720 intro
-// frame, not screen centre, and 149px below the old formula's
-// target). main.js projects the actor's live eye position every
-// frame of the morph and tracks it, so head sway, camera roll and
-// aspect cannot pull the fade off the real lenses.
+// webbing (index.html #dawn-eyes, screen.css). The drawn lenses
+// NEVER transform: no scale, translate or morph at any point. They
+// are drawn at the real pair's true aspect from the first loading
+// frame, and when loading finishes the camera is placed (lensCamera
+// below) so the character's real lenses already sit exactly behind
+// the drawn ones. The background fades, the drawn lenses fade by
+// opacity alone onto the identical real pair, and only once they
+// are gone does one continuous camera move arc around the shoulder
+// and settle on the gameplay camera. The sim is frozen while the
+// drawn lenses are on screen (main.js), so the head cannot sway
+// the real pair out from behind them mid-fade.
 export const EYES_INTRO = {id:'eyes', name:'Eyes Open', duration:3400}
+// The drawn lenses hold opaque while the background clears, fade
+// over this stretch of the intro, and the camera does not move
+// until they are fully gone.
+export const INTRO_FADE = {from:.10,to:.30}
+// The intro camera's fov lift over gameplay at the aligned pose,
+// easing out over the arc. The alignment solve uses the lifted fov.
+export const INTRO_FOV_LIFT = 5
 
-// Buffer before the morph: the first realtime frames carry the
+// Buffer before the reveal: the first realtime frames carry the
 // uploads, program links and streaming the loading warmups could
 // not reach (full resolution, the intro camera's own frustum, live
 // systems stepping). Starting the animation on those frames puts
 // the spike inside it and ruins the point, so main.js renders the
-// arc's poses behind the still-opaque eyes, then holds here until
-// frame times settle. A tap hurries the minimum, never the
-// stability check; the cap keeps a slow device from waiting forever.
-export const INTRO_WARM_POSES = [0,.15,.3,.45,.6,.75,.9,1,.75,.5,.25,0]
-export function createSettleGate({minMs=900,maxMs=4500,stableFrames=10}={}){
+// arc's poses twice behind the still-opaque eyes (one pass can
+// leave per-frame upload budgets half-spent), then holds the exact
+// aligned pose here until frame times settle AND streamed tiles
+// have stopped arriving — a tile landing mid-fade uploads inside
+// the animation no matter how stable the frames before it were.
+// A tap hurries the minimum and the streaming wait, never the
+// stability check; the caps keep a slow device from waiting forever.
+const WARM_PASS = [0,.15,.3,.45,.6,.75,.9,1,.75,.5,.25,0]
+export const INTRO_WARM_POSES = [...WARM_PASS,...WARM_PASS.slice(1)]
+export function createSettleGate({minMs=1100,maxMs=6000,stableFrames=12}={}){
   let start=null,samples=[],waited=0
   const gate={
     ready:false,elapsed:0,frames:0,median:0,worst:0,
     reset(now){start=now;samples=[];gate.ready=false;gate.elapsed=0;gate.frames=0},
-    sample(now,frameMs,{hurry=false}={}){
+    sample(now,frameMs,{hurry=false,busy=false}={}){
       if(gate.ready)return true
       if(start===null)start=now
       // A hidden tab's gap is not a frame; start the stability clock
@@ -45,17 +56,27 @@ export function createSettleGate({minMs=900,maxMs=4500,stableFrames=10}={}){
       }
       gate.elapsed=now-start
       gate.frames++
-      samples.push(frameMs)
-      if(samples.length>stableFrames)samples.shift()
+      // Streaming still arriving: those frames prove nothing about
+      // the animation's, because the next tile's upload has not
+      // happened yet. Stability restarts once the queue drains.
+      if(busy&&!hurry)samples=[]
+      else{
+        samples.push(frameMs)
+        if(samples.length>stableFrames)samples.shift()
+      }
       const need=hurry?Math.min(6,stableFrames):stableFrames
       const window=samples.slice(-need)
       const sorted=[...window].sort((a,b)=>a-b)
       gate.median=sorted[Math.floor(sorted.length/2)]??0
       gate.worst=window.length?Math.max(...window):0
+      // No skipped frame in the window: the worst frame may not run
+      // much past the median cadence. (The old flat 55ms allowance
+      // called a 50ms hitch at 60Hz "settled".)
       const settled=window.length>=need&&
-        gate.worst<=Math.max(55,gate.median*2.2)
+        gate.worst<=gate.median*1.6+6
       gate.ready=gate.elapsed>=maxMs||
-        (gate.elapsed>=(hurry?300:minMs)&&settled)
+        (hurry&&gate.elapsed>=2500)||
+        (gate.elapsed>=(hurry?300:minMs)&&settled&&(!busy||hurry))
       return gate.ready
     }}
   return gate
@@ -69,11 +90,12 @@ const lerp3 = (a,b,t) => ({x:lerp(a.x,b.x,t),y:lerp(a.y,b.y,t),z:lerp(a.z,b.z,t)
 
 // One frame of the intro. `anchor` is the character's feet, `yaw` the
 // heading control will inherit, `target` the exact gameplay camera
-// position this frame, `eye` the actor's live eye position. Starts
-// face to face with the eyes centred, holds while the drawn lenses
-// morph and fade (no roll until they are gone), then arcs around
-// the right shoulder and blends onto the live gameplay camera.
-export function introPose(t,anchor,yaw,target,eye){
+// position, `eye` the actor's live eye position, `align` the
+// lensCamera solve that puts the real lenses behind the static
+// drawn pair. The camera holds that aligned pose, level and
+// unrolled, until the drawn lenses have fully faded, then arcs
+// around the right shoulder and blends onto the gameplay camera.
+export function introPose(t,anchor,yaw,target,eye,align=null){
   const fwd = {x:Math.sin(yaw),z:Math.cos(yaw)}
   const right = {x:fwd.z,z:-fwd.x}
   const at = (forward,rightward,height) => ({
@@ -83,8 +105,19 @@ export function introPose(t,anchor,yaw,target,eye){
   const eyes = eye ? {x:eye.x,y:eye.y,z:eye.z}
     : {x:anchor.x,y:anchor.y+1.53,z:anchor.z}
   const chest = {x:anchor.x,y:anchor.y+1.35,z:anchor.z}
-  const move = easeInOut((t-.34)/.66)
-  const start = {x:eyes.x+fwd.x*.62,y:eyes.y+.02,z:eyes.z+fwd.z*.62}
+  const move = easeInOut((t-INTRO_FADE.to)/(1-INTRO_FADE.to))
+  // The aligned pose: in front of the lens centre by the solved
+  // distance, offset sideways/up so the pair projects onto the
+  // drawn pair's exact screen place, looking level (parallel to
+  // the character's facing) so the projection is undistorted.
+  // Without a solve (the pre-buffer framing in main.js) it is a
+  // plain face-to-face close-up.
+  const centre = {x:eyes.x,y:eyes.y+(align?.centreLift??0),z:eyes.z}
+  const distance = align?.distance??.62
+  const start = {x:centre.x+fwd.x*distance+right.x*(align?.offsetRight??0),
+    y:centre.y+(align?.offsetUp??.02),
+    z:centre.z+fwd.z*distance+right.z*(align?.offsetRight??0)}
+  const level = {x:start.x-fwd.x*distance,y:start.y,z:start.z-fwd.z*distance}
   const mid = at(-.4,2.6,1.85)
   const a=lerp3(start,mid,move), b=lerp3(mid,target,move)
   let pos=lerp3(a,b,move)
@@ -92,12 +125,12 @@ export function introPose(t,anchor,yaw,target,eye){
   pos=lerp3(pos,target,blend*.55)
   if(t>=1) pos={...target}
   return {position:pos,
-    look:lerp3(eyes,chest,smooth((t-.42)/.45)),
+    look:lerp3(level,chest,smooth((t-.38)/.42)),
     // No roll while the drawn lenses are on screen: the overlay
     // cannot roll with the camera, so rolling early shears the
-    // morph off the real lenses.
-    roll:.05*Math.sin(Math.PI*clamp01((t-.42)/.58)),
-    fov:5*(1-move),turn:0,crouch:0,blend}
+    // real pair out from behind the drawn one.
+    roll:.05*Math.sin(Math.PI*clamp01((t-.38)/.62)),
+    fov:INTRO_FOV_LIFT*(1-move),turn:0,crouch:0,blend}
 }
 
 // The real lens pair for a person/outfit, in anatomical millimetres
@@ -131,10 +164,11 @@ export function lensSpec(personId,outfit){
     centreLift:(spec.lift??spec.cy-1619+4)*height/1000}
 }
 
-// Drawn lens outlines in the #dawn-eyes viewBox (-75 -62 150 124,
-// preserveAspectRatio="none": stretched wide on the loading screen,
-// the morph's non-uniform scale restores the true shape exactly as
-// it lands). One rim path (the outline grown by the trim width)
+// Drawn lens outlines in the #dawn-eyes viewBox (-75 -62 150 124).
+// The element keeps the viewBox's exact aspect (screen.css), so the
+// drawn pair has the real pair's true shape and proportions from
+// the first loading frame — nothing is stretched, and nothing has
+// to be un-stretched later. One rim path (the outline grown by the trim width)
 // and one white path per side, matching the shader's outline:
 // teardrop ellipse with taper and tilt, or the baked polygon.
 const BAKED_POLY = [[-22,-17],[-15,7],[-2,22],[22,30],[24,7],[15,-19],[-7,-26]]
@@ -175,8 +209,8 @@ export function drawnBox(spec,rect){
 // Project the real lens pair to a screen box. `project` maps a
 // world point {x,y,z} to CSS pixels {x,y}; centre/right/up are the
 // actor's eye position and head axes (unit vectors), half extents
-// in metres. Rotation comes from the projected right axis, so a
-// tilted head tilts the overlay with it.
+// in metres. Kept for measuring the alignment; the transition
+// itself never moves the drawn lenses to meet this box.
 export function projectLensBox(centre,right,up,spec,project){
   const at=(r,u)=>project({x:centre.x+right.x*r+up.x*u,
     y:centre.y+right.y*r+up.y*u,z:centre.z+right.z*r+up.z*u})
@@ -188,23 +222,29 @@ export function projectLensBox(centre,right,up,spec,project){
     angle:Math.atan2(r.y-l.y,r.x-l.x)}
 }
 
-// The CSS transform (origin 0 0) that carries the drawn lens box
-// from its loading-screen place to the real lens box at morph
-// progress p (0..1, eased here), tracking the live target box.
-export function eyesMorph(rect,start,target,p){
-  const e=easeInOut(p)
-  const cx=lerp(start.left+start.width/2,target.cx,e)
-  const cy=lerp(start.top+start.height/2,target.cy,e)
-  const w=lerp(start.width,target.width,e)
-  const h=lerp(start.height,target.height,e)
-  const angle=target.angle*e
-  const sx=w/start.width,sy=h/start.height
-  const cos=Math.cos(angle),sin=Math.sin(angle)
-  // Map the drawn box centre (in element-local px) onto (cx,cy).
-  const lx=start.left+start.width/2-rect.left
-  const ly=start.top+start.height/2-rect.top
-  const tx=cx-rect.left-(cos*sx*lx-sin*sy*ly)
-  const ty=cy-rect.top-(sin*sx*lx+cos*sy*ly)
-  return `matrix(${cos*sx},${sin*sx},${-sin*sy},${cos*sy},${tx},${ty})`
+// Where the camera must sit so the real lens pair projects exactly
+// onto the static drawn pair. `rect` is the #dawn-eyes element's
+// box in CSS pixels, `viewport` the canvas's CSS size, `fov` the
+// camera's vertical fov in degrees at the aligned pose. Matching
+// the height matches the width too: the drawn box and the real
+// pair share an aspect (the element keeps the viewBox's), and a
+// pinhole camera scales both axes by the same focal length. The
+// offsets shift the projection from screen centre to the drawn
+// pair's centre while the camera keeps looking level, so the pair
+// is translated on screen without any perspective shear.
+export function lensCamera(spec,rect,viewport,fov){
+  const drawn=drawnBox(spec,rect)
+  const tan=Math.tan(fov*Math.PI/360)
+  const distance=spec.halfH*viewport.height/(tan*drawn.height)
+  const cx=rect.left+rect.width/2,cy=rect.top+rect.height/2
+  return {distance,centreLift:spec.centreLift,drawn,
+    offsetRight:(.5-cx/viewport.width)*2*distance*tan*viewport.width/viewport.height,
+    offsetUp:(cy/viewport.height-.5)*2*distance*tan}
 }
-export const eyesOpacity = p => p<.78 ? 1 : p>=1 ? 0 : clamp01(1-(p-.78)/.22)
+
+// The drawn lenses' opacity at intro progress t: opaque while the
+// background clears, then a smooth fade onto the real pair that is
+// already exactly behind them. Opacity is the only property of
+// the drawn lenses that ever changes after the blink stops.
+export const eyesOpacity = t =>
+  1-smooth((t-INTRO_FADE.from)/(INTRO_FADE.to-INTRO_FADE.from))

@@ -748,16 +748,23 @@ function arm({joints,pose},leg,body) {
   let i=0
   for(const digit of ['index','middle','ring','pinky','thumb']) {
     const curl=.031*sin(1.62*t+side-.4*i)+.046*sin(.787*t+i*.56)+.048*move*drive
-    const loose=[.09,.17,.21,.26,.06][i]
+    // Relaxed cascade, curling more toward the pinky: straighter than
+    // this the fingers merge into one long claw at idle, especially
+    // edge-on in a glove whose fingers are painted a contrast colour.
+    const loose=[.15,.23,.27,.33,.09][i]
     const closing=[.82,.91,.93,.96,.256][i]
     const gather=(1-move)*flexion*(.128+.084*sin(.51*i))
     const grip=run*(.91-.24*dash*smooth(.48,-.82,drive))
     const curlAmount=mix(mix(loose,closing,grip)+curl+gather,.045+.04*i,brace)
     const amount=mix(curlAmount,.037+.043*i+curl,open)
+    // A slight base-joint spread keeps the digits reading as separate
+    // fingers at rest; it closes up as the hand grips or braces, and
+    // the balance reach (open) spreads them fully.
+    const spread=max(open,(1-grip)*(1-brace)*.55)
     for(let k=1;k<=3;k++) {
       const {b,local}=joints[digit+'_0'+k+key]
       b.quaternion.copy(local).multiply(turn(Z,amount*[0,.52,1.15,.639][k]))
-      if(k===1 && open)b.quaternion.multiply(turn(Y,open*[-.086,-.022,.049,.134,.068][i]))
+      if(k===1)b.quaternion.multiply(turn(Y,spread*[-.086,-.022,.049,.134,.068][i]))
     }
     i++
   }

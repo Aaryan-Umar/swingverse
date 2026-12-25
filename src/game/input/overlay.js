@@ -25,15 +25,18 @@ function markup(options) {
           <span class="menu-key">${key('Esc')} Menu</span>
         </div>
         <div class="gamepad">
+          <span>${key('Left stick')} Move</span>
           <span>${key('A')} Jump</span>
           <span>${key('RT')} Hold to swing</span>
-          <span class="menu-key">${key('Menu')} <i>for</i> Restart</span>
+          <span>${key('X')} Attack · ${key('RB')} Web</span>
+          <span>${key('Y')} Map</span>
+          <span class="menu-key">${key('Menu')} Menu</span>
         </div>
       </div>
       <div class="pad">
         <div class="stick" aria-hidden="true">${ring}<i></i></div>
         ${touch('jump','Jump')}${touch('dive','Dive')}${touch('attack','Attack','Attack')}${touch('grip','Hold and drag to swing')}
-        ${touch('dodge','Dodge','Dodge')}${touch('webShot','Web-shot','Web')}${touch('throwProp','Throw','Throw')}${touch('gadget','Impact web gadget','Impact')}${touch('tripWeb','Trip web gadget','Trip')}
+        ${touch('dodge','Dodge','Dodge')}${touch('webShot','Web-shot','Web')}
       </div>
       <output></output>
     </div>
@@ -166,7 +169,7 @@ export function overlay(on, state, invoke, canPulse=false) {
   // Get Updates, in the card's stub, in a build that has it. Once the
   // address is on the list it says so instead.
   const signup = __SIGNUP__ ? fill(get('article .stub'), 'menu') : null
-  let raceKeys = null
+  let raceKeys = null, atlasKeys = null, atlasAxes = null
   // The Leaderboard is a tile when there is one. A setting shows only to
   // the players it is for (a touch screen's own while touch is in use) and
   // where the device can do it. They share one row, or two when there are
@@ -300,6 +303,7 @@ export function overlay(on, state, invoke, canPulse=false) {
     if (mode === 'controller') activity(initial)
   }
   function navigate(step) {
+    if (!atlasCard.hidden && atlasKeys) return atlasKeys(step)
     if (!raceCard.hidden) return raceKeys?.(step)
     // A panel's own steps first, where it has them; a step it leaves
     // (false) is the walk's below.
@@ -310,10 +314,30 @@ export function overlay(on, state, invoke, canPulse=false) {
     // panel: none that is hidden or meant for another kind of player, and
     // a link marked for the pad (renderboy.js).
     const card = panel.hidden ? pauseCard : panel
-    const buttons = [...card.querySelectorAll('button,a[data-pad]')].filter(b=>b.getClientRects().length && getComputedStyle(b).visibility === 'visible')
+    const buttons = [...card.querySelectorAll('button,a[data-pad],input[type="range"],select,[role="slider"][tabindex]'),...kept.buttons()].filter((b,i,all)=>all.indexOf(b)===i && !b.disabled && b.getClientRects().length && getComputedStyle(b).visibility === 'visible')
     if (!buttons.length) return
     const i = Math.max(0,buttons.indexOf(document.activeElement))
-    if (!step) return buttons[i].click()
+    if (!step) return buttons[i].click?.()
+    // Left/right on a slider or select adjusts it instead of moving.
+    const focused = buttons[i]
+    if (Math.abs(step) === 1 && focused.tagName === 'INPUT' && focused.type === 'range') {
+      const lo = parseFloat(focused.min || 0), hi = parseFloat(focused.max || 100)
+      const by = parseFloat(focused.step) || (hi-lo)/20 || 1
+      focused.value = String(Math.max(lo, Math.min(hi, parseFloat(focused.value || lo) + step*by)))
+      focused.dispatchEvent(new Event('input',{bubbles:true}))
+      focused.dispatchEvent(new Event('change',{bubbles:true}))
+      return
+    }
+    if (Math.abs(step) === 1 && focused.getAttribute?.('role') === 'slider') {
+      focused.dispatchEvent(new KeyboardEvent('keydown',{key:step > 0 ? 'ArrowRight' : 'ArrowLeft',code:step > 0 ? 'ArrowRight' : 'ArrowLeft',bubbles:true}))
+      return
+    }
+    if (Math.abs(step) === 1 && focused.tagName === 'SELECT') {
+      focused.selectedIndex = Math.max(0, Math.min(focused.options.length-1, focused.selectedIndex+step))
+      focused.dispatchEvent(new Event('input',{bubbles:true}))
+      focused.dispatchEvent(new Event('change',{bubbles:true}))
+      return
+    }
     if (Math.abs(step) === 1) {
       buttons[(i+step+buttons.length)%buttons.length].focus()
       return
@@ -367,10 +391,21 @@ export function overlay(on, state, invoke, canPulse=false) {
     if (entry) entry.name = entry.label = name
     paint()
   }
-  return {pad, update, say, rename, fullscreen, activity, stick, aim, press, navigate, unplug, dispose, view, offer, openPanel, back, home, keep, dock,
+  // Analog sticks while paused: the atlas pans/zooms; elsewhere the
+  // right stick scrolls the open card/panel.
+  function padAxes(x, y, u, v, dt) {
+    if (!atlasCard.hidden && atlasAxes) return atlasAxes(x, y, u, v, dt)
+    if (Math.abs(v) > .12 || Math.abs(u) > .12) {
+      const card = panel.hidden ? pauseCard : panel
+      const scroller = card.querySelector('.list,.cz-grid,.guide') || card
+      scroller.scrollTop += v*900*dt
+      scroller.scrollLeft += u*900*dt
+    }
+  }
+  return {pad, update, say, rename, fullscreen, activity, stick, aim, press, navigate, padAxes, unplug, dispose, view, offer, openPanel, back, home, keep, dock,
     // Whether the pause card itself is up: not the results, a board or a panel.
     get card(){return menu.open && !pauseCard.hidden},
-    raceCard, atlasCard, set raceKeys(fn){raceKeys=fn}, set rumbles(fn){rumbles=fn; arrange()},
+    raceCard, atlasCard, set raceKeys(fn){raceKeys=fn}, set atlasKeys(fn){atlasKeys=fn}, set atlasAxes(fn){atlasAxes=fn}, set rumbles(fn){rumbles=fn; arrange()},
     // Which page of the menu is open, if one is: 'entry', 'crowd', 'map' or 'controls'.
     get page(){return menu.open && !panel.hidden ? showing : null},
     // Which the dialog shows while it is open: 'menu', 'race', 'panel' or 'atlas'.

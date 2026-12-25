@@ -21,6 +21,7 @@ import { figureShadows } from './shade.js'
 import { bounded } from './bounded.js'
 import { dance } from './dance.js'
 import { createAnimOverlay } from './anim-overlay.js'
+import { createViewmodel } from './viewmodel.js'
 
 const u = value => ({value})
 
@@ -98,6 +99,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
   const direct = director()
   const bounds = bounded({table,root,feet,eyes})
   const wrists = [new T.Vector3(), new T.Vector3()]
+  const viewmodel = createViewmodel()
   const where = new T.Vector3()
   const draft = new T.Vector3()
   const up = new T.Vector3(0,1,0)
@@ -120,7 +122,8 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     // First-person body clip (layers.js): 1 while the lens is in the
     // head, so only forearms/hands/pelvis/legs/feet draw. The lens
     // drives it from the blend; crowd copies get their own 0.
-    setFirstPersonBody(on){uniforms.fpBody.value=typeof on==='number'?on:on?1:0},
+    setFirstPersonBody(on){uniforms.fpBody.value=typeof on==='number'?on:on?1:0;if(!on)viewmodel.hide()},
+    viewmodel,updateViewmodel(camera,sample,blend){viewmodel.update(camera,sample,blend)},
     get expressiveLenses(){return uniforms.expressiveLenses.value>0},
     toggleDance:groove.toggle,playDance:groove.play,get danceName(){return groove.current},
     get dancing(){return groove.active},get travel(){return groove.travel},
@@ -196,7 +199,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     const textures = set.suit?.baked ? loadFfh(uniforms, set.suit.baked)
       : {cached:true, ready:Promise.resolve(true)}
     const shell = setShell(set.suit?.baked ?? null)
-    worn = set
+    worn = set; viewmodel.wear(set)
     const load = {cached:textures.cached && shell.cached, settled:false,
       ready:Promise.all([textures.ready, shell.ready]).then(() => true)}
     load.ready.then(() => { load.settled = true })

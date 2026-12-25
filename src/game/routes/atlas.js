@@ -54,7 +54,7 @@ const looks = {
 // itself, once confirmed. `routes()`, the course
 // raced now, when it is not the city's own.
 export function atlas({ host, view, race, routes=()=>race, camera, motor, low=false, device=()=>'keyboard', trip=null }) {
-  let made = null, sheet, canvas, c, how, from = null, bar, roam = false, pin = null, tap = null
+  let made = null, sheet, canvas, c, how, from = null, bar, roam = false, pin = null, tap = null, padCursor = false
   let plan = null, preparing = null, v = null, limits = [1e-3,CLOSEST], box = null
   let frame = 0, size = [0,0,1], drawn = 0, list = [], ways = []
   const shown = new Map(), sides = new Map(), widths = new Map(), held = new Map()
@@ -407,6 +407,15 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
     marker()
     you()
     furniture()
+    if (padCursor) {
+      const [cx,cy] = [size[0]/2,size[1]/2]
+      c.globalAlpha = 1; c.strokeStyle = sun; c.lineWidth = 2.4
+      c.beginPath(); c.arc(cx,cy,13,0,2*Math.PI); c.stroke()
+      c.beginPath()
+      c.moveTo(cx-20,cy); c.lineTo(cx-6,cy); c.moveTo(cx+6,cy); c.lineTo(cx+20,cy)
+      c.moveTo(cx,cy-20); c.lineTo(cx,cy-6); c.moveTo(cx,cy+6); c.lineTo(cx,cy+20)
+      c.stroke()
+    }
     return fading || tracing
   }
 
@@ -827,7 +836,35 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
     ask()
   }
 
-  return {open,
+  // Gamepad: D-pad/left stick pan, LB/RB and right stick zoom,
+  // A picks at the centre cursor (again to go), X clears the pin.
+  function navigate(step) {
+    if (!v || host.hidden) return
+    padCursor = true
+    const px = Math.min(size[0],size[1])*.22
+    if (step === 0) { if (pin) go(); else pick(size[0]/2,size[1]/2) }
+    else if (step === 4) drop()
+    else if (Math.abs(step) === 3) v = zoom(v,step > 0 ? 1.6 : 1/1.6,size[0]/2,size[1]/2,limits)
+    else if (Math.abs(step) === 1) v = pan(v,size[0]/2,size[1]/2,size[0]/2-step*px,size[1]/2)
+    else if (Math.abs(step) === 2) v = pan(v,size[0]/2,size[1]/2,size[0]/2,size[1]/2-Math.sign(step)*px)
+    v = keep(v,box,limits)
+    ask()
+  }
+  function padAxes(x, y, u, vAxis, dt) {
+    if (!v || host.hidden) return
+    if (Math.abs(x) > .08 || Math.abs(y) > .08) {
+      padCursor = true
+      const speed = Math.min(size[0],size[1])*1.15*dt
+      v = pan(v,size[0]/2,size[1]/2,size[0]/2-x*speed,size[1]/2-y*speed)
+    }
+    if (Math.abs(vAxis) > .08) {
+      padCursor = true
+      v = zoom(v,Math.exp(-vAxis*dt*1.8),size[0]/2,size[1]/2,limits)
+    }
+    v = keep(v,box,limits)
+    ask()
+  }
+  return {open, navigate, padAxes,
     get showing(){ return !!made && !host.hidden },
     get from(){ return from }}
 }

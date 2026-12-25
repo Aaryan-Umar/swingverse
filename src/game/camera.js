@@ -983,7 +983,7 @@ export function createLens(camera,motor,ctx={}){
       lateralAccel,inputX:input.x??0,handRest,impact:a.impact??0,load:sag,
       catchSpeed:a.catchSpeed??0,yawRate:panRate,
       wallSide:wallNormal?clamp(-(wallNormal.x*cy-wallNormal.z*sy),-1,1):0})
-    ctx.actor?.setFirstPersonBody?.(fpEase>.55?1+fp.state.momentum:0)
+    ctx.actor?.setFirstPersonBody?.(fpEase>.08?1:0)
     let wantFov=framing,fpNearPlane=0
     if(fpEase>0){
       eyeAt(eyeGoal,p,ctx.actor?.eyes,{swim,wall:!!a.wall||a.move==='wallrun'})
@@ -1056,6 +1056,9 @@ export function createLens(camera,motor,ctx={}){
     }
     lens.arm=arm
     camera.updateMatrixWorld()
+    ctx.actor?.updateViewmodel?.(camera,{time:performance.now()/1000,mode:a.mode,move:a.move,
+      planar,speed,hand:a.hand,wall:!!a.wall,grounded:!aerial,pitch:lens.rise,
+      combat:!!a.combat},fpEase)
   }
   reset()
   return lens

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {ATTACKS,COMBO,poseEnvelope,attackPhase,pickTarget,inHitArc,enemyDamage,
+import {ATTACKS,COMBO,CORE_ATTACKS,stepProfile,poseEnvelope,attackPhase,pickTarget,inHitArc,enemyDamage,
   canChain,chooseAttack,crimeSpot,relativeBearing,createCombat,
   LEASH,clampToLeash,lensAimYaw,
   ENEMY_KINDS,ENEMY_ATTACKS,CRIMES,kindAttack,shieldBlocks,poiseDamage,
@@ -21,9 +21,20 @@ test('combat attacks have anticipation, strike and recovery', () => {
     const mid = poseEnvelope(name,a.hit/a.dur)
     assert.ok(mid.strike > .95, name+' strike peak')
   }
-  assert.deepEqual(COMBO,['jab','cross','hook','roundhouse'])
+  assert.deepEqual(COMBO,['jab','cross','hook'],'3-hit core combo')
   assert.equal(ATTACKS.jab.next,'cross')
-  assert.equal(ATTACKS.roundhouse.next,'jab')
+  assert.equal(ATTACKS.hook.next,'jab')
+  // Core set is small; every core move carries root motion or is a
+  // travel/slam move, and pose twist coils then unwinds.
+  assert.ok(CORE_ATTACKS.length<=11,CORE_ATTACKS.join(','))
+  for (const name of CORE_ATTACKS) {
+    const a=ATTACKS[name]
+    assert.ok(a.step>0||name==='webStrike'||name==='groundPound',name+' step')
+    assert.ok(poseEnvelope(name,.1).twist<0,name+' coils')
+    assert.ok(poseEnvelope(name,a.hit/a.dur).twist>0,name+' unwinds')
+  }
+  assert.ok(stepProfile('jab',.05)<0,'step recoils first')
+  assert.ok(stepProfile('jab',ATTACKS.jab.hit+.05)>.95,'step lands by contact')
 })
 
 test('soft lock-on prefers centred nearby enemies and skips downed', () => {
@@ -40,7 +51,7 @@ test('hit arc respects range and facing', () => {
   assert.ok(inHitArc('jab',p,0,{x:0,y:0,z:1.8}))
   assert.ok(!inHitArc('jab',p,0,{x:0,y:0,z:-1.8}))
   assert.ok(!inHitArc('jab',p,0,{x:0,y:0,z:4}))
-  assert.ok(inHitArc('roundhouse',p,0,{x:1.4,y:0,z:.8}))
+  assert.ok(inHitArc('hook',p,0,{x:1.4,y:0,z:.8}))
 })
 
 test('brutes soak damage, batons hit harder', () => {
@@ -73,10 +84,10 @@ test('attack choice covers the variety by context', () => {
     dive:false,crouch:false,focus:0,height:0,counterWindow:false,
     targetDist:2,targetWebbed:false}
   assert.equal(chooseAttack(base),'jab')
-  assert.equal(chooseAttack({...base,crouch:true}),'sweep')
-  assert.equal(chooseAttack({...base,speed:12}),'flyingKick')
+  assert.equal(chooseAttack({...base,crouch:true}),'jab','no sweep in core set')
+  assert.equal(chooseAttack({...base,speed:12}),'jab','no flying kick in core set')
   assert.equal(chooseAttack({...base,targetDist:9}),'webStrike')
-  assert.equal(chooseAttack({...base,targetDist:9,targetWebbed:true}),'webYank')
+  assert.equal(chooseAttack({...base,targetDist:9,targetWebbed:true}),'webStrike','no web-yank')
   assert.equal(chooseAttack({...base,counterWindow:true}),'counter')
   assert.equal(chooseAttack({...base,mode:'swing',grounded:false,targetDist:30}),null)
   assert.equal(chooseAttack({...base,buffered:'heavy'}),'launcher')
@@ -133,7 +144,7 @@ test('simulated fight: crime marker, combo, pound on landing', () => {
     const t=c.enemies[0]
     if(t.hp>0&&t.state!=='launched'){t.x=motor.position.x;t.z=motor.position.z+1.6;t.y=motor.position.y}
   }
-  assert.deepEqual(seen.slice(0,4),['jab','cross','hook','roundhouse'])
+  assert.deepEqual(seen.slice(0,4),['jab','cross','hook','jab'])
   c.clear()
   // Ground pound damages on touchdown, not mid-fall.
   motor.position.set(0,-5.05,0); motor.velocity.set(0,-8,0); motor.action.mode='air'
@@ -175,7 +186,7 @@ test('shield blocks frontal light attacks only', () => {
   const p={x:0,y:0,z:0}
   const shield={kind:'shield',x:0,z:2,yaw:Math.PI,state:'chase',webbed:0}
   assert.ok(shieldBlocks(shield,p,'jab'),'frontal jab blocked')
-  assert.ok(!shieldBlocks(shield,p,'sweep'),'sweep breaks guard')
+  assert.ok(!shieldBlocks(shield,p,'hook'),'combo hook breaks guard')
   assert.ok(!shieldBlocks(shield,p,'launcher'))
   assert.ok(!shieldBlocks({...shield,yaw:0},p,'jab'),'behind gets through')
   assert.ok(!shieldBlocks({...shield,state:'stagger'},p,'jab'))
@@ -231,8 +242,8 @@ test('sim: shield block, brute armour, poise break, knockdown get-up', () => {
   shield.state='chase'; shield.x=0; shield.z=1.7; shield.yaw=Math.PI
   motor.position.set(0,-19.05,0); motor.yaw=0
   const hp1=shield.hp
-  step({attackDown:true,attack:true,crouch:true}); step({},40)
-  assert.ok(hp1-shield.hp>=8,'sweep gets through: '+(hp1-shield.hp))
+  step({heavyDown:true}); step({},40)
+  assert.ok(hp1-shield.hp>=8,'launcher gets through: '+(hp1-shield.hp))
   c.clear()
   // Brute armours through a jab (flinch), launcher breaks poise open.
   c.spawnNow({x:0,y:-19.05,z:1.7},'armsDeal')
@@ -335,13 +346,13 @@ test('sim: webbing builds on shield, focus heal spends 50', () => {
 })
 
 test('style ranks reward variety over repetition', () => {
-  assert.equal(styleRank(0),'D'); assert.equal(styleRank(400),'C')
-  assert.equal(styleRank(2000),'A'); assert.equal(styleRank(7500),'SS')
-  assert.equal(styleRank(8200),'SSS')
+  assert.equal(styleRank(0),'D'); assert.equal(styleRank(300),'C')
+  assert.equal(styleRank(1400),'A'); assert.equal(styleRank(3600),'SS')
+  assert.equal(styleRank(5200),'SSS')
   const fresh=stylePoints('hook',{variety:4,repeat:0,combo:5})
   const stale=stylePoints('hook',{variety:1,repeat:3,combo:5})
   assert.ok(fresh>stale*2,'variety beats spam: '+fresh+' vs '+stale)
-  assert.ok(stylePoints('enemyThrow',{})>stylePoints('jab',{}))
+  assert.ok(stylePoints('counter',{})>stylePoints('jab',{}))
   for (const name of Object.keys(ATTACKS)) assert.ok(MOVE_NAMES[name],name)
 })
 
@@ -368,96 +379,101 @@ test('dodge grades, throwable rules, trip line, gadget charges', () => {
   assert.equal(PROP_KINDS.length,5)
 })
 
-test('attack choice: air variety and wall/ceiling strikes', () => {
+test('attack choice: air combo, slam, wall web-strike only', () => {
   const base={buffered:'attack',grounded:false,mode:'air',speed:0,vy:1,
     dive:false,crouch:false,focus:0,height:3,counterWindow:false,
     targetDist:2,targetWebbed:false}
   assert.equal(chooseAttack(base),'airJab')
-  assert.equal(chooseAttack({...base,crouch:true}),'meteor')
-  assert.equal(chooseAttack({...base,buffered:'heavy'}),'airUpper')
-  assert.equal(ATTACKS.airCross.next,'airSpin')
-  assert.equal(ATTACKS.airSpin.next,'airKick')
+  assert.equal(chooseAttack({...base,crouch:true}),'airJab','no meteor')
+  assert.equal(chooseAttack({...base,vy:-12}),'groundPound')
+  assert.equal(chooseAttack({...base,buffered:'heavy'}),'launcher')
+  assert.equal(ATTACKS.airCross.next,'airKick')
+  assert.equal(ATTACKS.airKick.next,'airJab')
   assert.equal(chooseAttack({...base,mode:'wall',wall:true,ceiling:false}),
-    'wallKick')
-  assert.equal(chooseAttack({...base,mode:'wall',wall:false,ceiling:true}),
-    'ceilingDrop')
-  assert.equal(chooseAttack({...base,mode:'wall',buffered:'heavy',
-    ceiling:true}),'ceilingDrop')
+    'webStrike')
+  assert.equal(chooseAttack({...base,mode:'wall',targetDist:null}),null)
+  // No context reaches a legacy move.
+  for (const buffered of ['attack','heavy'])
+    for (const mode of ['ground','air','swing','wall'])
+      for (const targetDist of [null,2,9,20]) {
+        const got=chooseAttack({...base,buffered,mode,targetDist,
+          grounded:mode==='ground',counterWindow:false,focus:100})
+        assert.ok(got===null||CORE_ATTACKS.includes(got),
+          `${buffered}/${mode}/${targetDist} -> ${got}`)
+      }
 })
 
-test('sim: throw a prop, throw an enemy, style climbs', () => {
+test('sim: excess inputs are inert, core press travels (root motion)', () => {
   const {motor,c,step}=makeSim()
   c.spawnNow({x:0,y:-19.05,z:6},'mugging')
-  assert.equal(c.props.length,5,'throwables gathered at the crime')
+  assert.equal(c.props.length,0,'no throwable props gathered')
   const target=isolate(c,'brawler')
-  // Stand by the crate, enemy downrange: I hurls the crate at them.
-  const crate=c.props[0]
-  motor.position.set(crate.x,-19.05,crate.z)
-  target.x=crate.x; target.z=crate.z+7; target.y=-19.05
-  target.cooldown=99; motor.yaw=0
+  target.x=0; target.z=6; target.cooldown=99; motor.yaw=0
   const hp0=target.hp
-  step({throwDown:true})
-  assert.equal(c.attack?.name,'propThrow')
-  step({},90)
-  assert.ok(target.hp<hp0-8,'crate landed: '+hp0+' -> '+target.hp)
-  assert.equal(c.stats.throws,1)
-  assert.ok(c.style>0&&c.lastMove,'style scored: '+c.style+' '+c.lastMove)
-  assert.equal(crate.state,'gone','crate broke on impact')
+  // Throw/gadget/trip presses do nothing, on any device naming.
+  step({throwDown:true}); step({gadgetDown:true}); step({tripDown:true})
+  step({gadgetDown:true,crouch:true}); step({},40)
+  assert.equal(c.attack,null,'no legacy attack started')
+  assert.equal(target.hp,hp0,'nobody hurt by removed moves')
+  assert.equal(c.mines.length,0); assert.equal(c.stats.throws,0)
+  assert.equal(c.stats.gadgets,0)
   c.clear()
-  // Web an enemy, grab them, throw them into their friend.
-  c.spawnNow({x:0,y:-19.05,z:2},'mugging')
-  const [a,b]=c.enemies
-  for (const e of c.enemies.slice(2)) { e.x=e.homeX=60; e.z=e.homeZ=60 }
-  a.x=0; a.z=2; a.cooldown=99; b.x=0; b.z=9; b.cooldown=99
-  motor.position.set(0,-19.05,0); motor.yaw=0
-  step({webDown:true}); step({},8)
-  assert.equal(a.state,'webbed')
-  a.x=0; a.z=1.8
-  const bhp=b.hp, ahp=a.hp
-  step({throwDown:true})
-  assert.equal(c.attack?.name,'enemyThrow')
-  assert.equal(a.state,'grabbed')
-  step({},110)
-  assert.ok(a.hp<ahp,'thrown enemy hurt: '+ahp+' -> '+a.hp)
-  assert.ok(b.hp<bhp,'friend bowled over: '+bhp+' -> '+b.hp)
-  assert.equal(c.stats.enemyThrows,1)
-  c.clear()
-})
-
-test('sim: impact web bursts a group, trip web floors a crosser', () => {
-  const {motor,c,step}=makeSim()
-  c.spawnNow({x:0,y:-19.05,z:7},'robbery')
-  c.enemies.forEach((e,i)=>{ e.x=(i%2)*2-1; e.z=7+Math.floor(i/2)*1.6
-    e.y=-19.05; e.cooldown=99 })
-  motor.position.set(0,-19.05,0); motor.yaw=0
-  assert.deepEqual(c.charges,{impact:3,trip:2})
-  step({gadgetDown:true})
-  assert.equal(c.attack?.name,'impactWeb')
-  assert.equal(c.charges.impact,2)
-  step({},70)
-  const webbed=c.enemies.filter(e=>e.webbed>=ENEMY_KINDS[e.kind].webNeed)
-  assert.ok(webbed.length>=2,'group webbed: '+webbed.length)
-  assert.ok(c.enemies.some(e=>e.hp<e.maxHp),'burst damaged')
-  assert.equal(c.stats.gadgets,1)
-  c.clear()
-  // Trip web: plant, walk an enemy over the line.
-  c.spawnNow({x:0,y:-19.05,z:8},'mugging')
-  const e0=isolate(c,'brawler')
-  e0.x=e0.homeX=40; e0.z=e0.homeZ=40 // nobody crosses it early
-  motor.position.set(0,-19.05,0); motor.yaw=0
-  step({gadgetDown:true,crouch:true}); step({},35)
-  assert.equal(c.mines.length,1,'trip line planted')
-  assert.equal(c.charges.trip,1)
-  e0.x=0; e0.z=3.4; e0.y=-19.05; e0.state='chase'; e0.cooldown=99
-  const hp0=e0.hp
-  step({},10)
-  assert.equal(c.mines.length,0,'mine spent')
-  assert.ok(e0.hp<hp0&&e0.state==='knockdown',
-    'tripped: '+e0.state+' '+hp0+' -> '+e0.hp)
+  // Point-blank jab still steps in (recoil then surge), hook floors.
+  c.spawnNow({x:0,y:-19.05,z:1.7},'mugging')
+  const t=isolate(c,'brawler'); t.hp=999; t.cooldown=99
+  motor.position.set(0,-19.05,0); motor.velocity.set(0,0,0); motor.yaw=0
+  t.x=0; t.z=1.7; t.y=-19.05
+  const z0=motor.position.z
+  step({attackDown:true,attack:true})
+  step({},14) // through the hit frame
+  assert.ok(motor.position.z-z0>.18,
+    'jab root motion travelled: '+(motor.position.z-z0).toFixed(2)+'m')
+  assert.ok(t.hp<999,'jab connected')
+  // Whiff with nobody in range still moves the body.
+  c.clear(); motor.position.set(0,-19.05,0); motor.velocity.set(0,0,0)
+  step({attackDown:true,attack:true}); step({},16)
+  assert.ok(motor.position.z>.15,'whiff steps toward aim: '+motor.position.z)
+  // Full string: hook knocks a brawler down with real knockback.
+  c.spawnNow({x:0,y:-19.05,z:1.7},'mugging')
+  const b=isolate(c,'brawler'); b.cooldown=99
+  motor.position.set(0,-19.05,0); motor.velocity.set(0,0,0); motor.yaw=0
+  let sawHook=false, hookZ=null
+  for (let i=0;i<220;i++) {
+    if (b.state!=='knockdown'&&b.state!=='down') {
+      b.x=motor.position.x; b.z=motor.position.z+1.7; b.y=-19.05
+    }
+    step({attackDown:i%20===0,attack:i%20===0})
+    if (c.attack?.name==='hook'&&!sawHook) { sawHook=true; hookZ=b.z }
+    if (sawHook&&b.state==='knockdown') break
+  }
+  assert.ok(sawHook,'combo reached hook')
+  assert.equal(b.state,'knockdown','hook floors the brawler')
+  step({},30)
+  assert.ok(b.z>hookZ+.5,'knockback slide travelled: '+(b.z-hookZ).toFixed(2))
   c.clear()
 })
 
-test('sim: graded perfect dodge, air upper/meteor, wall and ceiling', () => {
+test('sim: thugs are hero figures with varied kit', () => {
+  const {c,step}=makeSim()
+  c.spawnNow({x:0,y:-19.05,z:8},'armsDeal')
+  step({},5)
+  const specs=c.enemies.map(e=>e.fig.spec)
+  assert.ok(specs.every(sp=>sp.hero&&sp.menace),'hero menace figures')
+  assert.ok(new Set(specs.map(sp=>sp.top)).size>=2,'varied tops')
+  assert.ok(new Set(specs.map(sp=>sp.hairStyle)).size>=2,'varied hair')
+  assert.ok(new Set(specs.map(sp=>sp.skin)).size>=2,'varied skin')
+  assert.ok(specs.every(sp=>sp.height>1.6&&sp.height<2.15),'human heights')
+  const brute=c.enemies.find(e=>e.kind==='brute')
+  const brawler=c.enemies.find(e=>e.kind==='gunner')
+  assert.ok(brute.fig.group.scale.y>brawler.fig.group.scale.y*1.08,
+    'brute silhouette survives the per-tick pulse scale: '+
+    brute.fig.group.scale.y.toFixed(2)+' vs '+brawler.fig.group.scale.y.toFixed(2))
+  assert.ok(brute.fig.group.scale.x>brawler.fig.group.scale.x*1.2,
+    'brute build reads wide')
+  c.clear()
+})
+
+test('sim: graded perfect dodge, air launcher and slam', () => {
   const {motor,c,step}=makeSim()
   c.spawnNow({x:0,y:-19.05,z:3},'mugging')
   const e0=isolate(c,'brawler')
@@ -472,64 +488,46 @@ test('sim: graded perfect dodge, air upper/meteor, wall and ceiling', () => {
   assert.ok(c.counterWindow>.8)
   assert.equal(c.stats.perfectDodges,1)
   assert.match(c.note,/PERFECT DODGE/)
+  const hpC=e0.hp
   step({attackDown:true,attack:true})
   assert.equal(c.attack?.name,'counter','counter out of the dodge')
-  step({},60); c.clear()
-  // Air: heavy uppercuts, crouch+attack meteors.
+  step({},60)
+  assert.ok(e0.hp<hpC-15,'counter hits hard: '+hpC+' -> '+e0.hp)
+  c.clear()
+  // Air heavy relaunches; fast fall slams.
   c.spawnNow({x:0,y:-19.05,z:2},'mugging')
   const t=isolate(c,'brawler')
   motor.action.mode='air'; motor.position.set(0,-16.5,0)
   motor.velocity.set(0,1,0); motor.yaw=0
   t.x=0; t.z=1.8; t.y=-16.6; t.cooldown=99
   step({heavyDown:true})
-  assert.equal(c.attack?.name,'airUpper')
+  assert.equal(c.attack?.name,'launcher')
   step({},30)
-  assert.ok(t.hp<t.maxHp,'uppercut connected')
+  assert.ok(t.hp<t.maxHp,'air launcher connected')
   step({},50)
-  motor.position.set(0,-15.5,0); motor.velocity.set(0,0,0)
-  t.x=0; t.z=1.6; t.y=-17; t.state='launched'; t.vy=0
+  motor.position.set(0,-10,0); motor.velocity.set(0,-12,0)
+  t.x=0; t.z=1.6; t.y=-19.05; t.state='chase'
   const hp1=t.hp
   step({attackDown:true,attack:true,crouch:true})
-  assert.equal(c.attack?.name,'meteor')
-  step({},30)
-  assert.ok(t.hp<hp1,'meteor spiked: '+hp1+' -> '+t.hp)
-  c.clear()
-  // Wall kick: clinging above the street, yank + boot.
-  c.spawnNow({x:0,y:-19.05,z:4},'mugging')
-  const w=isolate(c,'brawler')
-  motor.action.mode='wall'; motor.action.wall={x:0,z:-1}
-  motor.position.set(0,-14,0); motor.velocity.set(0,0,0); motor.yaw=0
-  w.x=0; w.z=4; w.y=-19.05; w.cooldown=99
-  const whp=w.hp
-  step({attackDown:true,attack:true})
-  assert.equal(c.attack?.name,'wallKick')
-  step({},40)
-  assert.ok(w.hp<whp-8,'wall kick landed: '+whp+' -> '+w.hp)
-  step({},60); c.clear()
-  // Ceiling drop: crawl (mode wall, no wall normal) lets go onto them.
-  c.spawnNow({x:0,y:-19.05,z:3},'mugging')
-  const ce=isolate(c,'brawler')
-  motor.action.mode='wall'; motor.action.wall=null
-  motor.position.set(0,-15,0); motor.velocity.set(0,0,0); motor.yaw=0
-  ce.x=0; ce.z=3; ce.y=-19.05; ce.cooldown=99
-  const chp=ce.hp, input={attackDown:true,attack:true,grip:true}
-  step(input)
-  assert.equal(c.attack?.name,'ceilingDrop')
-  assert.equal(input.grip,false,'crawl released for the drop')
-  step({},45)
-  assert.ok(ce.hp<chp-8,'ceiling drop landed: '+chp+' -> '+ce.hp)
+  assert.equal(c.attack?.name,'groundPound','fast fall slams, no meteor')
+  for (let i=0;i<90&&motor.position.y>-19.05;i++) {
+    motor.velocity.y-=22/60; step({})
+    if (motor.position.y<=-19.05) motor.action.mode='land'
+  }
+  step({},20)
+  assert.ok(t.hp<hp1,'slam landed: '+hp1+' -> '+t.hp)
   motor.action.mode='ground'
   c.clear()
 })
 
 test('tutorial prompts name the device in use and advance on action', () => {
   assert.deepEqual(TUTORIAL_STEPS,
-    ['approach','attack','dodge','web','throw','gadget','focus'])
+    ['approach','attack','dodge','web','focus'])
   assert.match(tutorialText('attack','keyboard'),/J/)
   assert.match(tutorialText('attack','touch'),/ATTACK button/)
   assert.match(tutorialText('dodge','touch'),/DODGE button/)
-  assert.match(tutorialText('throw','gamepad'),/LT\+X/)
-  assert.equal(btnLabel('gadget','touch'),'the IMPACT button')
+  assert.match(tutorialText('web','keyboard'),/K/)
+  assert.equal(btnLabel('web','touch'),'the WEB button')
   const {motor,c,step}=makeSim()
   c.spawnNow({x:0,y:-19.05,z:8},'mugging')
   c.enemies.forEach(e=>{e.cooldown=99})
@@ -548,11 +546,11 @@ test('tutorial prompts name the device in use and advance on action', () => {
   step({device:'touch',dodge:true}); step({device:'touch'},3)
   assert.equal(c.tutorial.step,'web')
   step({device:'touch',webDown:true}); step({device:'touch'},3)
-  assert.equal(c.tutorial.step,'throw')
+  assert.equal(c.tutorial.step,'focus')
   c.clear()
 })
 
-test('tutorial is skipped once seen, trip button plants, reduced shake reads settings', () => {
+test('tutorial is skipped once seen, trip input inert, reduced shake reads settings', () => {
   const motor={position:new T.Vector3(0,-19.05,0),velocity:new T.Vector3(),
     yaw:0,action:{mode:'ground'}}
   const settings={combatTutorial:true,reducedShake:true,firstPerson:true,
@@ -565,9 +563,8 @@ test('tutorial is skipped once seen, trip button plants, reduced shake reads set
   c.enemies.forEach(e=>{e.x=e.homeX=60;e.z=e.homeZ=60;e.cooldown=99})
   c.before(1/60,{tripDown:true,device:'touch'},true)
   c.step(1/60,motor.position,true)
-  assert.equal(c.mines.length,1,'touch Trip button plants the line')
-  assert.equal(c.charges.trip,1)
-  assert.equal(c.stats.trips,1)
+  assert.equal(c.mines.length,0,'trip input is out of the core set')
+  assert.equal(c.stats.trips,0)
   c.clear()
   // Settings round-trip for the new accessibility/tutorial keys.
   const store={v:null,getItem(){return this.v},setItem(k,v){this.v=v}}

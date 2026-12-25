@@ -216,7 +216,7 @@ export async function play(ctx,asset,first,tick=async()=>{}){
     next.root.rotation.copy(actor.root.rotation)
     next.setHood?.(actor.hoodUp)
     next.wear(actor.outfit)
-    scene.remove(actor.root)
+    scene.remove(actor.root);actor.viewmodel?.group.parent?.remove(actor.viewmodel.group)
     scene.add(next.root)
     actor=ctx.actor=next
     playing=id

@@ -245,7 +245,7 @@ export function outfitPanel({wardrobe, name = null}) {
     '</aside>'+
     '<footer class="cz-hints">'+
       '<span class="cz-hint-slot">One outfit at a time</span>'+
-      '<span><kbd>R</kbd> Rotate</span><span><kbd>Q</kbd>/<kbd>E</kbd> Tabs</span>'+
+      '<span><kbd>R</kbd>/<kbd>X</kbd> Rotate</span><span><kbd>Q</kbd>/<kbd>E</kbd> · <kbd>LB</kbd>/<kbd>RB</kbd> Tabs</span>'+
       '<span><kbd>Enter</kbd> Select</span>'+
       '<button type="button" class="back"><kbd>Esc</kbd> Close</button>'+
     '</footer>'
@@ -592,6 +592,7 @@ export function outfitPanel({wardrobe, name = null}) {
   // A gamepad: bumpers switch tabs (+-3 from gamepad.js), the D-pad walks
   // the grid, A selects. In the name's section its own steps first.
   function navigate(step_) {
+    if (step_ === 4) return wardrobe.rotate?.(.6)
     if (Math.abs(step_) === 3) {
       showTab(tabStep(tab,Math.sign(step_)),true)
       return

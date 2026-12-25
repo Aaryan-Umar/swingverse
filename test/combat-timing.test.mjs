@@ -5,14 +5,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { timingFindings, timingSheet } from
   '../scripts/combat-timing-sheets.mjs'
-import { ATTACKS, ENEMY_ATTACKS, MOVE_NAMES, canChain, chainAt, webStrikeArrived,
+import { ATTACKS, CORE_ATTACKS, ENEMY_ATTACKS, MOVE_NAMES, canChain, chainAt, webStrikeArrived,
   WEB_STRIKE } from '../src/expansion/combat.js'
 
 test('timing sheet is generated from the live tables, not stale', () => {
   const doc = readFileSync(new URL('../docs/combat-timing.md',
     import.meta.url), 'utf8')
   assert.equal(doc, timingSheet())
-  for (const name of Object.keys(ATTACKS))
+  for (const name of CORE_ATTACKS)
     assert.ok(doc.includes(MOVE_NAMES[name]), name)
 })
 
@@ -23,9 +23,9 @@ test('every move passes the timing sheet rules', () => {
 })
 
 test('heavy commitments cannot be chain-cancelled early', () => {
-  assert.equal(chainAt('finisher'), .68)
+  assert.equal(chainAt('finisher'), .72)
   assert.equal(canChain('finisher', ATTACKS.finisher.hit + .1), false)
-  assert.equal(canChain('finisher', .7), true)
+  assert.equal(canChain('finisher', .75), true)
   assert.equal(canChain('groundPound', .5), false)
   assert.equal(canChain('groundPound', .6), true)
   // Ordinary moves still chain .06 s after the hit frame.

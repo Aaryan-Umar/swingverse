@@ -14,7 +14,7 @@ test('the keyboard page lists each key the game binds, and only those',()=>{
   // The game's own bindings, as controls.js has them.
   for (const [code, said] of [['KeyP','P'],['Escape','Esc'],['KeyR','R'],['KeyV','V'],['KeyF','F'],['KeyB','B'],['KeyT','T'],['KeyH','H'],
     ['KeyM','M'],['KeyU','U'],['KeyG','G'],['KeyE','E'],['Space','Space'],['KeyQ','Q'],['ControlLeft','Ctrl'],['KeyC','C'],
-    ['KeyX','X'],['KeyZ','Z'],['KeyY','Y'],['KeyI','I / O'],['KeyO','I / O'],['AltLeft','Alt'],['Digit1','1'],['Digit2','2'],['Digit3','3'],['Digit4','4']]) {
+    ['KeyX','X'],['KeyZ','Z'],['KeyY','Y'],['AltLeft','Alt'],['Digit1','1'],['Digit2','2'],['Digit3','3'],['Digit4','4']]) {
     assert.match(controls,new RegExp(code+"[:'\\s,]"),code)
     assert(keysOf('keyboard').includes(said),said)
   }
@@ -38,43 +38,46 @@ test('the keyboard page lists each key the game binds, and only those',()=>{
 test('the gamepad page follows the standard pad as gamepad.js reads it',()=>{
   const pad = read('src/game/input/gamepad.js')
   assert.match(pad,/held\.grip\.set\('pad',bits & RT\)/)
-  assert.match(pad,/held\.jump\.set\('pad',bits & A\)/)
-  assert.match(pad,/held\.dive\.set\('pad',bits & B\)/)
-  assert.match(pad,/pad\.run = !!\(bits & LT\)/)
-  assert.match(pad,/if \(down & Y\) return invoke\('map'\)/)
-  assert.match(pad,/if \(down & VIEW\) return invoke\('reset'\)/)
-  assert.match(pad,/held\.dodge\?\.set\('pad',bits & LS\)/)
-  assert.match(pad,/if \(down & MENU\) return invoke\('togglePause'\)/)
-  assert.deepEqual(row('gamepad','Swing (hold)'),['RT'])
-  assert.deepEqual(row('gamepad','Jump'),['A'])
-  assert.deepEqual(row('gamepad','Dive'),['B'])
-  assert.deepEqual(row('gamepad','Sprint'),['LT'])
-  assert.deepEqual(row('gamepad','Big map'),['Y'])
-  assert.deepEqual(row('gamepad','Restart'),['View'])
-  assert.deepEqual(row('gamepad','Pause'),['Menu'])
-  assert.deepEqual(row('gamepad','Zoom'),['~Hold right stick + LB / RB'])
+  assert.match(pad,/held\.jump\.set\('pad',\(bits & A\) && !lt\)/)
+  assert.match(pad,/held\.dive\.set\('pad',\(bits & B\) && !lt\)/)
+  assert.match(pad,/pad\.run = lt && !chord/)
+  assert.match(pad,/if \(\(down & Y\) && !lt\) return invoke\('map'\)/)
+  assert.match(pad,/invoke\('toggleView'\)/); assert.match(pad,/invoke\('reset'\)/)
+  assert.match(pad,/held\.dodge\?\.set\('pad',\(bits & LS\) && !lt\)/)
+  assert.match(pad,/if \(down & MENU\)/)
+  assert.deepEqual(row('gamepad','Swing (hold) / Jump / Dive'),['RT','A','B'])
+  assert.deepEqual(row('gamepad','Sprint / timed pull on a swing'),['LT'])
+  assert.deepEqual(row('gamepad','Leaderboard'),['~LT+Menu'])
+  assert.deepEqual(row('gamepad','Hide the HUD'),['~LT+click right stick'])
+  assert.ok(GUIDE.gamepad.rows.some(([w,...k])=>/Big map/.test(w)&&k.includes('Y')))
+  assert.deepEqual(row('gamepad','First / third person (tap) · Restart (hold)'),['~View tap / hold'])
+  assert.ok(GUIDE.gamepad.rows.some(([w,...k])=>/Pause \/ menu/.test(w)&&k.includes('Menu')))
+  assert.deepEqual(row('gamepad','Zoom (third person)'),['~Hold right stick + LB / RB'])
   // Bare LB/RB are crouch/web-shot; zoom only on the RS chord, so
   // crouching or webbing cannot drift the camera.
   assert.match(pad,/const zoomChord = !!\(bits & RS\)/)
   assert.match(pad,/pad\.zoom = zoomChord/)
-  assert.match(pad,/pad\.crouch = !!\(bits & LB\) && !zoomChord/)
+  assert.match(pad,/pad\.crouch = !!\(bits & LB\) && !zoomChord && !lt/)
 })
 
 test('the touch page names the buttons on the screen and the gestures, no keys',()=>{
   const overlay = read('src/game/input/overlay.js')
   for (const [role,label] of [['jump','Jump'],['dive','Dive'],['grip','Hold and drag to swing'],
-      ['attack','Attack'],['dodge','Dodge'],['webShot','Web-shot'],
-      ['throwProp','Throw'],['gadget','Impact web gadget'],['tripWeb','Trip web gadget']])
+      ['attack','Attack'],['dodge','Dodge'],['webShot','Web-shot']])
     assert.match(overlay,new RegExp("touch\\('"+role+"','"+label+"'"))
   // Every touch button's role is a held button controls.js reads.
   const controls = read('src/game/controls.js')
-  for (const role of ['attack','dodge','webShot','throwProp','gadget','tripWeb'])
+  for (const role of ['attack','dodge','webShot'])
     assert.match(controls,new RegExp(role+' = button\\(\\)|'+role+','),role)
-  assert.match(controls,/tripDown/)
+  // Core combat set only: no throw/gadget/trip buttons or rows.
+  for (const role of ['throwProp','gadget','tripWeb'])
+    assert(!overlay.includes(`touch('${role}'`),role+' button removed')
+  for (const device of DEVICES)
+    for (const [what] of GUIDE[device].rows)
+      assert(!/throw|impact web|trip web|sweep|web-yank|meteor/i.test(what),
+        device+': '+what)
   for (const what of ['Dodge (at the last moment: slow-mo, then Attack counters)',
-      'Web-shot (webbed enemies take more damage; Attack yanks them in)',
-      'Throw a ringed crate/can or a webbed enemy',
-      'Impact web gadget (webs a group)','Trip web gadget (floors whoever crosses the line)'])
+      'Web-shot (webbed enemies take more damage; Attack web-strikes in)'])
     assert(GUIDE.touch.rows.some(([w])=>w===what),what)
   for (const key of keysOf('touch')) assert(key.startsWith('~'),key)
   assert(GUIDE.touch.rows.some(([what])=>what === 'Take a corner'))
@@ -99,7 +102,7 @@ test('the page: a tab for each device, the one in use chosen, its list a table o
   assert.match(read('src/main.js'),/ui\.menu\.offer\(controlsPanel\(\{device:\(\)=>ui\.device,sense:cameraSettings\}\),'controls'\)/)
   assert.deepEqual(row('keyboard','First / third person'),['V'])
   assert.deepEqual(row('keyboard','Restart'),['R'])
-  assert.deepEqual(row('gamepad','First / third person'),['~Pause, then View'])
+  assert.deepEqual(row('gamepad','First / third person (tap) · Restart (hold)'),['~View tap / hold'])
 })
 
 test('the Map page: View map and the Course Builder, then every course; the course button opens it',()=>{

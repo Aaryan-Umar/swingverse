@@ -895,36 +895,7 @@ void main(){
   // distance guard drops anything swung within 30cm of the eye
   // (hands/forearms 10cm). Mirrors fpBodyVisible in first-person.js.
   // The depth material has no such discard: the shadow stays whole.
-  if(fpBody>.5&&studio<.5){
-    if(!gl_FrontFacing) discard;
-    float ax=abs(rest.x);
-    bool hand=kind==HAND||kind==GLOVE||kind==BAKEDGLOVE||kind==SHELLGLOVE;
-    bool forearm=ax>400.&&rest.y>760.&&rest.y<1300.&&kind!=FACE&&kind!=COIL&&
-      !(kind>=MASK&&kind<=MASKWHITE)&&kind!=BAKEDMASK&&kind!=SHELLMASK;
-    bool leg=kind==DENIM||kind==SUITLEG||kind==SUITLEGWEB||kind==SUITLEGPINK||
-      kind==BAKEDLEG||kind==BAKEDBOOT||kind==SHELLLEG||kind==SHELLBOOT||
-      (kind==LEATHER&&rest.y<280.);
-    bool pelvis=rest.y<1015.&&ax<235.&&kind!=FACE&&kind!=COIL;
-    if(!(hand||forearm||leg||pelvis)) discard;
-    // fpBody 1..2 carries momentum (swing/flight speed): the
-    // guard widens so thighs/pelvis/forearms driven forward
-    // into the eye drop whole instead of filling the frame;
-    // hands stay. Mirrors fpBodyVisible's momentum guard.
-    float mom=clamp(fpBody-1.,0.,1.);
-    if(pelvis&&!leg&&mom>.55) discard;
-    float guard=hand?.12:forearm?.10+.24*mom:.30+.42*mom;
-    if(length(toEye)<guard) discard;
-    // Triangles crossing the eye plane (a limb swung through the
-    // camera, looking down a wall-crawl): perspective interpolation
-    // of rest/toEye blows up there, so the classification and the
-    // Euclidean guard above keep wing-like sheets stretched across
-    // the frame (Nathan's screenshot). View depth is exact per
-    // fragment, and a rest span of many millimetres per pixel only
-    // happens on those singular triangles -- real limb surface at
-    // arm's length spans a fraction of that. Drop both.
-    if(viewDepth<guard) discard;
-    if(max(length(fwidth(rest.xy)),abs(fwidth(rest.z)))>6.) discard;
-  }
+  if(fpBody>.5&&studio<.5) discard; // whole real body hidden; viewmodel.js draws FP arms
   vec3 N=normalize(surface);
   vec3 V=normalize(toEye);
   if(kind!=COIL && dot(V,N)<0.) N=-N;

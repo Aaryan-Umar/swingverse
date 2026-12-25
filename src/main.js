@@ -1,6 +1,6 @@
-import {Texture,Color,Mesh,RingGeometry,MeshBasicMaterial,Vector3} from 'three'
+import {Texture,Color,Mesh,RingGeometry,MeshBasicMaterial} from 'three'
 import {expansionSettings} from './expansion/settings.js'
-import {EYES_INTRO,INTRO_WARM_POSES,createSettleGate,introPose,lensSpec,lensPaths,drawnBox,projectLensBox,eyesMorph,eyesOpacity} from './title-transition.js'
+import {EYES_INTRO,INTRO_WARM_POSES,INTRO_FADE,INTRO_FOV_LIFT,createSettleGate,introPose,lensSpec,lensPaths,lensCamera,eyesOpacity} from './title-transition.js'
 import {load,person} from './load.js'
 import {makeStage,makeRenderer} from './render/index.js'
 import {openContext,stillborn} from './render/open.js'
@@ -21,6 +21,7 @@ import {course as chosen} from './game/routes/chosen.js'
 import {lookOf,looks} from './game/look.js'
 import {perf} from './perf.js'
 import {createFreezeCapture} from './freeze-capture.js'
+import {createDevStats} from './dev-stats.js'
 import {firstView,atBottom,picked,probe} from './probe.js'
 import {figureShadows} from './player/shade.js'
 import {graphics,returns} from './graphics.js'
@@ -54,7 +55,7 @@ const message=document.getElementById('dawn-message')
 const percent=document.getElementById('dawn-percent')
 const stageLine=document.getElementById('dawn-stage')
 // The loading lenses wear the worn mask's real outline, so the
-// morph lands shape-on-shape, not just box-on-box.
+// fade lands shape-on-shape, not just box-on-box.
 function setDawnEyes(personId,outfit){
   const el=document.getElementById('dawn-eyes')
   if(!el)return null
@@ -297,6 +298,31 @@ function realtime(ctx,game,wardrobe){
   // Freeze capture exists only in Dev mode. Off: freezeCapture stays null,
   // no observer/ring/DOM is created and paint does no capture work.
   let freezeCapture=null,freezeCopied=false
+  // Dev stats overlay, same rule as freeze capture: it exists only with
+  // Dev Mode + Stats on. Off: no DOM, no ring, no per-frame work.
+  let devStats=null
+  const devStatsSample=()=>{
+    const info=ctx.renderer.info,exp=game.expansion,mem=performance.memory
+    const hitch=perf.hitchStats()
+    return {calls:info.render.calls,triangles:info.render.triangles,
+      programs:info.programs?.length??0,geometries:info.memory.geometries,
+      textures:info.memory.textures,gpu:ctx.held(),
+      heap:mem?{used:mem.usedJSHeapSize,total:mem.totalJSHeapSize,limit:mem.jsHeapSizeLimit}:null,
+      people:exp?.streetLife?.people?.length,cars:exp?.streetLife?.trafficStates?.size,
+      enemies:exp?.combat?.enemies?.filter(e=>e.hp>0).length,
+      heli:!!exp?.helicopter?.state?.present,
+      width:canvas.width,height:canvas.height,dpr:devicePixelRatio,
+      quality:quality.mode,city:mapName,position:game.motor.position,
+      speed:game.motor.velocity.length(),mode:game.motor.action.mode,
+      hitches:hitch.hitches,freezes:hitch.freezes,worstHitch:hitch.worst}
+  }
+  const setDevStats=()=>{
+    if(expansionSettings.devMode&&expansionSettings.devStats&&!devStats)
+      devStats=createDevStats({sample:devStatsSample})
+    else if((!expansionSettings.devMode||!expansionSettings.devStats)&&devStats){
+      devStats.stop();devStats=null
+    }
+  }
   const freezeContext=()=>{
     const p=game.motor.position,nearby=[]
     const places=[...(game.expansion?.places??[])]
@@ -325,13 +351,15 @@ function realtime(ctx,game,wardrobe){
       delete window.__swingFreezeCapture
     }
   }
+  let flipQueue=null
+  const heldFlip=dir=>{flipQueue=dir}
   const actions={
     sound,
     toggleNight(){state.night=!state.night;sync()},
     toggleHealth(){expansionSettings.toggleHealth();sync()},
     toggleDevMode(){
       expansionSettings.toggleDevMode()
-      setFreezeCapture()
+      setFreezeCapture();setDevStats()
       game.actor.setExpressiveLenses?.(expansionSettings.devMode);game.actor.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'mixamo')
       // Dev off: a worn or merely previewed dev-only suit moves to its
       // own V2 successor, so neither stays on the figure hidden.
@@ -352,6 +380,7 @@ function realtime(ctx,game,wardrobe){
     cycleTraffic(){expansionSettings.cycle('traffic');sync()},
     cyclePeople(){expansionSettings.cycle('people');sync()},
     cycleStyle(){expansionSettings.cycle('style');sync()},
+    toggleDevStats(){if(expansionSettings.devMode){expansionSettings.toggleDevStats();setDevStats();sync()}},
     cycleAnimLab(){if(expansionSettings.devMode){expansionSettings.cycle('animLab');game.actor.setAnimSource?.(expansionSettings.animLab);sync()}},
     // The raised hood is always cut and shown/hidden live by a pigment
     // repaint (player/hood.js): toggling saves the choice and applies
@@ -449,6 +478,9 @@ function realtime(ctx,game,wardrobe){
     // G: a dance, never in the menu or the course maker. The arrows switch
     // it only while one plays (controls.js).
     dance(){if(!state.paused&&!courses?.holds)dancing.toggle()},
+    flipFront(){if(state.paused)return;if(this.airborne())heldFlip('front');else this.face()},
+    flipBack(){if(state.paused)return;if(this.airborne())heldFlip('back');else this.toggleHood()},
+    introSkip(){if(typeof intro!=='undefined'&&intro)intro.skip=true},
     get dancing(){return dancing.on},
     previousDance(){if(!state.paused)dancing.step(-1)},
     nextDance(){if(!state.paused)dancing.step(1)},
@@ -643,6 +675,7 @@ function realtime(ctx,game,wardrobe){
   }
   const chart=atlas({host:ui.menu.atlasCard,view:ui.menu.view,race,routes:()=>game.routes,camera:ctx.camera,
     motor:game.motor,low,device:()=>ui.device,trip:{free:roams,ends:running,aim:(x,z)=>aim(x,z,city()),go:travel}})
+  ui.menu.atlasKeys=chart.navigate; ui.menu.atlasAxes=chart.padAxes
 
   // Going somewhere from the big map (routes/travel.js), at any time in
   // play: never in the course maker, on the way to a course's start or on
@@ -797,10 +830,12 @@ function realtime(ctx,game,wardrobe){
     if(!online.on)playSolo()
   })
 
-  // In-world title intro: one continuous camera move around the actual
-  // playable character, ending on the live gameplay camera (smoothed
-  // anchor, yaw carried across) so control handoff has no cut. Input
-  // is held neutral while it plays; a tap/key fast-forwards the tail.
+  // In-world title intro: the camera holds the pose where the real
+  // lenses sit exactly behind the static drawn pair while those
+  // fade by opacity alone, then one continuous move arcs around
+  // the actual playable character and ends on the gameplay camera
+  // so control handoff has no cut. Input is held neutral while it
+  // plays; a tap/key fast-forwards the tail.
   let intro=null
   const introRing=new Mesh(new RingGeometry(.55,.72,48),
     new MeshBasicMaterial({color:0x7fd4ff,transparent:true,opacity:0,depthWrite:false}))
@@ -812,58 +847,101 @@ function realtime(ctx,game,wardrobe){
       if(intro)return intro.promise
       let resolve,resolveReady
       const promise=new Promise(r=>resolve=r)
-      // Resolves when the settle buffer ends and the morph may
-      // start; start() keeps the eyes screen opaque until then.
+      // Resolves when the settle buffer ends; start() keeps the
+      // eyes screen opaque until then, does its last DOM writes,
+      // and calls reveal() to start the animation itself, so no
+      // animation time is spent hidden behind the opaque screen.
       const ready=new Promise(r=>resolveReady=r)
       const eyesEl=document.getElementById('dawn-eyes')
       const spec=setDawnEyes(wardrobe.person.id,wardrobe.worn)
-      const rect=eyesEl?.getBoundingClientRect()
       intro={t:0,duration:reduced?.5:EYES_INTRO.duration/1000,
         fov:ctx.camera.fov,promise,resolve,ready,resolveReady,skip:false,reduced,
         // Buffer first: warm the arc's poses behind the opaque
-        // eyes, then hold for stable frame times (title-transition
+        // eyes, then hold the aligned pose for stable frame times
+        // with streaming drained (title-transition
         // createSettleGate), so no first-frame spike lands in the
         // animation. Reduced motion buffers briefly, no warm tour.
-        settling:true,warm:reduced?INTRO_WARM_POSES.length:0,
+        settling:true,held:false,heldSince:0,warm:reduced?INTRO_WARM_POSES.length:0,
         gate:createSettleGate(reduced?{minMs:350,maxMs:2000,stableFrames:6}:{}),
-        eyesEl,spec,rect:rect&&{left:rect.left,top:rect.top,width:rect.width,height:rect.height},
-        start:rect&&spec?drawnBox(spec,rect):null}
-      // The real lenses stay open and centred while the drawn ones
-      // land on them; a blink mid-fade would shear the match.
+        eyesEl,spec,align:null,target:null,targetQuat:null,opacity:1}
+      // The blink stops now, while the screen is still opaque, and
+      // the drawn lenses settle fully open; from the reveal on,
+      // only their opacity ever changes.
+      screen.classList.add('eyes-held')
+      // The real lenses stay open and centred behind the drawn
+      // pair; a blink mid-fade would shear the match.
       game.actor.holdEyesOpen?.(true)
       introRing.visible=true
       return promise
     },
+    // start() has lifted the opaque screen: the fade and the arc
+    // begin on the next frame, from t=0.
+    reveal(){if(intro?.held){intro.held=false;intro.t=0}},
     get playing(){return !!intro},
     ready(){return intro?intro.ready:Promise.resolve()}
+  }
+  // The sim freezes while the drawn lenses are on screen, so the
+  // head cannot sway the real pair out from behind them and no
+  // gameplay work competes with the fade. It resumes as the arc
+  // begins, with no catch-up burst (paint clears the backlog).
+  const introFrozen=()=>!!intro&&!intro.settling&&!intro.held&&intro.t<INTRO_FADE.to
+  // The alignment solve for this frame: the drawn pair's box and
+  // the canvas's size. The box is read once per viewport size —
+  // reading it every frame after the HUD sync could force layout
+  // inside the fade — and re-read when the window changes size,
+  // which is when the drawn pair can actually move.
+  function introAlign(){
+    if(!intro.eyesEl||!intro.spec)return null
+    if(!intro.rect||intro.rect.w!==innerWidth||intro.rect.h!==innerHeight){
+      const r=intro.eyesEl.getBoundingClientRect()
+      intro.rect={w:innerWidth,h:innerHeight,
+        left:r.left,top:r.top,width:r.width,height:r.height}
+    }
+    return lensCamera(intro.spec,intro.rect,
+      {width:innerWidth,height:innerHeight},intro.fov+INTRO_FOV_LIFT)
   }
   introApi=introApiLocal
   const introSkip=()=>{if(intro)intro.skip=true}
   addEventListener('pointerdown',introSkip)
   addEventListener('keydown',introSkip)
   // One rendered settle frame, fed from paint after the draw: the
-  // warm tour's frames are spent, the rest go to the gate. When it
-  // opens, the morph starts next frame from t=0.
+  // warm tour's frames are spent, the rest go to the gate, told
+  // whether streamed tiles are still arriving. When it opens the
+  // intro holds the aligned pose until start() reveals it.
   function introSample(frameMs){
     if(!intro?.settling)return
     if(intro.warm<INTRO_WARM_POSES.length){intro.warm++;return}
-    if(intro.gate.sample(performance.now(),frameMs,{hurry:intro.skip})){
+    if(intro.gate.sample(performance.now(),frameMs,
+      {hurry:intro.skip,busy:(ctx.island?.pending??0)>0})){
       intro.settling=false
+      intro.held=true
+      intro.heldSince=performance.now()
       intro.t=0
       intro.resolveReady()
     }
   }
   function introFrame(elapsed){
     if(!intro)return
-    if(intro.settling){
+    const cam=ctx.camera
+    if(intro.settling||intro.held){
       // Behind the opaque eyes: walk the camera through the arc's
       // poses so its frustum's uploads and links happen now, then
-      // hold face-to-face while frame times settle. No morph, no
-      // ring, input still held neutral by paint.
-      const cam=ctx.camera
-      const target=cam.position.clone()
-      const warmT=INTRO_WARM_POSES[intro.warm]??0
-      const pose=introPose(warmT,game.motor.position,game.motor.yaw,target,game.actor.eyes)
+      // hold the exact aligned pose — the same frame the reveal
+      // starts from, rendered at full resolution until frame times
+      // settle. The gameplay camera the lens just computed is kept
+      // as the arc's destination; once the sim freezes for the
+      // fade it stops being recomputed, and the stored copy is
+      // where play resumes. No ring, input held neutral by paint.
+      intro.target=cam.position.clone()
+      intro.targetQuat=cam.quaternion.clone()
+      // A held intro whose reveal never comes (a changed start
+      // path) lets itself go rather than holding the screen.
+      if(intro.held&&performance.now()-intro.heldSince>1500)
+        introApiLocal.reveal()
+      const warmT=intro.held?0:(INTRO_WARM_POSES[intro.warm]??0)
+      if(warmT<INTRO_FADE.to)intro.align=introAlign()
+      const pose=introPose(warmT,game.motor.position,game.motor.yaw,
+        intro.target,game.actor.eyes,intro.align)
       cam.position.set(pose.position.x,pose.position.y,pose.position.z)
       cam.up.set(0,1,0)
       cam.lookAt(pose.look.x,pose.look.y,pose.look.z)
@@ -875,53 +953,45 @@ function realtime(ctx,game,wardrobe){
     }
     intro.t+=elapsed/(intro.skip?.35:intro.duration)
     const t=Math.min(1,intro.t)
-    const cam=ctx.camera
-    // The gameplay camera the lens just computed is the destination,
-    // sampled live so the blend lands exactly where play continues.
-    const target=cam.position.clone(),targetQuat=cam.quaternion.clone()
     const anchor=game.motor.position
-    const pose=introPose(t,anchor,game.motor.yaw,target,game.actor.eyes)
+    // While the drawn lenses are on screen the camera stays glued
+    // to the aligned pose (the sim is frozen, so the eye it is
+    // solved from does not move); the arc then blends onto the
+    // stored gameplay camera, exactly where play continues.
+    if(t<INTRO_FADE.to)intro.align=introAlign()
+    const pose=introPose(t,anchor,game.motor.yaw,intro.target,game.actor.eyes,intro.align)
     cam.position.set(pose.position.x,pose.position.y,pose.position.z)
     cam.up.set(0,1,0)
     cam.lookAt(pose.look.x,pose.look.y,pose.look.z)
     if(pose.roll)cam.rotateZ(pose.roll)
     // Orientation blends onto the gameplay quaternion over the tail;
     // position already ends on target, so frame t=1 is plain play.
-    cam.quaternion.slerp(targetQuat,pose.blend)
+    if(intro.targetQuat)cam.quaternion.slerp(intro.targetQuat,pose.blend)
     const fov=intro.fov+pose.fov
     if(Math.abs(cam.fov-fov)>.01){cam.fov=fov;cam.updateProjectionMatrix()}
-    // Morph the drawn lenses onto the real pair, projected live
-    // from the actor's eye position and head axes this frame, and
-    // fade only over the last stretch once they sit on them.
-    if(intro.eyesEl&&intro.spec&&intro.start&&!intro.reduced){
-      const p=Math.min(1,t/.34)
-      if(p<1||intro.eyesEl.style.opacity!=='0'){
-        const q=game.actor.root.quaternion
-        const right=new Vector3(1,0,0).applyQuaternion(q)
-        const up=new Vector3(0,1,0).applyQuaternion(q)
-        const centre=game.actor.eyes.clone().addScaledVector(up,intro.spec.centreLift)
-        cam.updateMatrixWorld()
-        const project=pt=>{
-          const v=new Vector3(pt.x,pt.y,pt.z).project(cam)
-          return {x:(v.x+1)/2*innerWidth,y:(1-v.y)/2*innerHeight}}
-        const targetBox=projectLensBox(centre,right,up,intro.spec,project)
-        intro.eyesEl.style.transform=eyesMorph(intro.rect,intro.start,targetBox,p)
-        intro.eyesEl.style.opacity=eyesOpacity(p)
+    // The drawn lenses fade by opacity alone. They do not move,
+    // scale or morph; the real pair is already exactly behind them.
+    if(intro.eyesEl){
+      const opacity=eyesOpacity(t)
+      if(Math.abs(opacity-intro.opacity)>.001||(opacity===0&&intro.opacity!==0)){
+        intro.opacity=opacity
+        intro.eyesEl.style.opacity=opacity
       }
     }
-    // The character acknowledges the camera, then settles to heading.
     game.actor.root.rotation.y=game.motor.yaw+pose.turn
     if(pose.crouch)game.actor.root.position.y-=pose.crouch
     introRing.position.set(anchor.x,anchor.y+.04,anchor.z)
-    introRing.material.opacity=.55*Math.sin(Math.PI*Math.min(1,t*1.15))
+    introRing.material.opacity=t<INTRO_FADE.to?0
+      :.55*Math.sin(Math.PI*Math.min(1,(t-INTRO_FADE.to)/(1-INTRO_FADE.to)*1.15))
     const s=1+.25*Math.sin(Math.PI*t)
     introRing.scale.set(s,s,1)
     if(t>=1){
-      cam.position.copy(target);cam.quaternion.copy(targetQuat)
+      if(intro.target)cam.position.copy(intro.target)
+      if(intro.targetQuat)cam.quaternion.copy(intro.targetQuat)
       if(cam.fov!==intro.fov){cam.fov=intro.fov;cam.updateProjectionMatrix()}
       game.actor.root.rotation.y=game.motor.yaw
       game.actor.holdEyesOpen?.(false)
-      if(intro.eyesEl){intro.eyesEl.style.transform='';intro.eyesEl.style.opacity=''}
+      if(intro.eyesEl)intro.eyesEl.style.opacity=''
       introRing.visible=false;introRing.material.opacity=0
       const done=intro;intro=null;done.resolve()
     }
@@ -966,7 +1036,7 @@ function realtime(ctx,game,wardrobe){
       boundary:game.motor.action.boundary,quality:quality.mode,board:board.available,
       health:expansionSettings.health,weather:expansionSettings.weather,sky:expansionSettings.sky,
       traffic:expansionSettings.traffic,people:expansionSettings.people,style:expansionSettings.style,
-      hood:expansionSettings.hoodUp&&!wardrobe.worn.suit,view:game.lens.view,devMode:expansionSettings.devMode,animLab:expansionSettings.animLab,
+      hood:expansionSettings.hoodUp&&!wardrobe.worn.suit,view:game.lens.view,devMode:expansionSettings.devMode,devStats:expansionSettings.devStats,animLab:expansionSettings.animLab,
       freezeHitches:freezeCapture?.counts.hitches??0,freezeCopied})
     sound.update(game.listen())
     radio?.sync()
@@ -980,7 +1050,7 @@ function realtime(ctx,game,wardrobe){
     pending=0
     pace.reset()
   })
-  setFreezeCapture()
+  setFreezeCapture();setDevStats()
   game.actor.setExpressiveLenses?.(expansionSettings.devMode);game.actor.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'mixamo')
   fit()
   sync()
@@ -1020,7 +1090,11 @@ function realtime(ctx,game,wardrobe){
       courses.frame(elapsed,again)
       return
     }
-    if(!state.paused)pending+=Math.min(elapsed,12*beat)
+    // Frozen for the drawn-lens fade (introFrozen): no sim steps,
+    // and no backlog for the resume to catch up in a burst.
+    const frozen=introFrozen()
+    if(frozen)pending=0
+    else if(!state.paused)pending+=Math.min(elapsed,12*beat)
     // Rounded timestamps can alternate missed and double ticks at 60 Hz.
     // Within 1 ms of a tick, favour a regular cadence and carry the error.
     const span=(now-lastStep)*.001
@@ -1040,6 +1114,7 @@ function realtime(ctx,game,wardrobe){
       // The view follows by itself, when the player has asked it to.
       game.lens.assist=assist.on
       const input=ui.read()
+      if(flipQueue){input.flip=flipQueue;flipQueue=null}
       if(intro){input.x=input.y=0;input.jump=input.grip=input.dive=false}
       if(!moved&&(input.x||input.y||input.jump||input.grip||input.dive)){
         moved=true
@@ -1079,23 +1154,32 @@ function realtime(ctx,game,wardrobe){
         sync()
       }
     }
-    if(!n&&!refresh&&!resize)return
+    if(!n&&!refresh&&!resize&&!frozen)return
     if(resize)fit()
     refresh=false
-    ui.sync({sound:sound.on,music:sound.music,boundary:game.motor.action.boundary})
-    if(intro)introFrame(Math.max(elapsed,beat))
+    ui.sync({sound:sound.on,music:sound.music,boundary:game.motor.action.boundary,dancing:dancing.on})
+    // The intro advances by the frame's real time, capped: a hitch
+    // slows the animation a little instead of skipping a slice of
+    // it. Frozen frames render every paint, so they use the raw
+    // interval; stepped frames keep the beat floor that matches
+    // the 60Hz step cadence on faster displays.
+    if(intro)introFrame(Math.min(frozen?elapsed:Math.max(elapsed,beat),2.5*beat))
     const drawing=perf.now()
     game.render(n*beat,ui.hide)
     frame.render=perf.now()-drawing
     // The intro's settle buffer judges this frame (interval or
-    // main-thread work, whichever ran longer) before the morph.
+    // main-thread work, whichever ran longer) before the reveal.
     if(intro?.settling)introSample(Math.max(elapsed*1000,frame.step+frame.render))
     if(n){
       // The governor sees the wall time between drawn frames and how much
       // of it the main thread used. A new scale applies from the next frame.
-      pace.frame(span,frame.step+frame.render,now)
+      // It is not fed during the intro animation: a scale change
+      // there reallocates the drawing buffer inside the fade/arc.
+      // (Buffering frames still feed it, so it settles beforehand.)
+      if(!intro||intro.settling)pace.frame(span,frame.step+frame.render,now)
       freezeCapture?.frame({ms:span*1000,cpuMs:frame.step+frame.render,
         stepMs:frame.step,renderMs:frame.render})
+      devStats?.frame(span*1000,frame.step,frame.render,now)
       report?.played(span,performance.now()-called)
     }
   }
@@ -1111,8 +1195,11 @@ function realtime(ctx,game,wardrobe){
     if(asked==='off'||lost||session)return
     const mine=session={on:true,people:null}
     const wanted=()=>mine.on&&!lost
-    setTimeout(()=>{
+    const join=()=>{
       if(!wanted())return
+      // Not inside the title intro: the crowd chunk's parse and
+      // first figures would land in the fade/arc. Ask again shortly.
+      if(introApi?.playing)return setTimeout(join,600)
       // An invite's room, asked for once.
       const room=invite?.index??null
       invite=null
@@ -1129,7 +1216,8 @@ function realtime(ctx,game,wardrobe){
         // The map shows where the others are (routes/minimap.js).
         people=ctx.others=mine.people=joined
       }).catch(()=>{})
-    },wait)
+    }
+    setTimeout(join,wait)
   }
   // Out of the room and rid of everything of it, as if never joined.
   function apart(){
@@ -1466,19 +1554,22 @@ async function start(){
     if(introApi){
       // Arm before yielding, so the first realtime frame is already
       // the intro camera. Then buffer behind the opaque eyes while
-      // the arc warms and frame times settle; only then do the
-      // drawn eyes open onto the character's face (.eyes-out), so
-      // the animation itself never carries the first-frame spike.
+      // the arc warms, streaming drains and frame times settle at
+      // the exact aligned pose; only then does the screen lift
+      // (.eyes-out), so the animation itself never carries the
+      // first-frame spike. The last DOM writes happen while the
+      // intro is held, before reveal() starts its clock.
       progress(.995);stage('Buffering…')
       const playing=introApi.play({reduced})
       await introApi.ready()
       progress(1);stage('')
       await later()
-      // The drawn lenses morph onto the real pair, tracked live in
-      // introFrame; the background and title fade under them.
+      // The background and title fade; the drawn lenses stay put
+      // and fade by opacity onto the real pair behind them.
       screen.classList.add('ready','eyes-out')
+      introApi.reveal()
       await playing
-      screen.classList.remove('eyes-out')
+      screen.classList.remove('eyes-out','eyes-held')
       screen.classList.add('done')
     }else{
       progress(1);stage('')

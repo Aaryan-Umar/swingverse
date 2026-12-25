@@ -2,6 +2,7 @@ import * as T from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {MeshoptDecoder} from 'meshoptimizer/decoder'
 import {rigLight} from '../render/light-rig.js'
+import {releaseStatic} from '../render/release.js'
 
 // A small fleet (capped at three) of helicopters: a news ship on a
 // varied orbit, a police ship working hover/search stations, and an
@@ -1093,7 +1094,9 @@ function createHelicopterUnit(ctx,def,shared = null) {
   const atTime = t => helicopterAt(t,centre,altitude,def,{pads,avoidance})
   const padMeshes = [buildPadMesh(pads[def.id],def)]
   if (def.id === 'ems') padMeshes.push(buildPadMesh(pads['ems-b'],def))
-  for (const mesh of padMeshes) { ctx.scene.add(mesh); ctx.freezeStatic?.(mesh) }
+  for (const mesh of padMeshes) {
+    ctx.scene.add(mesh); ctx.freezeStatic?.(mesh); releaseStatic(mesh)
+  }
   const group = new T.Group()
   group.name = `${def.label} helicopter`
   group.rotation.order = 'YXZ'
@@ -1297,6 +1300,9 @@ function createHelicopterUnit(ctx,def,shared = null) {
   for (const nav of NAV) nav.lens.castShadow = false
   ctx.scene.add(group)
   ctx.freezeStatic?.(group)
+  // Fallback/detail geometry and the rotor-blur plate drop their CPU
+  // copies on upload (not the FX below: wash particles rewrite theirs).
+  releaseStatic(group)
 
   // Scene-level FX (unscaled): searchlight spot + volumetric-ish beam,
   // nav glows, rotor-wash dust. Positioned from the state each frame.
@@ -1405,7 +1411,17 @@ function createHelicopterUnit(ctx,def,shared = null) {
       // model has no UVs, so vertex colour is the only texture route.
       const gradeMesh = (o,tipAxis=null) => {
         o.castShadow = true; o.receiveShadow = true
-        if (o.geometry) o.geometry = o.geometry.clone()
+        if (o.geometry) {
+          // Only the vertex colours are regraded per livery: share the
+          // template's position/normal/index across the fleet instead
+          // of cloning (and uploading) them per ship.
+          const source = o.geometry
+          o.geometry = source.clone()
+          for (const name of Object.keys(source.attributes))
+            if (name !== 'color')
+              o.geometry.setAttribute(name, source.getAttribute(name))
+          o.geometry.setIndex(source.index)
+        }
         if (o.material) {
           o.material = o.material.clone()
           o.material.roughness = .4
@@ -1486,6 +1502,11 @@ function createHelicopterUnit(ctx,def,shared = null) {
       // (they previously kept the source rough=.85 flat material).
       main?.traverse(o => { if (o.isMesh) gradeMesh(o,'y') })
       tail?.traverse(o => { if (o.isMesh) gradeMesh(o,'x') })
+      // Model arrays/bitmaps drop on upload; shared fleet attributes
+      // register once, per-livery colours per ship.
+      releaseStatic(wrap)
+      if (main) releaseStatic(main)
+      if (tail) releaseStatic(tail)
       group.add(wrap); ctx.freezeStatic?.(wrap,{includeRoot:true})
       fallback.removeFromParent()
       modelLoaded = true

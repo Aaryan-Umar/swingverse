@@ -197,3 +197,64 @@ test('retargeted clips put limbs where the clip puts them', async () => {
     assert.ok(hip.position.y < .65, `hip ${hip.position.y}`)
   }
 })
+test('clip wrists stay in line with the forearm at idle and walk', async () => {
+  // Regression: hands are terminal in the baked bone list, so their
+  // bind direction fell back to straight down in both clip libraries
+  // and the hand was never aligned. The T-pose clip delta then bent
+  // this rig's A-pose wrist ~40 degrees past the forearm, fingers
+  // clawing into the thigh. A-pose rig with knuckle bones, solver
+  // arms-down pose redrawn each frame, as in game.
+  const clips = await import('../src/player/mixamo-clips.js')
+  const {locomotionBlend} = await import('../src/player/free-move.js')
+  const root = new T.Group(), bones = []
+  const make = (name,parent,pos=[0,0,0]) => {
+    const b = new T.Bone(); b.name = name; b.position.set(...pos)
+    parent.add(b); bones.push(b); return b
+  }
+  const hip = make('hip',root,[0,.95,0])
+  const s1 = make('spine_01',hip,[0,.15,0]), s2 = make('spine_02',s1,[0,.15,0])
+  const s3 = make('spine_03',s2,[0,.15,0]), neck = make('neck',s3,[0,.12,0])
+  make('head',neck,[0,.1,0])
+  for (const [side,sgn] of [['_l',1],['_r',-1]]) {
+    const sh = make('shoulder'+side,s3,[sgn*.08,.05,0])
+    const ua = make('upperarm'+side,sh,[sgn*.09,0,0])
+    const la = make('lowerarm'+side,ua,[sgn*.23,-.16,0])
+    const ha = make('hand'+side,la,[sgn*.21,-.15,0])
+    make('middle_01'+side,ha,[sgn*.075,-.054,0])
+    const ul = make('upperleg'+side,hip,[sgn*.1,-.05,0])
+    const ll = make('lowerleg'+side,ul,[0,-.42,0])
+    const ft = make('foot'+side,ll,[0,-.42,0])
+    make('ball'+side,ft,[0,-.05,.12])
+  }
+  root.updateMatrixWorld(true)
+  const pos = n => bones.find(b => b.name === n)
+    .getWorldPosition(new T.Vector3())
+  for (const speed of [0,2.55]) {
+    const overlay = createAnimOverlay(bones,root,clips)
+    const fm = createFreeMove()
+    let worst = 0
+    for (let i = 0; i < 240; i++) {
+      fm.state.tick = i; hip.position.set(0,.95,0)
+      for (const [n,sgn] of [['upperarm_l',1],['upperarm_r',-1]])
+        bones.find(b => b.name === n).quaternion
+          .setFromAxisAngle(new T.Vector3(0,0,1),sgn*-.95)
+      for (const n of ['lowerarm_l','lowerarm_r','hand_l','hand_r'])
+        bones.find(b => b.name === n).quaternion.identity()
+      fm.state.loco = locomotionBlend(speed,0,speed,{})
+      overlay.apply(i/60,1/60,action({speed,free:fm.state}),false)
+      root.updateMatrixWorld(true)
+      if (i < 180) continue
+      for (const side of ['_l','_r']) {
+        const fore = pos('hand'+side).sub(pos('lowerarm'+side)).normalize()
+        const hand = pos('middle_01'+side).sub(pos('hand'+side)).normalize()
+        const bend = Math.acos(Math.max(-1,Math.min(1,fore.dot(hand))))
+        worst = Math.max(worst,bend)
+        // Fingers must not point in across the thigh.
+        assert.ok(side === '_l' ? hand.x > -.2 : hand.x < .2,
+          `speed ${speed} hand${side} dir x ${hand.x}`)
+      }
+    }
+    assert.ok(worst < .44,
+      `speed ${speed} worst wrist bend ${(worst*180/Math.PI).toFixed(1)}deg`)
+  }
+})

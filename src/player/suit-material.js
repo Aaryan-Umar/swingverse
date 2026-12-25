@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {releaseTexture} from '../render/release.js'
 
 // Sourced material tiles for the suits, packed as normal-map RGB with the
 // roughness map in alpha, 384px, WebP, embedded as data so the repo stays
@@ -3327,6 +3328,7 @@ export function suitTextures() {
     img.onload = () => {
       tex.image = img
       tex.needsUpdate = true
+      releaseTexture(tex)
     }
     img.src = 'data:image/webp;base64,' + data
   }

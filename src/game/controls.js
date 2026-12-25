@@ -58,7 +58,7 @@ export function controls(canvas, config) {
   // `assist` is the view that follows by itself, `haptics` the pulse
   // under a pressed button, and `multiplayer` others in the city.
   const state = { paused:false, sound:false, music:false, night:false, hide:false, boundary:false, summit:false,
-    board:false, quality:'auto', assist:false, view:'third', haptics:false, multiplayer:false, health:true,
+    board:false, quality:'auto', assist:false, view:'third', haptics:false, multiplayer:false, health:true, dancing:false,
     weather:'auto', sky:'cycle', traffic:'full', people:'full', style:'real', devMode:false, animLab:'mixamo', freezeHitches:0, freezeCopied:false }
   // The saved settings, so the first frame does not announce them.
   state.sound = !!config.sound?.on
@@ -213,10 +213,10 @@ export function controls(canvas, config) {
     const tripWas = tripWeb.value, tripNow = tripWeb.tick()
     return {
       x:x/length, y:y/length,
-      walk:keys.has('KeyC'),
+      walk:keys.has('KeyC') || pad.walk,
       crouch:keys.has('KeyX') || pad.crouch,
       dodge:dodge.tick(),
-      strafe:keys.has('AltLeft') || keys.has('AltRight'),
+      strafe:keys.has('AltLeft') || keys.has('AltRight') || pad.strafe,
       emoteHold:keys.has('KeyY'),
       emote:emoteNow,
       run:runNow, runDown,

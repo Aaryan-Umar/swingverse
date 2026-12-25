@@ -93,7 +93,24 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
       if (child) to.copy(bindPos.get(child.bone.name))
       else to.copy(from).add(dir.set(0,-1,0))
       dir.copy(to).sub(from)
-      const mixDir = mod[prefix+'_BIND_DIRS']?.[entry.bone.name]
+      let mixDir = mod[prefix+'_BIND_DIRS']?.[entry.bone.name]
+      // Hands are terminal in the baked bone list, so both bakes fell
+      // back to a straight-down bind direction for them. That left the
+      // hand unaligned: the clip delta (T-pose arm along +/-X rotated
+      // down to idle) was applied to this rig's A-pose hand, already
+      // angled down-out, bending the wrist ~40 degrees past the
+      // forearm and into the thigh at idle. Align the real hand
+      // segment (wrist to middle knuckle; the forearm line stands in
+      // on rigs without finger bones) onto the source forearm line,
+      // which the hand continues in the source bind pose.
+      if (/^hand_[lr]$/.test(entry.bone.name)) {
+        const side = entry.bone.name.slice(-1)
+        const knuckle = bindPos.get('middle_01_'+side)
+        if (knuckle) dir.copy(knuckle).sub(from)
+        else if (entry.parent)
+          dir.copy(from).sub(bindPos.get(entry.parent.bone.name))
+        mixDir = mod[prefix+'_BIND_DIRS']?.['lowerarm_'+side] ?? mixDir
+      }
       entry.align.identity()
       if (dir.lengthSq() > 1e-8 && mixDir)
         entry.align.setFromUnitVectors(dir.normalize(),
@@ -644,6 +661,30 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
         turn('upperarm_r',X,-1.58*strike); turn('lowerarm_r',X,-.05*strike)
         turn('upperarm_l',X,.55*strike); turn('lowerarm_l',X,-.7*strike)
         turn('spine_03',Y,-.38*strike); both('upperleg',X,-.35*strike,.3*strike)
+      }
+      // Whole-body layer (core set): combat's pose envelope carries
+      // twist/lean/dip per move, so every press rotates hips and
+      // shoulders, loads and drives the spine, drops the hips in
+      // the coil and steps the off leg in through the strike --
+      // the arm is the last link, not the whole move. Same bones
+      // in FP (hands/shoulders read it) and TP (full silhouette).
+      if (cb.twist!==undefined && !['heal','webShot'].includes(cb.name)) {
+        const tw=-side*cb.twist*clipFade, ln=(cb.lean||0)*clipFade
+        turn('spine_03',Y,tw*.55); turn('spine_02',Y,tw*.3)
+        turn('hip',Y,tw*.42); turn('head',Y,-tw*.38)
+        turn('spine_02',X,ln*.7); turn('spine_01',X,ln*.45)
+        turn('spine_03',Z,side*ln*.35) // shoulder roll into the hit
+        if (hip) hip.position.y-=(cb.dip||0)*clipFade
+        const groundedMove=['jab','cross','hook','launcher','finisher',
+          'counter'].includes(cb.name)
+        if (groundedMove) {
+          // Step-in leg plants through the strike, rear leg drives.
+          turn('upperleg'+off,X,-.62*strike+.3*wind)
+          turn('lowerleg'+off,X,.55*wind+.18*strike)
+          turn('upperleg'+lead,X,.48*strike-.2*wind)
+          turn('lowerleg'+lead,X,.3*strike+.35*wind)
+          turn('upperarm'+off,X,.5*strike) // off arm rips back
+        }
       }
       // Guard hand stays up through every strike.
       if (!['roundhouse','airKick','flyingKick','diveKick','sweep','counter','heal','airSpin','wallKick','propThrow','enemyThrow','impactWeb','tripWeb','meteor','ceilingDrop'].includes(cb.name)) {

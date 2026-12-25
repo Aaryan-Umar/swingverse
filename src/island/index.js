@@ -1774,7 +1774,7 @@ export async function island(ctx,progress) {
   // city's are (render/release.js); its meshes keep their own release.
   // On every setting they are first cut to their shares (render/budget.js).
   trim(ctx,scene)
-  if (low) letGo(ctx,scene,{meshes:false})
+  letGo(ctx,scene,{meshes:false}) // CPU canvas copies go on every tier; GPU copies stay
   // And the vertex arrays of what is only drawn (render/trickle.js).
   if (low) shed(scene,{pads:ctx.pads})
   if (low) {

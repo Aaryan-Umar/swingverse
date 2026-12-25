@@ -24,7 +24,7 @@ export const fixed={
 // sent as: scripts, styles, fonts, music and the people's faces. Nothing
 // else there is served.
 export const assetTypes={js:'text/javascript',css:'text/css',woff2:'font/woff2',woff:'font/woff',
-  mp3:'audio/mpeg',webp:'image/webp',svg:'image/svg+xml'}
+  mp3:'audio/mpeg',webp:'image/webp',ktx2:'image/ktx2',svg:'image/svg+xml'}
 // The island map's index and street plan, read afresh; its tiles are
 // content-named.
 export const islandFiles=new Set(['/island/index.json','/island/plan.json'])
@@ -45,6 +45,11 @@ export function fileOf(path){
   if(/^\/island\/[\w-]+\.bin$/.test(path))return {source:path,type:'application/octet-stream',cache:kept}
   if(/^\/suit\/[\w-]+\.bin$/.test(path))return {source:path,type:'application/octet-stream',cache:kept}
   if(/^\/suit\/[\w-]+\.webp$/.test(path))return {source:path,type:'image/webp',cache:kept}
+  if(/^\/suit\/[\w-]+\.ktx2$/.test(path))return {source:path,type:'image/ktx2',cache:kept}
+  if(/^\/glb\/[\w-]+\.bin$/.test(path))return {source:path,type:'application/octet-stream',cache:kept}
+  if(/^\/glb\/[\w-]+\.ktx2$/.test(path))return {source:path,type:'image/ktx2',cache:kept}
+  if(path==='/ktx2/basis_transcoder.js')return {source:path,type:'text/javascript',cache:kept}
+  if(path==='/ktx2/basis_transcoder.wasm')return {source:path,type:'application/wasm',cache:kept}
   if(islandFiles.has(path))return {source:path,type:'application/json',cache:'no-cache'}
   if(Object.hasOwn(fixed,path)){
     const [source,type,cache]=fixed[path]
@@ -64,6 +69,11 @@ export function direct(){
   rules.push(['/island/*.bin','application/octet-stream',kept])
   rules.push(['/suit/*.bin','application/octet-stream',kept])
   rules.push(['/suit/*.webp','image/webp',kept])
+  rules.push(['/suit/*.ktx2','image/ktx2',kept])
+  rules.push(['/glb/*.bin','application/octet-stream',kept])
+  rules.push(['/glb/*.ktx2','image/ktx2',kept])
+  rules.push(['/ktx2/basis_transcoder.js','text/javascript',kept])
+  rules.push(['/ktx2/basis_transcoder.wasm','application/wasm',kept])
   for(const path of islandFiles)rules.push([path,'application/json','no-cache'])
   for(const [path,[source,type,cache]] of Object.entries(fixed))if(source===path)rules.push([path,type,cache])
   return rules

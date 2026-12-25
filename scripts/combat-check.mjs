@@ -25,15 +25,14 @@ const alive = c => c.enemies.filter(e=>e.hp>0)
 const nearest = (c,p) => alive(c).sort((a,b)=>
   Math.hypot(a.x-p.x,a.z-p.z)-Math.hypot(b.x-p.x,b.z-p.z))[0]
 
-// Bot: close on the nearest enemy, combo, web shield/gunner, sweep
-// shields, dodge tells, finisher at full focus, heal when hurt --
-// and use iteration 3: throw props/webbed enemies, impact-web
-// groups, plant a trip web when backing off.
+// Bot (core set): close on the nearest enemy, 3-hit combo, web
+// shield/gunner, launcher shields/brutes, dodge tells into counter,
+// finisher at full focus, heal when hurt.
 function botFight(crimeKey,maxSeconds=240) {
   const sim = makeSim(), {motor,combat:c} = sim
   c.spawnNow({x:0,y:Y,z:14},crimeKey)
   let attackAt=0, webAt=2, dodgeAt=0, maxMeleeWindups=0, wavesSeen=1, t=0
-  let gadgetAt=3, tripAt=7
+  let launchAt=4
   for (; t<maxSeconds && c.encounter; t+=1/60) {
     const p=motor.position, target=nearest(c,p)
     wavesSeen=Math.max(wavesSeen,(c.encounter?.wave??0)+1)
@@ -52,25 +51,18 @@ function botFight(crimeKey,maxSeconds=240) {
         input.dodge=true; dodgeAt=t+1.1
         motor.velocity.x+=-dz/Math.max(dist,.01)*7
         motor.velocity.z+=dx/Math.max(dist,.01)*7
-      } else if (sim.hp<45&&c.focus>=50&&dist>3) {
+      } else if (sim.hp<62&&c.focus>=50&&dist>2.2) {
         input.crouch=true; input.heavyDown=true
       } else if (c.focus>=100&&dist<5) {
         input.heavyDown=true; attackAt=t+.9
-      } else if (t>=gadgetAt&&c.charges.impact>0&&dist>3&&dist<17&&
-          alive(c).length>=3) {
-        input.gadgetDown=true; gadgetAt=t+8; attackAt=t+.6
-      } else if (t>=tripAt&&c.charges.trip>0&&dist>2.5&&dist<10) {
-        input.tripDown=true; tripAt=t+13
-      } else if (dist<3.4&&(target.state==='webbed'||
-          c.props.some(pr=>pr.state==='idle'&&
-            Math.hypot(pr.x-p.x,pr.z-p.z)<3.4))) {
-        input.throwDown=true; attackAt=t+.8
+      } else if (t>=launchAt&&dist<3.2&&
+          (target.kind==='shield'||target.kind==='brute')) {
+        input.heavyDown=true; launchAt=t+6; attackAt=t+.7
       } else if (t>=webAt&&dist>3&&dist<15&&
           (target.kind==='shield'||target.kind==='gunner')) {
         input.webDown=true; webAt=t+2.6
       } else if (t>=attackAt&&(dist<5||dist<15)) {
         input.attackDown=true; input.attack=true
-        if (target.kind==='shield'&&dist<2.8) input.crouch=true
         attackAt=t+.36
       }
     }
@@ -155,32 +147,34 @@ window.__shot=async name=>{
     step(3,{attackDown:true,attack:true})
     step(9)
     camera.position.set(-3.6,Y+2.6,7.6); camera.lookAt(0,Y+1.1,0)
-  }else if(name==='throw-tp'||name==='throw-fp'){
+  }else if(name==='hook-tp'||name==='hook-fp'){
     fresh()
     motor.position.set(0,Y,3.4); motor.yaw=Math.PI
-    place([['bat',-.8,-2.5,0],['shield',1.6,-4,0],['brute',-.4,-7,0],['gunner',5.5,-8,.6]])
-    const crate=combat.props[0]
-    crate.x=crate.homeX=.9; crate.z=crate.homeZ=2.6; crate.y=Y
+    place([['bat',-.8,1.2,0],['shield',1.6,-1,0],['brute',-.4,-4,0],['gunner',5.5,-8,.6]])
     for(const e of combat.enemies)e.cooldown=9
-    step(2,{throwDown:true}); step(10) // crate overhead, HUD prompt/style
-    if(name==='throw-tp'){camera.position.set(-3.8,Y+2.7,8.6);camera.lookAt(0,Y+1.2,-1)}
+    // Jab, cross, hook: freeze on the hook strike + knockdown.
+    step(2,{attackDown:true,attack:true}); step(16)
+    step(2,{attackDown:true,attack:true}); step(18)
+    step(2,{attackDown:true,attack:true}); step(16)
+    if(name==='hook-tp'){camera.position.set(-3.8,Y+2.7,8.6);camera.lookAt(0,Y+1.2,0)}
     else{camera.position.set(0,Y+1.62,3.4);camera.lookAt(0,Y+1.5,-4)}
-  }else if(name==='gadget'){
+  }else if(name==='webshot'){
     fresh()
     motor.position.set(0,Y,5); motor.yaw=Math.PI
     place([['bat',-1.4,-2,0],['shield',1.2,-2.6,0],['brute',0,-4.6,0],['gunner',4.5,-7,.6]])
     for(const e of combat.enemies)e.cooldown=9
-    step(2,{gadgetDown:true}); step(16) // impact web mid-flight/burst
+    step(2,{webDown:true}); step(4) // web strand + stuck shield
     camera.position.set(3.6,Y+2.8,8.8); camera.lookAt(0,Y+1,-2)
-  }else if(name==='wall-kick'){
+  }else if(name==='counter'){
     fresh()
-    motor.position.set(0,Y+5.2,2.5); motor.yaw=Math.PI
-    motor.action.mode='wall'; motor.action.wall={x:0,z:1}
-    place([['bat',0,-1.5,0],['shield',2.2,-3,0],['brute',-2,-4.5,0],['gunner',5.5,-8,.6]])
+    motor.position.set(0,Y,2.6); motor.yaw=Math.PI
+    place([['bat',0,.6,0],['shield',2.2,-2,0],['brute',-2,-3.5,0],['gunner',5.5,-8,.6]])
     for(const e of combat.enemies)e.cooldown=9
-    step(2,{attackDown:true,attack:true}); step(15)
-    camera.position.set(-4.2,Y+4.6,8.4); camera.lookAt(0,Y+2.6,-1)
-    motor.action.mode='ground'; motor.action.wall=null
+    const bat=combat.enemies.find(e=>e.kind==='bat')
+    bat.state='windup'; bat.attackName='bat'; bat.windup=bat.windupTotal=.12
+    step(2,{dodge:true}); step(3)
+    step(2,{attackDown:true,attack:true}); step(13) // counter strike
+    camera.position.set(-4.2,Y+2.6,8.4); camera.lookAt(0,Y+1.2,-1)
   }else if(name==='tutorial-fp'){
     // First crime, first person, touch labels: tutorial prompt, big
     // tells/HUD plate, heavy double-! on the brute.
@@ -246,8 +240,7 @@ if (balanceAt>=0) {
       cleared:rs.filter(r=>r.cleared).length+'/'+runs,
       seconds:avg(r=>r.seconds),hurt:avg(r=>r.hurt),hp:avg(r=>r.hp),
       focus:avg(r=>r.focus),style:Math.round(avg(r=>r.style)),
-      throws:avg(r=>r.throws+r.enemyThrows),gadgets:avg(r=>r.gadgets),
-      trips:avg(r=>r.trips),perfectDodges:avg(r=>r.perfectDodges),
+      webShots:avg(r=>r.webShots),perfectDodges:avg(r=>r.perfectDodges),
       finishers:avg(r=>r.finishers),heals:avg(r=>r.heals)}))
     if (rs.some(r=>!r.cleared)) failures++
   }
@@ -367,7 +360,7 @@ if (process.argv.includes('--shots')) {
   page.on('pageerror',e=>console.log('PAGEERROR',String(e)))
   await page.goto(`http://127.0.0.1:${port}/`,{waitUntil:'load',timeout:60000})
   await page.waitForFunction(()=>window.__combatReady,{timeout:60000})
-  for (const shot of ['lineup','tells-tp','tells-fp','fight-tp','knockdown','throw-tp','throw-fp','gadget','wall-kick','tutorial-fp','touch']) {
+  for (const shot of ['lineup','tells-tp','tells-fp','fight-tp','knockdown','hook-tp','hook-fp','webshot','counter','tutorial-fp','touch']) {
     if (shot==='touch') await page.setViewportSize({width:844,height:390})
     await page.evaluate(name=>window.__shot(name),shot)
     await page.waitForTimeout(shot==='touch'?1000:350)

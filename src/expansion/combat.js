@@ -77,6 +77,18 @@ import {setDynamicMapPlace} from '../map-places.js'
 // (gaitRate) instead of a fixed 7 rad/s that skated at chase speed
 // and scurried while milling.
 //
+// Iteration 7 (core set, Nathan: combat unsatisfying, too many
+// attacks): the reachable set is cut to a small core -- 3-hit combo
+// (jab/cross/hook), launcher, air combo + slam, web-shot, web-strike
+// gap-closer, dodge-counter and finisher. Throws, gadgets, sweep,
+// spin, yank, wall/ceiling and the rest stay in the tables below for
+// save/API compatibility but no input, HUD line, tutorial step or
+// guide row reaches them. Every core press carries root motion: a
+// recoil-then-surge step-in (attack.step) even point-blank or on a
+// whiff, plus pose twist/lean/dip for anim-overlay, so a press moves
+// the whole body, not just an arm. Thugs spawn as hero figures
+// (npc-figure spec.hero: hi-res face, skin sheen, gear, varied kit).
+//
 // Iteration 5 (targeting/leash): soft lock reads the *camera* aim
 // (lens yaw, supplied by play.js) in both views, not the body yaw --
 // the motor turns the body toward movement intent, so strafing in
@@ -91,40 +103,41 @@ import {setDynamicMapPlace} from '../map-places.js'
 // hunting the city.
 
 export const ATTACKS = {
-  jab:        {dur:.34,hit:.13,dmg:9, range:2.15,arc:1.15,knock:2.2,launch:0,  lunge:5.5,stop:.045,shake:.18,next:'cross'},
-  cross:      {dur:.38,hit:.15,dmg:11,range:2.2, arc:1.1, knock:2.8,launch:0,  lunge:6,  stop:.05, shake:.22,next:'hook'},
-  hook:       {dur:.46,hit:.20,dmg:14,range:2.25,arc:1.5, knock:4.2,launch:0,  lunge:5,  stop:.06, shake:.3, next:'roundhouse'},
+  // Core set (reachable): step = root-motion step-in metres,
+  // twist = signed body-yaw swing (rad, x pose side), dip = hip drop.
+  jab:        {dur:.40,hit:.15,dmg:11,range:2.35,arc:1.25,knock:3.2,launch:0,  lunge:7.5,stop:.055,shake:.26,next:'cross',step:.55,twist:.5,dip:.05,core:true},
+  cross:      {dur:.44,hit:.17,dmg:13,range:2.4, arc:1.2, knock:3.8,launch:0,  lunge:7,  stop:.065,shake:.32,next:'hook', step:.65,twist:.72,dip:.07,core:true},
+  hook:       {dur:.58,hit:.24,dmg:20,range:2.55,arc:2.3, knock:8,  launch:0,lunge:6.5,stop:.09, shake:.5, next:'jab',  step:.8, twist:1.05,dip:.11,core:true,chain:.4},
+  launcher:   {dur:.62,hit:.26,dmg:18,range:2.45,arc:1.35,knock:2.5,launch:9.5,lunge:6,  stop:.085,shake:.48,next:'airJab',step:.7,twist:.55,dip:.16,core:true},
+  airJab:     {dur:.36,hit:.14,dmg:11,range:2.35,arc:1.35,knock:1.8,launch:1.4,lunge:3.5,stop:.05, shake:.2, next:'airCross',step:.3,twist:.5,dip:.02,core:true},
+  airCross:   {dur:.40,hit:.16,dmg:13,range:2.4, arc:1.35,knock:2.4,launch:1.6,lunge:3.5,stop:.055,shake:.26,next:'airKick',step:.35,twist:.7,dip:.03,core:true},
+  airKick:    {dur:.56,hit:.24,dmg:19,range:2.6, arc:1.8, knock:7,  launch:-2, lunge:4,  stop:.08, shake:.46,next:'airJab',step:.45,twist:.95,dip:.05,core:true},
+  counter:    {dur:.56,hit:.20,dmg:26,range:2.7, arc:1.7, knock:11, launch:6,  lunge:12, stop:.12, shake:.65,next:'jab',  step:1.1,twist:1.25,dip:.1,core:true},
+  finisher:   {dur:.95,hit:.42,dmg:999,range:2.8,arc:1.9, knock:13, launch:8,  lunge:8,  stop:.16, shake:.8, next:'jab',  step:1,  twist:1.1,dip:.18,core:true,chain:.72},
+  webStrike:  {dur:.60,hit:.34,dmg:16,range:2.5, arc:1.45,knock:6.5,launch:3,  lunge:0,  stop:.085,shake:.48,next:'jab',  step:0,  twist:.6,dip:.04,core:true},
+  groundPound:{dur:.72,hit:.42,dmg:24,range:4.4, arc:6.3, knock:10, launch:5,  lunge:0,  stop:.13, shake:.75,next:'jab',  step:0,  twist:.3,dip:.2,core:true,chain:.6},
+  // Legacy moves: kept in the table (timing/API compatibility) but
+  // unreachable -- chooseAttack never returns them and no input,
+  // HUD or guide surface names them. Do not re-wire without cutting
+  // something else; quality over count is the standing direction.
   roundhouse: {dur:.58,hit:.27,dmg:19,range:2.5, arc:2.2, knock:7.5,launch:2.5,lunge:4.5,stop:.085,shake:.45,next:'jab'},
   sweep:      {dur:.5, hit:.22,dmg:13,range:2.6, arc:2.6, knock:3.5,launch:1.6,lunge:3.5,stop:.06, shake:.32,next:'jab'},
-  launcher:   {dur:.55,hit:.24,dmg:16,range:2.3, arc:1.3, knock:2,  launch:8.5,lunge:4,  stop:.07, shake:.4, next:'airJab'},
-  airJab:     {dur:.32,hit:.12,dmg:9, range:2.2, arc:1.3, knock:1.6,launch:1.2,lunge:3,  stop:.04, shake:.16,next:'airCross'},
-  airCross:   {dur:.36,hit:.14,dmg:11,range:2.25,arc:1.3, knock:2.2,launch:1.4,lunge:3,  stop:.045,shake:.2, next:'airSpin'},
-  // 360 spin: hits the whole ring around the juggle, hangs in place.
   airSpin:    {dur:.52,hit:.24,dmg:15,range:2.7, arc:6.3, knock:5,  launch:2.5,lunge:2,  stop:.065,shake:.36,next:'airKick'},
-  airKick:    {dur:.5, hit:.22,dmg:17,range:2.45,arc:1.7, knock:5.5,launch:-3, lunge:3.5,stop:.07, shake:.38,next:'airJab'},
-  // Heavy in the air: rising uppercut that relaunches both of you.
   airUpper:   {dur:.5, hit:.22,dmg:16,range:2.4, arc:1.6, knock:2,  launch:9,  lunge:3,  stop:.07, shake:.4, next:'airJab'},
-  // Crouch + attack in the air: spike them into the street, bounce up.
   meteor:     {dur:.5, hit:.2, dmg:19,range:2.5, arc:1.8, knock:4,  launch:-9, lunge:6,  stop:.08, shake:.48,next:'jab'},
-  // From a wall cling / ceiling crawl: web-yank the target up to the
-  // boot and kick them back out (resolveHit handles the height).
   wallKick:   {dur:.58,hit:.28,dmg:22,range:3.4, arc:1.8, knock:10, launch:4,  lunge:0,  stop:.09, shake:.55,next:'airJab'},
   ceilingDrop:{dur:.66,hit:.34,dmg:24,range:3.6, arc:2.2, knock:8,  launch:3,  lunge:0,  stop:.1,  shake:.6, next:'jab'},
-  // Throws and gadgets: dmg is the projectile/landing damage; the
-  // pose envelope still drives the player's arms in FP and TP.
   propThrow:  {dur:.62,hit:.3, dmg:26,range:3,   arc:2,   knock:9,  launch:3.5,lunge:0,  stop:.08, shake:.5, next:'jab'},
   enemyThrow: {dur:.66,hit:.32,dmg:20,range:3,   arc:2,   knock:9,  launch:3,  lunge:0,  stop:.08, shake:.5, next:'jab'},
   impactWeb:  {dur:.44,hit:.18,dmg:14,range:4.6, arc:6.3, knock:6,  launch:2,  lunge:0,  stop:.06, shake:.4, next:'jab'},
   tripWeb:    {dur:.5, hit:.22,dmg:10,range:2.4, arc:6.3, knock:3,  launch:1,  lunge:0,  stop:.05, shake:.3, next:'jab'},
   flyingKick: {dur:.62,hit:.3, dmg:20,range:2.6, arc:1.2, knock:8.5,launch:3,  lunge:11, stop:.09, shake:.5, next:'jab'},
   diveKick:   {dur:.55,hit:.24,dmg:18,range:2.5, arc:1.4, knock:6,  launch:-2, lunge:8,  stop:.08, shake:.45,next:'jab'},
-  counter:    {dur:.48,hit:.18,dmg:22,range:2.6, arc:1.6, knock:9,  launch:5,  lunge:10, stop:.1,  shake:.55,next:'jab'},
-  finisher:   {dur:.85,hit:.38,dmg:999,range:2.7,arc:1.8, knock:11, launch:7,  lunge:7,  stop:.14, shake:.7, next:'jab',chain:.68},
-  webStrike:  {dur:.56,hit:.34,dmg:13,range:2.4, arc:1.4, knock:5,  launch:2,  lunge:0,  stop:.07, shake:.4, next:'jab'},
-  groundPound:{dur:.7, hit:.42,dmg:21,range:4.2, arc:6.3, knock:9,  launch:4,  lunge:0,  stop:.11, shake:.65,next:'jab',chain:.58},
   webYank:    {dur:.46,hit:.22,dmg:15,range:3.2, arc:1.6, knock:-7, launch:3,  lunge:0,  stop:.07, shake:.4, next:'jab'},
 }
-export const COMBO = ['jab','cross','hook','roundhouse']
+export const CORE_ATTACKS = Object.keys(ATTACKS).filter(n=>ATTACKS[n].core)
+export const COMBO = ['jab','cross','hook']
+export const AIR_COMBO = ['airJab','airCross','airKick']
 
 // Enemy kinds: stats, movement band, poise and mass (knockback
 // resistance). reach is where they may start a windup; ring is the
@@ -133,8 +146,8 @@ export const ENEMY_KINDS = {
   brawler:{hp:75, speed:4.7,reach:2.05,ring:2.7,poise:30, mass:1,  webNeed:1},
   bat:    {hp:88, speed:4.4,reach:2.6, ring:3.1,poise:40, mass:.95,webNeed:1.1},
   gunner: {hp:55, speed:3.9,reach:16,  ring:12, poise:22, mass:.9, webNeed:1},
-  shield: {hp:125,speed:3.5,reach:2.15,ring:2.9,poise:75, mass:.55,webNeed:1.8},
-  brute:  {hp:185,speed:3.3,reach:2.5, ring:3.4,poise:115,mass:.35,webNeed:2.3},
+  shield: {hp:110,speed:3.5,reach:2.15,ring:2.9,poise:75, mass:.55,webNeed:1.8},
+  brute:  {hp:165,speed:3.3,reach:2.5, ring:3.4,poise:115,mass:.35,webNeed:2.3},
 }
 // Enemy attacks: windup is the tell (never under .45s), then the
 // strike resolves in an arc; recover is the punish window. heavy
@@ -144,20 +157,19 @@ export const ENEMY_KINDS = {
 export const ENEMY_ATTACKS = {
   jab:    {windup:.46,recover:.55,dmg:8, reach:2.9,arc:1.5,pose:'punch',     heavy:false,pitch:520},
   hook:   {windup:.58,recover:.7, dmg:11,reach:3.0,arc:2.1,pose:'hookPunch', heavy:false,pitch:440},
-  bat:    {windup:.7, recover:.95,dmg:15,reach:3.5,arc:2.4,pose:'batSwing',  heavy:true, pitch:330},
+  bat:    {windup:.7, recover:.95,dmg:13,reach:3.5,arc:2.4,pose:'batSwing',  heavy:true, pitch:330},
   shot:   {windup:.82,recover:.95,dmg:9, reach:27, arc:0,  pose:'shoot',     heavy:true, pitch:880},
   bash:   {windup:.6, recover:.8, dmg:12,reach:3.1,arc:1.7,pose:'shieldBash',heavy:false,pitch:390},
-  slam:   {windup:.78,recover:1.25,dmg:19,reach:3.6,arc:6.3,pose:'bruteSlam',heavy:true, pitch:240},
-  charge: {windup:.72,recover:1.2,dmg:17,reach:12, arc:1.2,pose:'charge',   heavy:true, pitch:200},
+  slam:   {windup:.78,recover:1.25,dmg:17,reach:3.6,arc:6.3,pose:'bruteSlam',heavy:true, pitch:240},
+  charge: {windup:.72,recover:1.2,dmg:15,reach:12, arc:1.2,pose:'charge',   heavy:true, pitch:200},
 }
 export const kindAttack = (kind,roll=0) =>
   kind==='brawler' ? (roll<.45?'hook':'jab')
   : kind==='bat' ? 'bat' : kind==='gunner' ? 'shot'
   : kind==='shield' ? 'bash' : 'slam'
 // Player attacks that break a shield guard / armour poise properly.
-export const GUARD_BREAKERS = ['sweep','launcher','finisher','groundPound',
-  'counter','roundhouse','webYank','flyingKick','diveKick','meteor',
-  'wallKick','ceilingDrop','propThrow','enemyThrow','impactWeb','airUpper']
+export const GUARD_BREAKERS = ['launcher','finisher','groundPound',
+  'counter','hook','airKick','webStrike']
 // Crime types: wave compositions and the focus paid for stopping it.
 // Later waves run in from the street; nobody spawns on top of you.
 export const CRIMES = {
@@ -222,12 +234,33 @@ export const poiseDamage = (attackName,dmg) =>
 // Pose envelope: anticipation winds up, strike snaps to 1 at the hit
 // moment and holds a beat, recovery eases out back to guard.
 export function poseEnvelope(attack,u) {
-  const a = ATTACKS[attack]; if (!a) return {wind:0,strike:0,recover:0}
-  const hitU = a.hit/a.dur
-  if (u < hitU) { const k = u/hitU; return {wind:Math.sin(k*Math.PI*.5),strike:k*k*k,recover:0} }
+  const a = ATTACKS[attack]
+  if (!a) return {wind:0,strike:0,recover:0,twist:0,lean:0,dip:0,reach:0}
+  const hitU = a.hit/a.dur, tw=a.twist??.45, dip=a.dip??.05
+  // twist: coil against the strike in anticipation, unwind through
+  // it past neutral, settle back in recovery. lean/dip load the
+  // hips in the windup and drive forward/up through the strike.
+  if (u < hitU) { const k = u/hitU, w=Math.sin(k*Math.PI*.5)
+    return {wind:w,strike:k*k*k,recover:0,
+      twist:-tw*.55*w+tw*k*k*k, lean:-.12*w+.3*k*k*k,
+      dip:dip*w, reach:k*k*k} }
   const k = (u-hitU)/(1-hitU)
   const hold = k < .16 ? 1 : 1-Math.pow((k-.16)/.84,1.6)
-  return {wind:0,strike:Math.max(0,hold),recover:k}
+  const st=Math.max(0,hold)
+  return {wind:0,strike:st,recover:k,twist:tw*st,lean:.3*st,
+    dip:dip*(1-st)*.6,reach:st}
+}
+// Root-motion step profile: cumulative fraction of attack.step the
+// body has travelled by `age`. A short recoil loads the step, then
+// the surge lands the whole step by just after the hit frame --
+// anticipation you can see in the feet, not a slide from frame one.
+export function stepProfile(attack,age) {
+  const a=ATTACKS[attack]; if (!a?.step) return 0
+  const t=age/(a.hit+.05)
+  if (t<=0) return 0
+  if (t<.38) return -.14*Math.sin(t/.38*Math.PI*.5) // recoil/load
+  const k=Math.min(1,(t-.38)/.62)
+  return -.14+1.14*(1-Math.pow(1-k,3)) // surge, ease-out into contact
 }
 export const attackPhase = (attack,age) => {
   const a = ATTACKS[attack]; if (!a) return 'done'
@@ -259,29 +292,27 @@ export const webStrikeArrived = (age,dist) =>
 // or the combo opener. Null means the press does nothing (mid-swing
 // with nobody to zip to).
 export function chooseAttack(c) {
+  // Core set only (iteration 7): counter, launcher/finisher/slam on
+  // heavy, web-strike gap-closer, air combo, ground 3-hit combo.
+  // Crouch/sprint/wall no longer select special moves -- the same
+  // press always means the same quality move.
   if (c.counterWindow && c.buffered === 'attack') return 'counter'
-  // On a wall (action.wall set) or a ceiling crawl (mode wall, no
-  // wall normal): J/L is the kick/drop strike, whatever else is true.
   if (c.mode === 'wall')
-    return c.ceiling ? 'ceilingDrop' : 'wallKick'
+    return c.targetDist != null && c.targetDist < 17 ? 'webStrike' : null
   if (c.buffered === 'heavy') {
     if (c.mode === 'swing')
       return c.targetDist != null && c.targetDist < 18 ? 'webStrike' : null
     if (!c.grounded)
-      return c.vy < -2 || c.height > 5 ? 'groundPound' : 'airUpper'
-    if (c.focus >= 100 && c.targetDist != null && c.targetDist < 5.5) return 'finisher'
-    if (c.targetWebbed && c.targetDist > 3 && c.targetDist < 15) return 'webYank'
+      return c.vy < -2 || c.height > 4.5 ? 'groundPound' : 'launcher'
+    if (c.focus >= 100 && c.targetDist != null && c.targetDist < 5.5)
+      return 'finisher'
     return 'launcher'
   }
   if (c.mode === 'swing')
     return c.targetDist != null && c.targetDist < 18 ? 'webStrike' : null
-  if (!c.grounded)
-    return c.crouch ? 'meteor'
-      : c.dive && c.vy < -3 ? 'groundPound' : c.vy < -7 ? 'diveKick' : 'airJab'
-  if (c.crouch) return 'sweep'
-  if (c.speed > 10) return 'flyingKick'
-  if (c.targetWebbed && c.targetDist > 2.6 && c.targetDist < 15) return 'webYank'
-  if (c.targetDist != null && c.targetDist > 3.3 && c.targetDist < 17) return 'webStrike'
+  if (!c.grounded) return c.vy < -8 ? 'groundPound' : 'airJab'
+  if (c.targetDist != null && c.targetDist > 3.4 && c.targetDist < 17)
+    return 'webStrike'
   return 'jab'
 }
 // Where a crime gathers: street level, ahead of the player and
@@ -371,14 +402,14 @@ export const MOVE_NAMES = {
   enemyThrow:'ENEMY THROW',impactWeb:'IMPACT WEB',tripWeb:'TRIP WEB',
   perfectDodge:'PERFECT DODGE',
 }
-const STYLE_BASE = {jab:30,cross:35,hook:50,roundhouse:80,sweep:60,
-  launcher:70,airJab:35,airCross:40,airSpin:85,airKick:75,airUpper:85,
+const STYLE_BASE = {jab:45,cross:55,hook:95,roundhouse:80,sweep:60,
+  launcher:105,airJab:50,airCross:60,airSpin:85,airKick:110,airUpper:85,
   meteor:110,wallKick:130,ceilingDrop:140,flyingKick:90,diveKick:90,
-  counter:140,finisher:220,webStrike:80,groundPound:120,webYank:90,
-  webShot:25,propThrow:150,enemyThrow:180,impactWeb:110,tripWeb:120,
-  perfectDodge:120}
-export const STYLE_RANKS = [[0,'D'],[400,'C'],[1000,'B'],[2000,'A'],
-  [3600,'S'],[5600,'SS'],[8200,'SSS']]
+  counter:190,finisher:280,webStrike:110,groundPound:160,webYank:90,
+  webShot:35,propThrow:150,enemyThrow:180,impactWeb:110,tripWeb:120,
+  perfectDodge:160}
+export const STYLE_RANKS = [[0,'D'],[300,'C'],[750,'B'],[1400,'A'],
+  [2400,'S'],[3600,'SS'],[5200,'SSS']]
 export const styleRank = score => {
   let rank='D'
   for (const [at,name] of STYLE_RANKS) if (score>=at) rank=name
@@ -429,13 +460,11 @@ export function tripTrigger(e,mine,radius=GADGETS.trip.radius) {
 // device in use, advancing on the action itself (or a timeout, so it
 // can never gate the fight). Shown once; settings.combatTutorial
 // remembers it. Pure text here, state in createCombat.
-export const TUTORIAL_STEPS=['approach','attack','dodge','web','throw','gadget','focus']
+export const TUTORIAL_STEPS=['approach','attack','dodge','web','focus']
 const BTN={
   attack:{keyboard:'J',touch:'the ATTACK button',gamepad:'X'},
   dodge:{keyboard:'Z',touch:'the DODGE button',gamepad:'clicking the left stick'},
   web:{keyboard:'K',touch:'the WEB button',gamepad:'RB'},
-  throw:{keyboard:'I',touch:'the THROW button',gamepad:'LT+X'},
-  gadget:{keyboard:'O',touch:'the IMPACT button',gamepad:'LT+RB'},
   heavy:{keyboard:'L',touch:'holding ATTACK',gamepad:'holding X'},
 }
 export const btnLabel=(action,device='keyboard')=>
@@ -444,11 +473,9 @@ export function tutorialText(step,device='keyboard') {
   const b=a=>btnLabel(a,device)
   return {
     approach:'CRIME AHEAD — follow the red marker and get close',
-    attack:`TAP ${b('attack')} to combo · HOLD it to launch or finish`,
+    attack:`TAP ${b('attack')} for the 3-hit combo · HOLD it to launch or finish`,
     dodge:`⚠ over an enemy = incoming — ${b('dodge')} at the last moment, then counter`,
     web:`${b('web')} web-shots stick enemies — webbed enemies take +50% damage`,
-    throw:`${b('throw')} throws ringed crates/cans — or a webbed enemy into the group`,
-    gadget:`${b('gadget')} impact web bursts over a group (charges refill)`,
     focus:`FOCUS (blue bar): hold ${b('web')} at 50 to heal, at 100 ${b('heavy')} is a finisher`,
   }[step]||''
 }
@@ -754,13 +781,21 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
   }
   // Kind silhouettes: colour + build + weapon prop, readable at
   // distance before the tell even starts.
+  // Kind reads at distance by palette + silhouette; within a kind
+  // every thug varies (shirt/bottom/shoes/accent/hair/gear below),
+  // so a gang is five people, not five copies in one uniform.
   const KIND_LOOK = {
-    brawler:{top:[0x3a3f4a,0x4a2f2f,0x2f4a3a,0x3d3550],height:1.74,build:1.04},
-    bat:    {top:[0x8a4a1e,0x6e3a16],height:1.76,build:1.06},
-    gunner: {top:[0x1e2a3a,0x23232a],height:1.72,build:.98},
-    shield: {top:[0x24365e,0x1d2c4e],height:1.8,build:1.14},
-    brute:  {top:[0x5e1f1f,0x4a1818],height:2.02,build:1.46},
+    brawler:{top:[0x3a3f4a,0x6e2a30,0x2c4a3a,0x463a5c,0x8a4a2a,0x2a435f],
+      height:1.74,build:1.05},
+    bat:    {top:[0x9a5a24,0x7a3a1a,0xa86a2e,0x6e4a2f],height:1.76,build:1.07},
+    gunner: {top:[0x1e2a3a,0x23232a,0x2c3e57,0x1d2c2c],height:1.72,build:.98},
+    shield: {top:[0x24365e,0x1d2c4e,0x2a3a5e],height:1.8,build:1.15},
+    brute:  {top:[0x5e1f1f,0x4a1818,0x3d2020],height:2.02,build:1.46},
   }
+  const THUG_SHIRTS=[0xd8d5cc,0x22262c,0x8c8c84,0x6e2a30,0x33507d,0xb08a3e,0x39584a]
+  const THUG_BOTTOMS=[0x2c3e57,0x1c1f24,0x3d434c,0x2a3038,0x4a453e,0x1e3a5f,0x3d4a2e]
+  const THUG_SHOES=[0xd8d5cc,0x1a1a1c,0x6e2a30,0x33507d,0x9a6a34,0x8c8c84]
+  const THUG_HAIR=['crop','curly','buzz','bun','ponytail','cap','bald','long','bob']
   // Throwable street props gathered at the crime: the pooled street
   // dressing is not ours to steal, so combat brings its own crates,
   // cans, barrels, cones and a manhole cover, ringed so they read as
@@ -839,14 +874,28 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
     const look=KIND_LOOK[kind], stats=ENEMY_KINDS[kind]
     const seed=9000+Math.floor(rand(0,99999))
     const spec=figureSpec(seededRolls(seed))
+    const pick=list=>list[Math.floor(Math.random()*list.length)]
+    const roll=Math.random
     Object.assign(spec,{age:'adult',dress:false,bag:false,backpack:false,coffee:false,
       shopping:false,headscarf:false,hivis:false,tie:false,glasses:false,
-      top:look.top[Math.floor(Math.random()*look.top.length)],shirt:0x23232a,
-      bottom:0x17181c,shoes:0x101012,jacket:kind!=='brute',sleeves:kind!=='brute',
-      body:kind==='brute'||kind==='shield'?'broad':spec.body,
-      hairStyle:kind==='gunner'?'cap':kind==='brute'?'bald':'buzz',
-      shorts:false,scarf:false,headphones:false,hood:false,stoop:0,
-      height:look.height+rand(-.03,.05),build:look.build})
+      // Hero figure (npc-figure): 1024 face, skin sheen, cloth detail
+      // and thug gear; menace brows + scar/beard variety per spawn.
+      hero:true,menace:true,scar:roll()<.4,gear:Math.floor(roll()*4),
+      top:pick(look.top),shirt:pick(THUG_SHIRTS),
+      bottom:pick(THUG_BOTTOMS),shoes:pick(THUG_SHOES),
+      accent:pick(THUG_SHIRTS),
+      jacket:kind==='brute'?roll()<.3:roll()<.75,
+      sleeves:kind==='brute'?roll()<.35:roll()<.7,
+      hood:kind==='brawler'&&roll()<.3,
+      pattern:pick([0,0,1,2,3]),
+      beard:spec.body!=='fem'&&roll()<.42,
+      stubble:spec.body!=='fem'&&roll()<.45,
+      body:kind==='brute'?'broad':kind==='shield'?(roll()<.7?'broad':'masc')
+        :spec.body==='older'?'masc':spec.body,
+      hairStyle:kind==='gunner'?(roll()<.6?'cap':pick(THUG_HAIR))
+        :kind==='brute'?(roll()<.55?'bald':pick(THUG_HAIR)):pick(THUG_HAIR),
+      shorts:false,scarf:false,headphones:false,stoop:0,
+      height:look.height+rand(-.04,.06),build:look.build+rand(-.04,.05)})
     const fig=makeFigure({detailed:true,seed,spec})
     const props=[]
     const propMat=new T.MeshStandardMaterial({color:0x14161a,roughness:.45,metalness:.35})
@@ -906,7 +955,8 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
       webbed:0,stagger:0,flash:0,strafe:Math.random()<.5?-1:1,
       slot:0,slotIndex:0,spin:0,tiltX:0,tiltZ:0,hitSide:1,bounced:false,
       gaitPhase:rand(0,6),speedNow:0,height:spec.height||1.72,
-      chargeVx:0,chargeVz:0,chargeHit:false,downAge:0,thrownHit:false}
+      chargeVx:0,chargeVz:0,chargeHit:false,downAge:0,thrownHit:false,
+      baseScale:fig.group.scale.clone()}
     enemies.push(e)
     return e
   }
@@ -949,7 +999,7 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
       type:key,name:crime.name,reward:crime.reward,waves:crime.waves,
       wave:0,waveTimer:0,age:0,aggro:false,away:0,
       total:crime.waves.reduce((n,w)=>n+w.length,0)}
-    spawnWave(0); spawnProps(encounter)
+    spawnWave(0)
     encounterStyle=0; style=0; rankShown='D'; recentMoves.length=0
     beacon.position.set(encounter.x,encounter.y+32,encounter.z)
     beaconRing.position.set(encounter.x,encounter.y+.1,encounter.z)
@@ -991,14 +1041,14 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
     if (blocked) dmg=Math.max(1,Math.round(dmg*.12))
     if (e.state==='knockdown'||e.state==='getup')
       dmg=Math.round(dmg*1.35) // grounded punish
-    e.hp-=dmg; e.flash=1; combo++; comboTimer=3.2
+    e.hp-=dmg; e.flash=1; e.hitAge=0; combo++; comboTimer=3.2
     if (!blocked) addStyle(attackName)
     if (combo===10||combo===20||combo===30) {
       focus=clamp(focus+9,0,100)
       note='x'+combo+' COMBO +FOCUS'; noteTimer=1.6
     }
     if (encounter) encounter.aggro=true
-    focus=clamp(focus+(attackName==='finisher'?0:1.4+combo*.06),0,100)
+    focus=clamp(focus+(attackName==='finisher'?0:2.2+combo*.08),0,100)
     const dx=e.x-p.x,dz=e.z-p.z,d=Math.max(.01,Math.hypot(dx,dz))
     // Off-centre hits spin the body; mass resists knockback.
     e.hitSide=(dx*Math.cos(aimYaw())-dz*Math.sin(aimYaw()))>=0?1:-1
@@ -1026,15 +1076,24 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
         thump('clank')
         if (elapsed-blockHintAt>6) {
           blockHintAt=elapsed
-          note='SHIELD BLOCKS — WEB-YANK, SWEEP OR HIT FROM BEHIND'
+          note='SHIELD BLOCKS — WEB THEM, LAUNCH, HOOK OR HIT FROM BEHIND'
           noteTimer=2.6
         }
         if (e.state!=='windup') { e.state='flinch'; e.stagger=.18 }
+      } else if ((attackName==='hook'||attackName==='sweep'||
+          attackName==='roundhouse')&&e.y<=p.y+.4&&!armoured) {
+        // Combo finisher floors them (poise break or not); airborne
+        // targets still launch/juggle via the branch below.
+        e.state='knockdown'; e.stagger=1.05; e.windup=0; e.downAge=0
       } else if (a.launch>0||e.y>p.y+.4||broke&&a.launch>=-1&&attackName!=='sweep') {
         e.vy=Math.max(e.vy,a.launch>0?a.launch:5.2)
         e.state='launched'; e.bounced=false; e.windup=0
-      } else if (attackName==='sweep'||attackName==='roundhouse'||broke) {
-        e.state='knockdown'; e.stagger=.95; e.windup=0; e.downAge=0
+      } else if (attackName==='hook'&&!armoured||attackName==='sweep'||
+          attackName==='roundhouse'||broke) {
+        // The combo's third hit puts them on the floor (launch 3.2
+        // above only wins when it actually lifts them: see order --
+        // hook launch is handled by the launched branch when airborne).
+        e.state='knockdown'; e.stagger=1.05; e.windup=0; e.downAge=0
       } else if (armoured) {
         // Brute/shield armour through light hits: flinch only, and a
         // windup already started keeps coming (red tell = respect it).
@@ -1043,10 +1102,13 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
         }
       } else {
         e.state='stagger'; e.windup=0
-        e.stagger=attackName==='counter'||attackName==='groundPound'?.7:.4
+        e.stagger=attackName==='counter'||attackName==='groundPound'?.8
+          :dmg>=16?.62:.48
       }
     }
     hitStop=Math.max(hitStop,blocked?a.stop*.5:a.stop)
+    if (!blocked&&(attackName==='hook'||attackName==='counter'||
+        attackName==='groundPound')) slowMo=Math.max(slowMo,.12)
     shake=Math.max(shake,blocked?a.shake*.5:a.shake)
     kick=Math.max(kick,a.shake); kickSide=pose.side
     const killed=e.hp<=0
@@ -1087,7 +1149,8 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
     const target=pickTarget(enemies,p,aimYaw(),range,
       {firstPerson:firstPerson(),sticky:lockedTarget})
     if (target) lockedTarget=target
-    attack={name,age:0,hitDone:false,target,payload}
+    attack={name,age:0,hitDone:false,target,payload,stepDone:0,
+      stepDist:0,stepX:Math.sin(aimYaw()),stepZ:Math.cos(aimYaw())}
     pose.name=name
     pose.side=['cross','hook','airCross','sweep','airSpin'].includes(name)?-1:1
     thump(name==='propThrow'||name==='enemyThrow'?'throw':'whoosh',
@@ -1096,12 +1159,23 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
     if (name==='groundPound') { motor.velocity.y=-27; return }
     if (name==='meteor') motor.velocity.y=Math.min(motor.velocity.y,-17)
     if (name==='airUpper'||name==='launcher')
-      motor.velocity.y=Math.max(motor.velocity.y,name==='airUpper'?7.4:6.2)
+      motor.velocity.y=Math.max(motor.velocity.y,name==='airUpper'?7.4:7.2)
     if (name==='airSpin') motor.velocity.y=Math.max(motor.velocity.y,2.4)
     if (name==='ceilingDrop'&&input) {
       // Let go of the ceiling: parkour exits the crawl on grip loss.
       input.grip=false; input.gripDown=false
       motor.velocity.y=Math.min(motor.velocity.y,-13)
+    }
+    const a0=ATTACKS[name]
+    if (a0.step) {
+      // Root motion: every core press travels, even point-blank
+      // (step through to striking distance, never past the body)
+      // and even on a whiff (step toward the aim at 70%).
+      if (target) {
+        const dx=target.x-p.x,dz=target.z-p.z,d=Math.max(.01,Math.hypot(dx,dz))
+        attack.stepX=dx/d; attack.stepZ=dz/d
+        attack.stepDist=Math.min(a0.step,Math.max(.22,d-1.05))
+      } else attack.stepDist=a0.step*.7
     }
     if (!target) return
     const dx=target.x-p.x,dz=target.z-p.z,d=Math.hypot(dx,dz)
@@ -1335,7 +1409,7 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
     counterWindow=Math.max(0,counterWindow-dt)
     webCooldown-=dt; hurtCooldown-=dt
     if (input.webDown && webCooldown<=0) {
-      webCooldown=.32; tutFlags.web=true; stats.webShots++
+      webCooldown=.26; tutFlags.web=true; stats.webShots++
       const t=pickTarget(enemies,p,aimYaw(),26,
         {firstPerson:firstPerson(),sticky:lockedTarget})
       const tx=t?t.x:p.x+Math.sin(aimYaw())*18, ty=t?t.y+1.25:p.y+1.3, tz=t?t.z:p.z+Math.cos(aimYaw())*18
@@ -1347,7 +1421,7 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
         // brute need two/three (below threshold they are only slowed,
         // and a shield below threshold still blocks).
         if (t.state!=='grabbed') { addStyle('webShot'); comboTimer=Math.max(comboTimer,1.2) }
-        t.webbed=Math.min(4,t.webbed+1.15); t.hp-=4
+        t.webbed=Math.min(4,t.webbed+1.15); t.hp-=6; t.hitAge=0; t.flash=Math.max(t.flash,.6)
         const need=ENEMY_KINDS[t.kind].webNeed
         if (t.webbed>=need&&t.state!=='launched'&&t.state!=='down') {
           t.state='webbed'; t.windup=0
@@ -1397,55 +1471,8 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
         attack=null; pose.name=null; pose.strike=0; pose.wind=0
       }
     }
-    // Gadget charges regen; throw/gadget presses act at once (they
-    // are expression, not combo steps, so no buffering queue).
-    gadgetCooldown-=dt
-    const gStats = gadgetStats()
-    for (const key of ['impact','trip']) {
-      if (charges[key]<gStats[key].max) {
-        chargeTimer[key]+=dt
-        if (chargeTimer[key]>=gStats[key].regen) {
-          chargeTimer[key]=0; charges[key]++
-        }
-      } else chargeTimer[key]=0
-    }
-    if (input.throwDown&&!attack&&mode!=='swing') {
-      let bestEnemy=null,bestProp=null
-      for (const e of enemies) {
-        const d=Math.hypot(e.x-p.x,e.z-p.z)
-        if (throwableEnemy(e)&&d<3.4&&Math.abs(e.y-p.y)<3&&
-            (!bestEnemy||d<bestEnemy.d)) bestEnemy={e,d}
-      }
-      for (const pr of props) {
-        const d=Math.hypot(pr.x-p.x,pr.z-p.z)
-        if (pr.state==='idle'&&d<3.6&&Math.abs(pr.y-p.y)<3.2&&
-            (!bestProp||d<bestProp.d)) bestProp={pr,d}
-      }
-      if (bestEnemy&&(!bestProp||bestEnemy.d<bestProp.d+.7)) {
-        tutFlags.throw=true; startAttack('enemyThrow',p,input,bestEnemy.e)
-      } else if (bestProp) { tutFlags.throw=true; startAttack('propThrow',p,input,bestProp.pr) }
-      else if (elapsed-throwHintAt>5) {
-        throwHintAt=elapsed; thump('empty')
-        const near=enemies.some(e=>e.hp>0&&Math.hypot(e.x-p.x,e.z-p.z)<3.4)
-        note=near?'WEB OR STAGGER THEM FIRST — THEN THROW ('+btnLabel('throw',device)+')'
-          :'THROW ('+btnLabel('throw',device)+') — STAND BY A RINGED CRATE/CAN OR A WEBBED ENEMY'
-        noteTimer=2.4
-      }
-    }
-    // Gadget press: impact web, or trip web with crouch held (keys/
-    // pad) or the touch Trip button (input.tripDown).
-    const gadgetKey=input.tripDown?'trip':input.gadgetDown?(input.crouch?'trip':'impact'):null
-    if (gadgetKey&&!attack&&gadgetCooldown<=0) {
-      const key=gadgetKey
-      if (charges[key]<=0) {
-        thump('empty')
-        note=gadgetStats()[key].label+' RECHARGING…'; noteTimer=1.4
-      } else {
-        charges[key]--; gadgetCooldown=.45; tutFlags.gadget=true
-        if (key==='trip') { plantTrip(p); startAttack('tripWeb',p,input) }
-        else startAttack('impactWeb',p,input)
-      }
-    }
+    // Throws/gadgets are out of the core set: throwDown/gadgetDown/
+    // tripDown are deliberately not read, whatever device sends them.
     // Attack choice reads the lock (what the crosshair/camera holds),
     // so a strafing player still web-strikes the enemy they see.
     const target=lockedTarget&&
@@ -1467,10 +1494,13 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
       // pads and touch, which have no heavy button.
       let next=null
       if (buffered) {
-        next = buffered==='heavy'||counterWindow>0||mode==='wall'||
-            (input.crouch&&!grounded)
+        next = buffered==='heavy'||counterWindow>0||mode==='wall'
           ? chooseAttack({...ctxChoice,buffered:counterWindow>0&&buffered==='attack'?'attack':buffered})
           : ATTACKS[attack.name].next
+        // Combo steps respect where the body now is: air steps on
+        // the ground restart the ground string and vice versa.
+        if (grounded&&next?.startsWith('air')) next='jab'
+        if (!grounded&&COMBO.includes(next)) next='airJab'
         if (next==='counter') counterWindow=0
         buffered=null
       } else if (attackHeld>.26 && grounded && holdArmed) {
@@ -1501,6 +1531,19 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
       }
       if (hitStop>0) hitStop-=dt
       else attack.age+=dt*(slowMo>0?.8:1)
+      // Root motion: drive velocity along the step direction so the
+      // travelled distance tracks stepProfile (recoil, then surge
+      // into contact). Perpendicular velocity is preserved; the
+      // motor still owns collision, so steps cannot clip walls.
+      if (attack.stepDist&&hitStop<=0) {
+        const want=stepProfile(attack.name,attack.age)*attack.stepDist
+        const speed=clamp((want-attack.stepDone)/Math.max(dt,.001),-4,15)
+        attack.stepDone=want
+        const along=motor.velocity.x*attack.stepX+
+          motor.velocity.z*attack.stepZ
+        motor.velocity.x+=(speed-along)*attack.stepX
+        motor.velocity.z+=(speed-along)*attack.stepZ
+      }
       if (attack.name==='groundPound' && !attack.hitDone) {
         // The pound lands when the player does, not on a timer:
         // wind up all the way down, strike on touchdown.
@@ -1542,7 +1585,8 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
         ? false : attack.age>=a.dur
       if (over) { attack=null; pose.name=null; pose.strike=0; pose.wind=0 }
     } else if (pose.name==='webShot') {
-      pose.u+=dt/.3; Object.assign(pose,poseEnvelope('jab',clamp(pose.u,0,1)))
+      pose.u+=dt/.34; Object.assign(pose,poseEnvelope('jab',clamp(pose.u,0,1)))
+      pose.twist*=.8
       if (pose.u>=1) pose.name=null
     } else if (pose.name==='heal') {
       healPose-=dt; pose.u=clamp(1-healPose/.55,0,1)
@@ -1574,8 +1618,6 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
         step==='attack' ? tutFlags.attack&&combo>=2 :
         step==='dodge' ? tutFlags.dodge :
         step==='web' ? tutFlags.web :
-        step==='throw' ? tutFlags.throw :
-        step==='gadget' ? tutFlags.gadget :
         focus>=50&&tutTimer>5
       if (done||tutTimer>16) tutAdvance()
     }
@@ -1814,6 +1856,7 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
     }
     for (const e of enemies) {
       e.age+=edt; e.phase+=edt*7; e.flash=Math.max(0,e.flash-edt*5)
+      e.hitAge=(e.hitAge??9)+edt
       e.gaitPhase+=edt*gaitRate(e.speedNow||0,e.height||1.72)
       if (e.state!=='webbed') e.webbed=Math.max(0,e.webbed-edt*.55)
       if (elapsed-e.poiseAt>2.5&&e.hp>0)
@@ -1823,7 +1866,7 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
       if (e.hp>0 && dist<nearestDist) { nearestDist=dist; nearest=e }
       const groundY=encounter?.y ?? STREET_Y+.15
       const stats=ENEMY_KINDS[e.kind]
-      const slide=Math.exp(-5.5*edt)
+      const slide=Math.exp(-(e.state==='stagger'||e.state==='knockdown'||e.state==='down'?3.1:5.5)*edt)
       e.speedNow=0
       if (e.state==='grabbed') {
         // Held overhead for the throw (before() started enemyThrow).
@@ -1835,7 +1878,7 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
         e.vy-=16.5*edt
         e.x+=e.vx*edt; e.y+=e.vy*edt; e.z+=e.vz*edt
         e.spin+=e.hitSide*7*edt
-        poseFigure(e.fig,'hitHeavy',e.phase,1)
+        poseFigure(e.fig,'hitHeavy',e.hitAge,1,e.hitSide)
         // Body as projectile: bowling into the group hurts everyone.
         if (!e.thrownHit) for (const o of enemies) {
           if (o===e||o.hp<=0||o.state==='down'||o.state==='grabbed') continue
@@ -1879,7 +1922,7 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
             burst(e.x,e.y+.2,e.z,10,2,0xd8c8b0)
           }
         }
-        poseFigure(e.fig,'hitHeavy',e.phase,1)
+        poseFigure(e.fig,'hitHeavy',e.hitAge,1,e.hitSide)
       } else if (e.state==='knockdown') {
         e.downAge+=edt; e.stagger-=edt
         e.vx*=slide;e.vz*=slide;e.x+=e.vx*edt;e.z+=e.vz*edt
@@ -1897,8 +1940,10 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
       } else if (e.state==='stagger'||e.state==='flinch') {
         e.stagger-=edt; e.x+=e.vx*edt;e.z+=e.vz*edt
         e.vx*=slide;e.vz*=slide
-        poseFigure(e.fig,e.state==='flinch'?'flinch':'hit',e.phase,
-          clamp(e.stagger*2.4,0,1))
+        // Hit reaction snaps on the hit clock (hitAge), twisting
+        // away from the blow side, then settles -- not a held pose.
+        poseFigure(e.fig,e.state==='flinch'?'flinch':'hit',e.hitAge,
+          clamp(1.15-e.hitAge*1.7,.3,1),e.hitSide)
         if (e.stagger<=0) e.state='chase'
       } else if (!encounter?.aggro) {
         // Milling at the crime spot until the player closes in:
@@ -1954,7 +1999,10 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
         } else if (e.state==='recover') {
           turnToward(e,Math.atan2(dx,dz),2.4,edt)
           e.stagger-=edt
-          poseFigure(e.fig,e.kind==='shield'?'shieldBlock':'fight',e.phase,.65)
+          const atk=ENEMY_ATTACKS[e.attackName]
+          if (atk&&e.stagger>atk.recover-.16)
+            poseFigure(e.fig,atk.pose,1,1) // strike follow-through
+          else poseFigure(e.fig,e.kind==='shield'?'shieldBlock':'fight',e.phase,.65)
           if (e.stagger<=0) e.state='chase'
         } else {
           // Group AI: hold a ring slot around the player (front pair,
@@ -2061,7 +2109,10 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
       e.fig.group.visible=dist<170
       const det=dist<46; if(det!==e.detailShown){e.detailShown=det;e.fig.setDetail(det)}
       const s=(winding?1+Math.sin(elapsed*28)*.02:1)+e.flash*.04
-      e.fig.group.scale.setScalar(s)
+      // Pulse around the figure's own height/build scale -- a flat
+      // setScalar here silently shrank every brute to brawler size.
+      if (e.baseScale) e.fig.group.scale.copy(e.baseScale).multiplyScalar(s)
+      else e.fig.group.scale.setScalar(s)
     }
     // Separation so the group does not stack into one body.
     for (let i=0;i<enemies.length;i++) for (let j=i+1;j<enemies.length;j++) {
@@ -2170,28 +2221,17 @@ export function createCombat(ctx,{motor,settings,hurt,heal=()=>0,
         else if (encounter) {
           const queued=encounter.waves.slice(encounter.wave+1)
             .reduce((n,w)=>n+w.length,0)
-          // Contextual throw prompt: the nearest usable thing.
-          let prompt=''
-          const grab=enemies.find(e=>throwableEnemy(e)&&
-            Math.hypot(e.x-p.x,e.z-p.z)<3.4)
-          const nearProp=props.find(pr=>pr.state==='idle'&&
-            Math.hypot(pr.x-p.x,pr.z-p.z)<3.6)
-          const throwBtn=device==='touch'?'THROW':device==='gamepad'?'LT+X':'I'
+          // Core controls, named for the device in use. Nothing
+          // else is bound, so nothing else is advertised.
           const atkBtn=device==='touch'?'ATTACK':device==='gamepad'?'X':'J'
-          if (attack?.name==='propThrow'||attack?.name==='enemyThrow') prompt=''
-          else if (grab) prompt=device==='touch'?'THROW THEM':throwBtn+' THROW THEM'
-          else if (nearProp) prompt=device==='touch'
-            ?'THROW THE '+nearProp.label:throwBtn+' THROW THE '+nearProp.label
-          else if (nearest?.state==='webbed'&&nearestDist>2.6)
-            prompt=atkBtn+' WEB-YANK THEM IN'
+          const webBtn=device==='touch'?'WEB':device==='gamepad'?'RB':'K'
+          const dodgeBtn=device==='touch'?'DODGE':device==='gamepad'?'L-STICK':'Z'
+          const prompt=nearest?.state==='webbed'&&nearestDist>2.6
+            ? atkBtn+' WEB-STRIKE IN — WEBBED TAKES +50%' : ''
           text=`${encounter.name.toUpperCase()} · WAVE ${encounter.wave+1}/${encounter.waves.length}`+
             ` · ${Math.round(nearestDist===Infinity?0:nearestDist)}m · ${alive+queued} LEFT`+
             (styleLine?'\n'+styleLine:combo>1?`\nx${combo} COMBO`:'')+
-            (device==='touch'
-              ? `\nIMPACT ${pips(charges.impact,gadgetStats().impact.max)} · TRIP ${pips(charges.trip,gadgetStats().trip.max)}`
-              : device==='gamepad'
-              ? `\nLT+RB IMPACT ${pips(charges.impact,gadgetStats().impact.max)} · LB+LT+RB TRIP ${pips(charges.trip,gadgetStats().trip.max)}`
-              : `\nO IMPACT ${pips(charges.impact,gadgetStats().impact.max)} · X+O TRIP ${pips(charges.trip,gadgetStats().trip.max)}`)+
+            `\n${atkBtn} COMBO · HOLD LAUNCH · ${webBtn} WEB · ${dodgeBtn} DODGE`+
             (prompt?'\n'+prompt:'')+
             (tutActive()?'\n★ '+tutorialText(TUTORIAL_STEPS[tutStep],device):'')+
             (noteTimer>0?'\n'+note:'')+

@@ -98,7 +98,17 @@ export function held(gl){
   // With fewer than nine arguments the size is its picture's.
   wrap('texImage2D',(...a)=>a.length<9?unknown():image(a[0],a[1],a[2],a[3],a[4],1))
   wrap('texImage3D',image)
-  for(const name of ['compressedTexImage2D','compressedTexImage3D','copyTexImage2D'])wrap(name,unknown)
+  const compressed=(target,level,format,w,h,...rest)=>{
+    const data=rest.find(x=>x?.byteLength!==undefined)
+    if(!data)return unknown()
+    const texture=bound(target);if(!texture)return
+    const made=levels.get(texture)??levels.set(texture,new Map()).get(texture),key=target*32+level
+    set('textures',texture,(sizes.get(texture)??0)+data.byteLength-(made.get(key)??0))
+    made.set(key,data.byteLength)
+  }
+  wrap('compressedTexImage2D',compressed)
+  wrap('compressedTexImage3D',(t,l,f,w,h,d,...r)=>compressed(t,l,f,w,h,...r))
+  wrap('copyTexImage2D',unknown)
   const store=(samples,format,w,h)=>{
     const px=texel[format]
     if(!px)return unknown()

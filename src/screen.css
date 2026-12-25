@@ -42,25 +42,33 @@ input,textarea,[contenteditable]:not([contenteditable="false"]){
   font:500 16px/1.45 Barlow,sans-serif;
 }
 /* The mask close-up background fades on its own layer, so the drawn
-   lenses can stay opaque while they morph onto the real face. */
+   lenses can stay opaque while the real face appears behind them.
+   will-change from the start: the layer is rastered during loading,
+   so the reveal itself promotes and repaints nothing. */
 #dawn::before{
   content:"";position:absolute;inset:0;z-index:-1;
   background:radial-gradient(ellipse 90% 75% at 50% 40%,#6b1220 0%,#3d0812 52%,#160309 100%);
-  /* Clears before the drawn lenses start fading (morph ~1.15s,
-     fade from ~0.9s), so they sit opaque on the real face first. */
+  will-change:opacity;
+  /* Clears before the drawn lenses start fading, so they sit
+     opaque on the real face first. */
   transition:opacity .7s ease;
 }
 #dawn.eyes-out::before{opacity:0}
 #dawn[hidden]{display:none}
 /* Eyes Open, the one transition: the drawn lenses blink while the
-   city loads, then open and crossfade onto the character's real face
-   as the camera arcs out (.eyes-out). Health bar waits under it. */
+   city loads, hold open while it buffers, then fade by opacity
+   alone onto the character's real lenses, which the camera has
+   placed exactly behind them (.eyes-out). They never transform:
+   the element keeps the viewBox's exact aspect, so the drawn pair
+   has the real pair's true shape from the first frame, and its
+   size is the size the camera solve aligns to. No drop-shadow
+   filter (the glow is drawn inside the SVG): a filter would
+   repaint the whole pair on every opacity step of the fade.
+   Health bar waits under it. */
 #dawn-eyes{
-  width:min(94vw,980px);height:min(42vh,302px);flex:none;
-  filter:drop-shadow(0 0 26px #cfe8f255);
-  transform-origin:0 0;
-  /* No CSS transition: main.js drives the morph transform and
-     opacity every frame, tracking the projected real lenses. */
+  height:min(36vh,300px,77.7vw);width:auto;aspect-ratio:150/124;flex:none;
+  will-change:opacity;
+  /* No CSS transition: main.js drives opacity every frame. */
 }
 #dawn-eyes .lens{
   transform-box:fill-box;transform-origin:50% 50%;
@@ -72,12 +80,18 @@ input,textarea,[contenteditable]:not([contenteditable="false"]){
   0%,86%,100%{transform:scaleY(1)}
   92%{transform:scaleY(.05)}
 }
-/* During the morph the SVG is transformed every frame; the glow's
-   drop-shadow would repaint the whole lens pair each time. */
-#dawn.eyes-out #dawn-eyes{filter:none;will-change:transform,opacity}
-#dawn.eyes-out .lens{animation:none;transform:scaleY(1)}
+/* Buffering: the blink stops and the lenses settle fully open
+   behind the still-opaque screen, so at the reveal nothing about
+   them changes but opacity. */
+#dawn.eyes-held .lens{animation:none;transform:scaleY(1)}
+#dawn.eyes-out .lens{animation:none}
 #dawn.error #dawn-eyes .lens{animation:none;transform:scaleY(.3)}
 #dawn.eyes-out{pointer-events:none}
+/* The words fade on layers promoted during loading, not at the
+   reveal, so the first animation frame paints nothing new. */
+#dawn :is(#dawn-title,#dawn-progress,#dawn-percent,#dawn-stage,#dawn-by,#dawn-made,#dawn-message){
+  will-change:opacity;
+}
 #dawn.eyes-out :is(#dawn-title,#dawn-progress,#dawn-percent,#dawn-stage,#dawn-by,#dawn-made,#dawn-message){
   opacity:0;transition:opacity .45s ease;
 }

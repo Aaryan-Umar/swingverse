@@ -51,8 +51,13 @@ async function pack(){
   const paintings=[],images=[]
   async function add(name,path){
     if(paintings.some(([key])=>key===name))throw Error('Duplicate painting '+name)
-    const image=await sharp(path).webp({quality:96,alphaQuality:100,smartSubsample:true}).toBuffer()
-    paintings.push([name,image.length])
+    // KTX2 UASTC at source resolution (scripts/ktx2.mjs); WebP only
+    // if the .ktx2 has not been generated.
+    const {readFileSync,existsSync}=await import('node:fs')
+    const ktx2=path.replace(/\.webp$/,'.ktx2')
+    const image=existsSync(ktx2)?readFileSync(ktx2)
+      :await sharp(path).webp({quality:96,alphaQuality:100,smartSubsample:true}).toBuffer()
+    paintings.push([name,image.length,existsSync(ktx2)?'ktx2':'webp'])
     images.push(image)
     console.log(name,Math.round(image.length/1024)+' KiB')
   }

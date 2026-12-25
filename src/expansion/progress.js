@@ -2,6 +2,7 @@ import * as T from 'three'
 import {createProgression,collectiblesFor,districtAt,
   DISTRICT_COMPLETE_XP} from '../progression.js'
 import {setDynamicMapPlace,STREET_Y} from '../map-places.js'
+import {releaseStatic,releaseTexture} from '../render/release.js'
 
 // Progression in the world: backpacks glowing on rooftops, photo
 // spots ringed on roofs, the level/XP HUD, award toasts and the
@@ -22,7 +23,9 @@ function glowTexture() {
   grad.addColorStop(.35,'rgba(255,214,120,.55)')
   grad.addColorStop(1,'rgba(255,214,120,0)')
   g.fillStyle = grad; g.fillRect(0,0,64,64)
-  return new T.CanvasTexture(c)
+  const tex = new T.CanvasTexture(c)
+  releaseTexture(tex)
+  return tex
 }
 
 // A little backpack: body, front pocket, flap and handle, webbed to
@@ -133,6 +136,7 @@ export function createProgress(ctx,{motor,onLevelUp=()=>{}}={}) {
       {name:def.name,kind:def.kind,x:at.x,y:at.y,z:at.z})
     return item
   })
+  releaseStatic(group)
 
   // ---- HUD: level plate (above health), toasts, district banner ----
   let hud = null, hudTitle = null, hudBar = null, hudNext = null

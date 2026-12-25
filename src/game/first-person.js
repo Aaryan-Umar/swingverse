@@ -43,31 +43,7 @@ export function fpNear(pitch, turn = 0, eyeHeight = 1.62) {
 // or flipping can never reveal a hollow shell. Fragments closer than
 // the guard distance to the eye also go (a thigh swung past the face
 // mid-flip), hands excepted until much closer.
-export function fpBodyVisible(kind, rest, dist = Infinity, momentum = 0, viewDepth = Infinity, restSpan = 0) {
-  const ax = Math.abs(rest.x), y = rest.y
-  const hand = kind === 7 || kind === 20 || kind === 32 || kind === 38
-  const forearm = ax > 400 && y > 760 && y < 1300 &&
-    kind !== 6 && kind !== 5 && !(kind >= 14 && kind <= 18) && kind !== 34 && kind !== 40
-  const leg = kind === 8 || kind === 22 || kind === 27 || kind === 43 ||
-    kind === 31 || kind === 33 || kind === 37 || kind === 39 ||
-    (kind === 12 && y < 280)
-  const pelvis = y < 1015 && ax < 235 && kind !== 6 && kind !== 5
-  if (!(hand || forearm || leg || pelvis)) return false
-  // Momentum (a swing/flight pose driving the body forward into
-  // the eye, Nathan's screenshot): the guard widens with speed so
-  // thighs/pelvis/forearms swung past the face are dropped whole
-  // instead of filling the frame; hands stay -- the web hand is
-  // the point of swinging in first person.
-  const m = clamp(momentum,0,1)
-  if (pelvis && !leg && m > .55) return false
-  const guard = hand ? .12 : forearm ? .1+.24*m : .3+.42*m
-  if (dist < guard) return false
-  // Eye-plane-crossing triangles: interpolated varyings blow up and
-  // stretch into wing-like sheets, so view depth and the per-pixel
-  // rest span guard them too (layers.js).
-  if (viewDepth < guard || restSpan > 6) return false
-  return true
-}
+export function fpBodyVisible(){ return false } // real body never drawn in FP; viewmodel only
 const approach = (a,b,rate,dt) => b+(a-b)*Math.exp(-rate*dt)
 const wrap = a => Math.atan2(Math.sin(a),Math.cos(a))
 

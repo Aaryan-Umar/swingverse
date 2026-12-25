@@ -1,6 +1,8 @@
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {envTexture,makeNycProp,loadNycProps} from './props.js'
+import {releaseStatic} from '../render/release.js'
+import {adoptKTX2,cloneAdopted} from '../render/ktx2.js'
 
 // NYC landmark skyline for Sunset City.
 //
@@ -70,19 +72,28 @@ export function detailVisible(dist, range, wasVisible) {
 // ---- materials -------------------------------------------------------
 
 const PBR = {
-  brick: {color:new URL('../../art/textures/ambientcg-bricks097/color.webp', import.meta.url).href,
-    normal:new URL('../../art/textures/ambientcg-bricks097/normal.webp', import.meta.url).href,
-    roughness:new URL('../../art/textures/ambientcg-bricks097/roughness.webp', import.meta.url).href},
-  concrete: {color:new URL('../../art/textures/polyhaven-concrete-wall-008/color.webp', import.meta.url).href,
-    normal:new URL('../../art/textures/polyhaven-concrete-wall-008/normal.webp', import.meta.url).href,
-    roughness:new URL('../../art/textures/polyhaven-concrete-wall-008/roughness.webp', import.meta.url).href},
+  brick: {color:new URL('../../art/textures/ambientcg-bricks097/color.ktx2', import.meta.url).href,
+    normal:new URL('../../art/textures/ambientcg-bricks097/normal.ktx2', import.meta.url).href,
+    roughness:new URL('../../art/textures/ambientcg-bricks097/roughness.ktx2', import.meta.url).href},
+  concrete: {color:new URL('../../art/textures/polyhaven-concrete-wall-008/color.ktx2', import.meta.url).href,
+    normal:new URL('../../art/textures/polyhaven-concrete-wall-008/normal.ktx2', import.meta.url).href,
+    roughness:new URL('../../art/textures/polyhaven-concrete-wall-008/roughness.ktx2', import.meta.url).href},
 }
 const texCache = new Map()
+// Root whose PBR images drop their CPU copy once uploaded; the image
+// arrives after the group is registered, so loading re-registers it
+// (render/release.js, idempotent; medallion clones share the image and
+// are counted there).
+let releaseRoot = null
 function pbrTex(set, map) {
   if (typeof document === 'undefined') return null
   const key = `${set}/${map}`
   if (!texCache.has(key)) {
-    const tex = new T.TextureLoader().load(PBR[set][map])
+    const tex = new T.Texture()
+    adoptKTX2(tex,PBR[set][map],{srgb:map==='color',repeat:true,anisotropy:8})
+      .then(ok=>{ if(!ok)new T.TextureLoader().load(
+        PBR[set][map].replace(/\.ktx2$/,'.webp'),t=>{tex.image=t.image;tex.needsUpdate=true})
+        if (releaseRoot) releaseStatic(releaseRoot, {geometry:false}) })
     tex.wrapS = tex.wrapT = T.RepeatWrapping
     tex.anisotropy = 8
     if (map === 'color') tex.colorSpace = T.SRGBColorSpace
@@ -919,7 +930,7 @@ export function createLandmarks(ctx, {motor} = {}) {
       if (m.color) m.color.multiplyScalar(1.9)
       if (m.emissive&&m.map) { m.emissive.setRGB(1,1,1)
         m.emissiveMap=m.map; m.emissiveIntensity=.32 }
-      if (m.map) { m.map=m.map.clone(); m.map.repeat.set(3,3)
+      if (m.map) { m.map=cloneAdopted(m.map); m.map.repeat.set(3,3)
         m.map.wrapS=m.map.wrapT=T.RepeatWrapping; m.map.needsUpdate=true
         if (m.emissiveMap) m.emissiveMap=m.map }
       const mesh=new T.Mesh(new T.CircleGeometry(r,40),m)
@@ -955,6 +966,10 @@ export function createLandmarks(ctx, {motor} = {}) {
       ctx?.freezeStatic?.(plazaGroup)
     }).catch(()=>{})
   }
+  // Merged geometry and facade atlases drop their CPU copies on
+  // upload; PBR images register when they land (pbrTex).
+  releaseRoot = built.group
+  releaseStatic(built.group)
   if (ctx && shapes.length) {
     const before = ctx.movers
     // movers runs every physics tick: cache the neighbourhood list

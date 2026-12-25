@@ -26,7 +26,8 @@ function rules(text){
 }
 
 const samples=['/assets/index-Bx4rztk1.js','/assets/courses-8bIKU5yT.css','/assets/barlow-latin-800-BaEn-VSx.woff2',
-  '/assets/barlow-latin-800-CIcWFzQg.woff','/assets/crossings-D0Ya__3e.mp3','/assets/kai-Cp9SFhKV.webp',
+  '/assets/barlow-latin-800-CIcWFzQg.woff','/assets/crossings-D0Ya__3e.mp3','/assets/kai-Cp9SFhKV.webp','/assets/color-Ab12Cd34.ktx2',
+  '/suit/ffh-classicv2-albedo2048.ktx2','/ktx2/basis_transcoder.js','/ktx2/basis_transcoder.wasm',
   '/island/base-8cdfb690df.bin','/island/index.json','/island/plan.json','/favicon.ico','/apple-touch-icon.png',
   '/icon-192.png','/icon-512.png','/manifest.webmanifest','/share.jpg']
 

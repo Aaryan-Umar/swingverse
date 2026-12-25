@@ -239,11 +239,14 @@ const faceCache = new Map()
 function faceTexture(spec) {
   if (typeof document === 'undefined') return null
   const key = [spec.skin, spec.eyes, spec.hair, spec.beard, spec.stubble,
-    spec.age, spec.face].join('/')
+    spec.age, spec.face, spec.hero?1:0, spec.menace?1:0, spec.scar?1:0].join('/')
   if (faceCache.has(key)) return faceCache.get(key)
   const cv = document.createElement('canvas')
-  cv.width = cv.height = 512
-  const g = cv.getContext('2d'); g.scale(.5,.5) // authored at 1024, stored 512
+  // Hero figures (combat thugs, seen close in FP/TP) keep the full
+  // authored 1024 atlas; the crowd stores 512. Same drawing code.
+  cv.width = cv.height = spec.hero ? 1024 : 512
+  const g = cv.getContext('2d')
+  if (!spec.hero) g.scale(.5,.5) // authored at 1024, stored 512
   const css = hex => '#' + hex.toString(16).padStart(6, '0')
   const skin = css(spec.skin)
   g.fillStyle = '#f4f4f4'; g.fillRect(0, 0, 1024, 1024)
@@ -368,6 +371,7 @@ function faceTexture(spec) {
     for (let k = 0; k < 26; k++) {
       const t = k / 25, bx = ex + s * (-26 + t * 54)
       const by = browY + 4 - Math.sin(t * Math.PI) * thick
+        + (spec.menace ? (1-t) * 13 : 0) // inner brow drops: a glare
       g.lineWidth = 3.8 - Math.abs(t - .45) * 3
       g.beginPath(); g.moveTo(bx, by + 3.4)
       g.lineTo(bx + s * 3.5, by - 2.2); g.stroke()
@@ -431,10 +435,42 @@ function faceTexture(spec) {
       g.quadraticCurveTo(cx + s * 42, lipY - 8, cx + s * 38, lipY + 20); g.stroke()
     }
   }
+  if (spec.hero) {
+    // Sweat sheen on forehead/nose/cheeks, a scar through one brow
+    // or cheek, and a set jaw line -- close-range thug detail the
+    // crowd atlas never pays for.
+    for (const [x,y,r,a] of [[cx,browY-34,86,.10],[cx,noseY-6,20,.16],
+        [cx-72,eyeY+44,34,.08],[cx+72,eyeY+44,34,.08]]) {
+      const sg=g.createRadialGradient(x,y,2,x,y,r)
+      sg.addColorStop(0,`rgba(255,244,230,${a})`)
+      sg.addColorStop(1,'rgba(255,244,230,0)')
+      g.fillStyle=sg; g.beginPath(); g.arc(x,y,r,0,7); g.fill()
+    }
+    if (spec.scar) {
+      const side = spec.face % 2 ? 1 : -1
+      g.strokeStyle='rgba(216,168,150,.85)'; g.lineWidth=4.5; g.lineCap='round'
+      g.beginPath()
+      g.moveTo(cx+side*38,browY-26)
+      g.quadraticCurveTo(cx+side*52,eyeY+6,cx+side*66,eyeY+52)
+      g.stroke()
+      g.strokeStyle='rgba(120,64,52,.5)'; g.lineWidth=1.8
+      g.beginPath()
+      g.moveTo(cx+side*42,browY-24)
+      g.quadraticCurveTo(cx+side*56,eyeY+6,cx+side*70,eyeY+50)
+      g.stroke()
+    }
+    if (spec.menace) { // jaw clench shadow under the lip corners
+      g.strokeStyle='rgba(70,38,24,.35)'; g.lineWidth=3
+      for (const sd of [-1,1]) {
+        g.beginPath(); g.moveTo(cx+sd*30,lipY+16)
+        g.quadraticCurveTo(cx+sd*44,lipY+30,cx+sd*40,lipY+48); g.stroke()
+      }
+    }
+  }
   g.restore()
   const tex = new T.CanvasTexture(cv)
   tex.colorSpace = T.SRGBColorSpace
-  tex.anisotropy = 4
+  tex.anisotropy = spec.hero ? 8 : 4
   if (faceCache.size>24){const old=faceCache.keys().next().value;faceCache.get(old)?.dispose?.();faceCache.delete(old)}
   faceCache.set(key, tex)
   return tex
@@ -493,7 +529,7 @@ function contactShadow() {
 function bodyMaterial(spec, normY) {
   const mat = new T.MeshStandardMaterial({vertexColors: true,
     roughness: .72, metalness: 0,
-    envMap: envTexture(), envMapIntensity: .30})
+    envMap: envTexture(), envMapIntensity: spec.hero ? .5 : .30})
   const face = faceTexture(spec)
   if (face) mat.map = face
   const uniforms = {
@@ -505,7 +541,8 @@ function bodyMaterial(spec, normY) {
     uStyle: {value: new T.Vector4(spec.jacket ? 1 : 0, spec.hivis ? 1 : 0,
       spec.tie ? 1 : 0, spec.shorts ? 1 : 0)},
     uStyle2: {value: new T.Vector4(spec.dress ? 1 : 0, spec.sleeves ? 1 : 0,
-      spec.pattern, 1)}
+      spec.pattern, 1)},
+    uHero: {value: spec.hero ? 1 : 0}
   }
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms)
@@ -516,7 +553,7 @@ function bodyMaterial(spec, normY) {
     shader.fragmentShader =
       'varying float vRegion;\nvarying vec3 vLocal;\nvarying vec2 vNpcUv;\n' +
       'uniform vec3 uShirt;\nuniform vec3 uSkin;\nuniform vec3 uAccent;\n' +
-      'uniform float uNormY;\nuniform vec4 uStyle;\nuniform vec4 uStyle2;\n' +
+      'uniform float uNormY;\nuniform vec4 uStyle;\nuniform vec4 uStyle2;\nuniform float uHero;\n' +
       shader.fragmentShader.replace('#include <color_fragment>', `
         #include <color_fragment>
         {
@@ -577,6 +614,19 @@ function bodyMaterial(spec, normY) {
                 uStyle.x > 0.5 && uStyle2.x < 0.5 ? uShirt : uSkin, v * 0.9);
             }
             diffuseColor.rgb *= 1.0 - 0.16 * (1.0 - smoothstep(0.995, 1.03, ny)); // hem
+            if (uHero > 0.5) {
+              // Chest pocket flaps + worn fade + grime at the hem:
+              // clothes that have been lived (and fought) in.
+              float pocket = (1.0 - smoothstep(0.0, 0.008,
+                  abs(abs(du - 0.055) - 0.028)))
+                * step(1.24, ny) * step(ny, 1.34) * front;
+              diffuseColor.rgb *= 1.0 - pocket * 0.35;
+              float worn = front * smoothstep(0.10, 0.02, du)
+                * smoothstep(1.02, 1.30, ny) * step(ny, 1.42);
+              diffuseColor.rgb = mix(diffuseColor.rgb,
+                diffuseColor.rgb * 1.18 + vec3(0.014), worn * 0.45);
+              diffuseColor.rgb *= 1.0 - 0.22 * (1.0 - smoothstep(0.99, 1.09, ny));
+            }
             if (uStyle.y > 0.5) {                   // hivis vest
               diffuseColor.rgb = vec3(0.62, 0.80, 0.16);
               float band = step(1.07, ny) * step(ny, 1.135)
@@ -632,6 +682,13 @@ function bodyMaterial(spec, normY) {
             diffuseColor.rgb *= wrinkle * weave;
             if (reg > 6.5 && uStyle2.y > 0.5 && ny < 0.985)
               diffuseColor.rgb *= 0.86 + 0.04 * sin(ny * 420.0); // ribbed cuff
+            if (uHero > 0.5 && reg < 6.5) {
+              // Twin sleeve stripes in the accent colour.
+              float stripe = step(1.16, ny) * step(ny, 1.20)
+                + step(1.225, ny) * step(ny, 1.26);
+              diffuseColor.rgb = mix(diffuseColor.rgb, uAccent,
+                clamp(stripe, 0.0, 1.0) * 0.55);
+            }
           } else if (reg > 7.5 && reg < 8.5) {      // shoe
             if (ny < 0.038) diffuseColor.rgb = mix(diffuseColor.rgb,
               vec3(0.78, 0.76, 0.72), 0.65);        // sole stripe
@@ -645,8 +702,15 @@ function bodyMaterial(spec, normY) {
             diffuseColor.rgb *= 1.0 - lace * 0.30;
           }
         }`)
+    // Skin catches light (sweat sheen on heroes), cloth stays matte,
+    // shoes sit between: one material, per-region roughness.
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>', `
+        #include <roughnessmap_fragment>
+        roughnessFactor = vRegion < 0.5 ? mix(0.62, 0.42, uHero)
+          : vRegion > 7.5 ? 0.52 : 0.84;`)
   }
-  mat.customProgramCacheKey = () => 'npc-cloth-v2'
+  mat.customProgramCacheKey = () => 'npc-cloth-v3'
   return mat
 }
 
@@ -724,6 +788,15 @@ function headAccessories(spec) {
     }
     parts.push(part(box, .026, .007, .008, 0x17191d, 0, 1.592, .106))
   }
+  if (spec.hero && spec.gear === 1 && spec.hairStyle !== 'cap') {
+    // Beanie: ribbed band + dome, accent stripe.
+    parts.push(part(cyl, .205, .055, .215, spec.top, 0, 1.652, -.004))
+    parts.push(part(hiSphere, .20, .14, .21, spec.top, 0, 1.672, -.006))
+    parts.push(part(cyl, .208, .018, .218, spec.accent, 0, 1.636, -.004))
+  }
+  if (spec.hero && spec.gear === 3) { // gold earring, one side
+    parts.push(part(torus, .020, .024, .006, 0xc9a227, .096, 1.552, .01))
+  }
   if (spec.headphones && !spec.headscarf && !spec.hood) {
     parts.push(part(torus, .19, .245, .045, 0x17191d, 0, 1.612, 0))
     for (const side of [-1, 1])
@@ -748,6 +821,17 @@ function torsoAccessories(spec) {
     parts.push(part(box, .05, .045, .02, 0xb8a888, .262, 1.085, .028))
     parts.push(part(torus, .13, .17, .028, spec.bottom, .262, 1.20, -.03))
   }
+  if (spec.hero && spec.gear === 0) {
+    // Chain necklace: torus arc at the collar + pendant.
+    parts.push(part(torus, .105, .115, .020, 0xc9a227, 0, 1.438, .035,
+      [Math.PI / 2 - .5, 0, 0]))
+    parts.push(part(box, .028, .04, .01, 0xd8b23a, 0, 1.372, .128))
+  }
+  if (spec.hero && spec.gear === 2) {
+    // Cross-body strap with a buckle (bag-less silhouette break).
+    parts.push(part(box, .055, .52, .016, 0x1c1c20, .02, 1.24, .135, [0, 0, .62]))
+    parts.push(part(box, .07, .05, .02, 0x8c8c84, -.09, 1.13, .145, [0, 0, .62]))
+  }
   if (spec.hood) // hood resting behind the neck when not up over hair
     parts.push(part(sphere, .19, .15, .09, spec.top, 0, 1.42, -.11))
   return parts
@@ -755,6 +839,13 @@ function torsoAccessories(spec) {
 function handAccessories(spec, side) {
   // side -1 = right hand (arms[0]), +1 = left. Bind hand ~ (±.245,.95,.07).
   const parts = [], x = side * .248
+  if (spec.hero && (spec.gear === 1 || spec.gear === 3)) {
+    // Wrist wraps: taped fists read as fighters at any distance.
+    parts.push(part(cyl, .082, .11, .082, spec.accent, x, 1.005, .055,
+      [0, 0, side * .12]))
+    parts.push(part(cyl, .084, .03, .084, 0xd8d5cc, x, .962, .06,
+      [0, 0, side * .12]))
+  }
   if (spec.coffee && side < 0) {
     parts.push(part(cyl, .066, .115, .066, 0xf0ece2, x, .945, .085))
     parts.push(part(cyl, .07, .026, .07, 0x6b4a2f, x, .998, .085))
@@ -1162,7 +1253,8 @@ function tryNpcClip(fig,mode,phase,amount) {
 // amount blends walk/idle amplitude or reaction intensity 0..1.
 // Deterministic — no hidden state. Head/torso overrides by callers
 // should be applied after this call.
-export function poseFigure(fig, mode, phase = 0, amount = 1) {
+export function poseFigure(fig, mode, phase = 0, amount = 1, dir = 1) {
+  // dir: hit-reaction twist direction (combat passes hitSide).
   if (tryNpcClip(fig,mode,phase,amount)) return fig
   const b = fig.bones, s = Math.sin(phase), c = Math.cos(phase)
   const stoop = fig.spec.stoop
@@ -1279,16 +1371,18 @@ export function poseFigure(fig, mode, phase = 0, amount = 1) {
     b.upperArmR.rotation.set(-.72,0,-.34);b.forearmR.rotation.x=-1.85
     b.upperArmL.rotation.set(-.95,0,.30);b.forearmL.rotation.x=-1.95
     b.head.rotation.set(.10,-.28,0)
-  } else if (mode === 'punch') { // phase 0..1 windup->strike
-    const k=Math.min(1,Math.max(0,phase)), strike=k*k*(3-2*k)
-    b.hips.position.y=fig.baseHipsY-.05
-    b.thighR.rotation.x=-.2-.25*strike;b.thighL.rotation.x=.3
-    b.calfR.rotation.x=.4;b.calfL.rotation.x=.3
-    b.torso.rotation.set(stoop+.12+.16*strike,.55-.95*strike,0)
-    b.upperArmR.rotation.set(-.7-.85*strike,0,-.3+.22*strike)
-    b.forearmR.rotation.x=-1.9+1.78*strike
-    b.upperArmL.rotation.set(-.95,0,.3);b.forearmL.rotation.x=-1.95
-    b.head.rotation.set(.12,-.2+.3*strike,0)
+  } else if (mode === 'punch') { // phase 0..1: coil, then snap
+    const k=Math.min(1,Math.max(0,phase))
+    const coil=Math.min(1,k/.55), snap=Math.max(0,(k-.55)/.45)
+    const strike=snap*snap*(3-2*snap), load=coil*(1-strike)
+    b.hips.position.y=fig.baseHipsY-.05-.05*load+.02*strike
+    b.thighR.rotation.x=-.2-.3*strike+.15*load;b.thighL.rotation.x=.3-.12*strike
+    b.calfR.rotation.x=.4+.25*load;b.calfL.rotation.x=.3
+    b.torso.rotation.set(stoop+.12+.2*strike-.08*load,.55+.35*load-1.3*strike,.06*load)
+    b.upperArmR.rotation.set(-.7+.35*load-.9*strike,0,-.3-.25*load+.22*strike)
+    b.forearmR.rotation.x=-1.9-.25*load+1.85*strike
+    b.upperArmL.rotation.set(-.95-.2*strike,0,.3);b.forearmL.rotation.x=-1.95
+    b.head.rotation.set(.12,-.2-.15*load+.35*strike,0)
   } else if (mode === 'shoot') {
     const k=Math.min(1,Math.max(0,phase))
     b.torso.rotation.set(stoop+.06,.18,0)
@@ -1298,22 +1392,25 @@ export function poseFigure(fig, mode, phase = 0, amount = 1) {
   } else if (mode === 'hit') { // stagger back, arms flail, head snaps
     const k=amount
     b.hips.position.y=fig.baseHipsY-.08*k
-    b.torso.rotation.set(stoop-.34*k,.42*k,.18*k)
-    b.head.rotation.set(-.5*k,-.4*k,.22*k)
+    b.hips.position.x=.05*k*dir
+    b.torso.rotation.set(stoop-.34*k,.42*k*dir,.18*k*dir)
+    b.head.rotation.set(-.5*k,-.4*k*dir,.22*k*dir)
     b.upperArmR.rotation.set(.9*k,0,-1.15*k);b.forearmR.rotation.x=-.5*k
     b.upperArmL.rotation.set(.65*k,0,1.3*k);b.forearmL.rotation.x=-.8*k
     b.thighR.rotation.x=.38*k;b.thighL.rotation.x=-.3*k
     b.calfR.rotation.x=.5*k;b.calfL.rotation.x=.65*k
   } else if (mode === 'hookPunch') { // phase 0..1: wide coil, swing through
-    const k=Math.min(1,Math.max(0,phase)), strike=k*k*(3-2*k)
-    b.hips.position.y=fig.baseHipsY-.06
-    b.thighR.rotation.x=-.3;b.thighL.rotation.x=.26
-    b.calfR.rotation.x=.45;b.calfL.rotation.x=.34
-    b.torso.rotation.set(stoop+.16,.85-1.5*strike,.1-.18*strike)
-    b.upperArmR.rotation.set(-.55-.75*strike,0,-1.05+.95*strike)
-    b.forearmR.rotation.x=-1.55+.55*strike
-    b.upperArmL.rotation.set(-.95,0,.3);b.forearmL.rotation.x=-1.95
-    b.head.rotation.set(.14,-.35+.45*strike,0)
+    const k=Math.min(1,Math.max(0,phase))
+    const coil=Math.min(1,k/.58), snap=Math.max(0,(k-.58)/.42)
+    const strike=snap*snap*(3-2*snap), load=coil*(1-strike)
+    b.hips.position.y=fig.baseHipsY-.06-.06*load
+    b.thighR.rotation.x=-.3-.25*strike;b.thighL.rotation.x=.26
+    b.calfR.rotation.x=.45+.2*load;b.calfL.rotation.x=.34
+    b.torso.rotation.set(stoop+.16+.14*strike,.85+.4*load-1.95*strike,.1+.12*load-.3*strike)
+    b.upperArmR.rotation.set(-.55+.3*load-.85*strike,0,-1.05-.45*load+1.35*strike)
+    b.forearmR.rotation.x=-1.55-.3*load+.7*strike
+    b.upperArmL.rotation.set(-.95-.25*strike,0,.3);b.forearmL.rotation.x=-1.95
+    b.head.rotation.set(.14,-.35-.2*load+.55*strike,0)
   } else if (mode === 'batSwing') { // overhead bat raise, then chop down
     const k=Math.min(1,Math.max(0,phase))
     const raise=Math.min(1,k/.62), chop=Math.max(0,(k-.62)/.38)
@@ -1369,8 +1466,9 @@ export function poseFigure(fig, mode, phase = 0, amount = 1) {
   } else if (mode === 'hitHeavy') { // launched/stagger: bigger flail than hit
     const k=amount
     b.hips.position.y=fig.baseHipsY-.12*k
-    b.torso.rotation.set(stoop-.55*k,.6*k,.3*k)
-    b.head.rotation.set(-.7*k,-.55*k,.3*k)
+    b.hips.position.x=.07*k*dir
+    b.torso.rotation.set(stoop-.55*k,.6*k*dir,.3*k*dir)
+    b.head.rotation.set(-.7*k,-.55*k*dir,.3*k*dir)
     b.upperArmR.rotation.set(1.25*k,0,-1.6*k);b.forearmR.rotation.x=-.35*k
     b.upperArmL.rotation.set(.95*k,0,1.75*k);b.forearmL.rotation.x=-.55*k
     b.thighR.rotation.x=.55*k;b.thighL.rotation.x=-.45*k

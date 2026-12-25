@@ -4,6 +4,7 @@ import {MeshoptDecoder} from 'meshoptimizer/decoder'
 import {loadPack} from './delivery.js'
 import {perf,idle,SLICE_MS} from './perf.js'
 import {capped,sized} from './render/budget.js'
+import {adoptKTX2} from './render/ktx2.js'
 
 // Base64 to bytes without freezing a frame. A lazy chunk that carries its
 // models as base64 (the subway's is ~2.5 MB of it) decoded in one
@@ -58,7 +59,16 @@ async function staggered(jobs,limit=3){
   return out
 }
 
-async function painting(name,bytes,map=new Texture(),share=1){
+async function painting(name,bytes,map=new Texture(),share=1,format='webp'){
+  if(format==='ktx2'){
+    // Same resolution, 1 byte/texel on the card; the sheet share
+    // resize no longer applies (compressed is already smaller).
+    if(await adoptKTX2(map,bytes,{anisotropy:4})){
+      map.name=name; map.flipY=false; map.colorSpace=NoColorSpace
+      return map
+    }
+    throw new Error('KTX2 painting failed to transcode: '+name)
+  }
   // ImageBitmap applies the UV flip at decode time. Sample the painting's
   // display RGB and straight alpha directly in the scene shaders.
   let image=await createImageBitmap(new Blob([bytes],{type:'image/webp'}),{
@@ -151,11 +161,11 @@ export async function load(progress=()=>{},low=false,targets={},sheets=null){
   // A painting whose target is null is one this city never draws: its bytes
   // are passed over, not decoded.
   const wanted=paintings.filter(([name])=>targets[name]!==null).length
-  const jobs=paintings.flatMap(([name,length])=>{
+  const jobs=paintings.flatMap(([name,length,format])=>{
     const bytes=new Uint8Array(file,offset,length)
     offset+=length
     if(targets[name]===null)return []
-    return [()=>painting(name,bytes,targets[name],sheets?.share(name)).then(map=>{
+    return [()=>painting(name,bytes,targets[name],sheets?.share(name),format).then(map=>{
       progress(.71+.15*++finished/wanted)
       return map
     })]

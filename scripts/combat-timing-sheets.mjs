@@ -17,8 +17,8 @@
 //   enemy: every windup tell >= .45 s (readable dodge), heavies
 //     slower than lights, recover is a real punish window (>= .5 s).
 import { readFileSync, writeFileSync } from 'node:fs'
-import { ATTACKS, ENEMY_ATTACKS, MOVE_NAMES, chainAt, poseEnvelope,
-  WEB_STRIKE } from '../src/expansion/combat.js'
+import { ATTACKS, CORE_ATTACKS, ENEMY_ATTACKS, MOVE_NAMES, chainAt,
+  poseEnvelope, WEB_STRIKE } from '../src/expansion/combat.js'
 
 const f = (n, d = 2) => n.toFixed(d)
 const frames = s => Math.round(s * 60)
@@ -30,7 +30,8 @@ const EVENT_HIT = {
 
 export function timingFindings() {
   const findings = []
-  for (const [name, a] of Object.entries(ATTACKS)) {
+  // Reachable core set only; legacy table entries are unreachable.
+  for (const name of CORE_ATTACKS) { const a = ATTACKS[name]
     if (!(a.hit > 0 && a.hit < a.dur))
       findings.push(`${name}: hit ${a.hit} outside duration ${a.dur}`)
     const chainWindow = a.dur - chainAt(name)
@@ -62,7 +63,7 @@ export function timingFindings() {
 
 export function timingSheet() {
   const findings = timingFindings()
-  const rows = Object.entries(ATTACKS).map(([name, a]) => {
+  const rows = CORE_ATTACKS.map(name => { const a = ATTACKS[name]
     const wind = a.hit, strike = .09, recover = a.dur - a.hit - strike
     const bar = '█'.repeat(Math.max(1, Math.round(wind * 40))) +
       '▓'.repeat(Math.max(1, Math.round(strike * 40))) +

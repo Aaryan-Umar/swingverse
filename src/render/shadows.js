@@ -276,7 +276,7 @@ export function makeShadows(ctx) {
   // smaller than a city texel. Keep 24-bit depth for foreground contacts.
   const core=makeMap(ctx,'solar_core',4096,3072,T.UnsignedShortType)
   const city=makeMap(ctx,'solar_city',4096,1536,T.UnsignedShortType)
-  const roofs=makeMap(ctx,'solar_roofs',4096,2816)
+  const roofs=makeMap(ctx,'solar_roofs',4096,2816,T.UnsignedShortType) // 16-bit like core/city: step << texel
   const actor=makeMap(ctx,'solar_actor',1024,1024)
   actor.frame(3.2,3.2,2560)
   u.solar_active={value:0}

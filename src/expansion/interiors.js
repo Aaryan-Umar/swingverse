@@ -4,10 +4,12 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {MeshoptDecoder} from 'meshoptimizer/decoder'
 import {makeFigure, poseFigure, envTexture} from './npc-figure.js'
 import {createEntryGuide} from '../hud.js'
+import {adoptKTX2,cloneAdopted,withKTX2} from '../render/ktx2.js'
 import {MAP_ENTRY_LEGEND, STREET_Y} from '../map-places.js'
 export {STREET_Y}
 import {createInspectionObjects} from './inspection.js'
 import {rigLight} from '../render/light-rig.js'
+import {releaseStatic} from '../render/release.js'
 
 // Five explorable landmark interiors, replacing the ten generic
 // rooftop buildings: Grand Central Terminal's main concourse, the
@@ -277,24 +279,38 @@ function archGeo(w, h) {
 // each WebP as its own asset; in node/tests there is no document and
 // materials fall back to their flat tint.
 const PBR = {
-  marble: {color: new URL('../../art/textures/polyhaven-marble-tiles/color.webp', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-marble-tiles/normal.webp', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-marble-tiles/roughness.webp', import.meta.url).href},
-  terrazzo: {color: new URL('../../art/textures/polyhaven-terrazzo-tiles/color.webp', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-terrazzo-tiles/normal.webp', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-terrazzo-tiles/roughness.webp', import.meta.url).href},
-  woodFloor: {color: new URL('../../art/textures/polyhaven-wooden-floor-02/color.webp', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-wooden-floor-02/normal.webp', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-wooden-floor-02/roughness.webp', import.meta.url).href},
-  concrete: {color: new URL('../../art/textures/polyhaven-concrete-wall-008/color.webp', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-concrete-wall-008/normal.webp', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-concrete-wall-008/roughness.webp', import.meta.url).href},
-  paving: {color: new URL('../../art/textures/ambientcg-pavingstones036/color.webp', import.meta.url).href, normal: new URL('../../art/textures/ambientcg-pavingstones036/normal.webp', import.meta.url).href, roughness: new URL('../../art/textures/ambientcg-pavingstones036/roughness.webp', import.meta.url).href},
-  diamondTile: {color: new URL('../../art/textures/polyhaven-interior-tiles/color.webp', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-interior-tiles/normal.webp', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-interior-tiles/roughness.webp', import.meta.url).href},
-  carpet: {color: new URL('../../art/textures/ambientcg-carpet016/color.webp', import.meta.url).href, normal: new URL('../../art/textures/ambientcg-carpet016/normal.webp', import.meta.url).href, roughness: new URL('../../art/textures/ambientcg-carpet016/roughness.webp', import.meta.url).href},
+  marble: {color: new URL('../../art/textures/polyhaven-marble-tiles/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-marble-tiles/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-marble-tiles/roughness.ktx2', import.meta.url).href},
+  terrazzo: {color: new URL('../../art/textures/polyhaven-terrazzo-tiles/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-terrazzo-tiles/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-terrazzo-tiles/roughness.ktx2', import.meta.url).href},
+  woodFloor: {color: new URL('../../art/textures/polyhaven-wooden-floor-02/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-wooden-floor-02/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-wooden-floor-02/roughness.ktx2', import.meta.url).href},
+  concrete: {color: new URL('../../art/textures/polyhaven-concrete-wall-008/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-concrete-wall-008/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-concrete-wall-008/roughness.ktx2', import.meta.url).href},
+  paving: {color: new URL('../../art/textures/ambientcg-pavingstones036/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/ambientcg-pavingstones036/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/ambientcg-pavingstones036/roughness.ktx2', import.meta.url).href},
+  diamondTile: {color: new URL('../../art/textures/polyhaven-interior-tiles/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-interior-tiles/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-interior-tiles/roughness.ktx2', import.meta.url).href},
+  carpet: {color: new URL('../../art/textures/ambientcg-carpet016/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/ambientcg-carpet016/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/ambientcg-carpet016/roughness.ktx2', import.meta.url).href},
 }
 const pbrCache = new Map()
+// Roots whose PBR images drop their CPU copy once uploaded; the image
+// arrives after the rooms are registered, so loading re-registers them
+// (render/release.js, idempotent).
+let releaseRoots = []
 function pbrTex(set, map, rx, ry) {
   if (typeof document === 'undefined') return null
-  const key = `${set}/${map}/${rx}/${ry}`
-  if (!pbrCache.has(key)) {
-    const tex = new T.TextureLoader().load(PBR[set][map])
+  const baseKey = `${set}/${map}`, key = `${baseKey}/${rx}/${ry}`
+  if (!pbrCache.has(baseKey)) {
+    const tex = new T.Texture()
+    adoptKTX2(tex,PBR[set][map],{srgb:map==='color',repeat:true,anisotropy:8})
+      .then(ok=>{ if(!ok)new T.TextureLoader().load(
+        PBR[set][map].replace(/\.ktx2$/,'.webp'),t=>{tex.image=t.image;tex.needsUpdate=true})
+        for (const root of releaseRoots) releaseStatic(root, {geometry:false}) })
     tex.wrapS = tex.wrapT = T.RepeatWrapping
-    tex.repeat.set(rx, ry)
     tex.anisotropy = 8
     if (map === 'color') tex.colorSpace = T.SRGBColorSpace
+    pbrCache.set(baseKey, tex)
+  }
+  if (!pbrCache.has(key)) {
+    // Clone shares the source, so three uploads one GPU texture for
+    // every repeat instead of one copy per repeat.
+    const tex = cloneAdopted(pbrCache.get(baseKey))
+    tex.repeat.set(rx, ry); tex.needsUpdate = true
     pbrCache.set(key, tex)
   }
   return pbrCache.get(key)
@@ -308,17 +324,18 @@ function pbrMaterial(set, rx, ry, {tint = 0xffffff, rough = 1, metal = 0,
 const texCache = new Map()
 function canvasTex(key, w, h, draw, rx = 1, ry = 1) {
   if (typeof document === 'undefined') return null
-  if (!texCache.has(key)) {
+  const baseKey = key.replace(/\/\d+\/\d+$/, '')
+  if (!texCache.has(baseKey)) {
     const canvas = document.createElement('canvas')
     canvas.width = w; canvas.height = h
     draw(canvas.getContext('2d'), w, h)
     const tex = new T.CanvasTexture(canvas)
     tex.wrapS = tex.wrapT = T.RepeatWrapping
-    tex.repeat.set(rx, ry)
     tex.anisotropy = 8
     tex.colorSpace = T.SRGBColorSpace
-    texCache.set(key, tex)
+    texCache.set(baseKey, tex)
   }
+  if (!texCache.has(key)) { const tex = texCache.get(baseKey).clone(); tex.repeat.set(rx, ry); tex.needsUpdate = true; texCache.set(key, tex) }
   return texCache.get(key)
 }
 const rng = seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647
@@ -1637,6 +1654,9 @@ export async function createInteriors(ctx, {motor, respawn, settings = null,
     })
     mergeStatic(room.group, new Set(npcs.map(n => n.group).concat(sliceGroup)))
     ctx.freezeStatic?.(room.group)
+    // Merged geometry and canvas atlases drop their CPU copies on
+    // upload; PBR images register when they land (pbrTex).
+    releaseStatic(room.group)
     // Visible from the sidewalk: drawn whenever the player is within
     // room LOD of the door, culled only when far away.
     room.group.visible = false
@@ -1646,6 +1666,7 @@ export async function createInteriors(ctx, {motor, respawn, settings = null,
       : room.world(0, spec.D / 2 + .6)
     const porch = buildPorch(spec, site, threshold, nextId)
     ctx.freezeStatic?.(porch.group)
+    releaseStatic(porch.group)
     ctx.scene.add(porch.group)
     const cell = {cx: room.cx, cz: room.cz, floorY: doorY,
       W: spec.W, D: spec.D, H: spec.H, yaw: room.yaw}
@@ -1678,6 +1699,7 @@ export async function createInteriors(ctx, {motor, respawn, settings = null,
     await tick('interior:' + spec.name)
   }
 
+  releaseRoots = buildings.flatMap(b => [b.group, b.porch])
   // ---- Sourced slices (lazy) -------------------------------------
   // One chunk for all five rooms; loaded when the player first
   // nears a street door (visible through the glass), never at boot.
@@ -1688,11 +1710,9 @@ export async function createInteriors(ctx, {motor, respawn, settings = null,
     if (slicePromise) return slicePromise
     sliceState = 'loading'
     slicePromise = import('./interior-assets.js').then(async mod => {
-      const bin = atob(mod.INTERIOR_ASSETS_GLB)
-      const bytes = new Uint8Array(bin.length)
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-      const scene = (await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
-        .parseAsync(bytes.buffer, '')).scene
+      const bytes = await (await fetch(mod.INTERIOR_ASSETS_GLB)).arrayBuffer()
+      const scene = (await withKTX2(new GLTFLoader().setMeshoptDecoder(MeshoptDecoder))
+        .parseAsync(bytes, '')).scene
       scene.updateMatrixWorld(true)
       const inv = new T.Matrix4().copy(scene.matrixWorld).invert()
       // Templates per slice: three sanitises node names (dots are
@@ -1772,6 +1792,9 @@ export async function createInteriors(ctx, {motor, respawn, settings = null,
           b.sliceGroup.add(holder); ctx.freezeStatic?.(holder)
         }
       }
+      // Slice geometry/bitmaps drop their CPU copies on first draw;
+      // revisiting reuses the GPU buffers.
+      for (const b of buildings) releaseStatic(b.sliceGroup)
       Object.assign(sliceStats, mod.INTERIOR_ASSET_STATS)
       sliceState = 'ready'
     }).catch(err => {

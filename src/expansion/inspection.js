@@ -27,13 +27,15 @@ export function inspectionTransition(state,{near=false,firstPerson=false,gripDow
   }
   return null
 }
-export function inspectionPrompt(state,{near=false,firstPerson=false}={}) {
+export function inspectionPrompt(state,{near=false,firstPerson=false,device='keyboard'}={}) {
+  const grip=device==='gamepad'?'RT':device==='touch'?'Swing button':'E'
+  const view=device==='gamepad'?'tap View':device==='touch'?'Pause → View':'V'
   if (state.held)
-    return 'Examining frost crystal — press E / grip again to put it back'
+    return `Examining frost crystal — press ${grip} again to put it back`
   if (near && firstPerson)
-    return 'Frost crystal — press E / grip to pick up and examine'
+    return `Frost crystal — press ${grip} to pick up and examine`
   if (near)
-    return 'Frost crystal — switch to first person (V) to examine it'
+    return `Frost crystal — switch to first person (${view}) to examine it`
   return null
 }
 
@@ -116,7 +118,7 @@ export function createInspectionObjects(ctx, spots, settings=null) {
       heldItem.rotation.y += dt*1.15
       heldItem.rotation.x = Math.sin(t*.8)*.18
     }
-    const next = inspectionPrompt(state,{near,firstPerson})
+    const next = inspectionPrompt(state,{near,firstPerson,device:input.device})
     if (next !== prompt) {
       prompt = next
       if (hud) {

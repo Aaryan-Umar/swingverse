@@ -107,49 +107,19 @@ test('the near plane stays close; the body clip hides the shell',()=>{
     assert(Math.abs(fpNear(pitch+.05,1)-fpNear(pitch,1))<.02)
 })
 
-test('first person draws forearms, hands, pelvis, legs and feet only',()=>{
-  // Paint kinds: FACE 6, HAND 7, DENIM 8, JACKET 9, HOOD 10,
-  // SUIT 13, MASK 15, GLOVE 20, SUITLEG 22, SHELLTORSO 35,
-  // SHELLARM 36, SHELLLEG 37, SHELLGLOVE 38, SHELLBOOT 39, SHELLMASK 40.
-  const at=(kind,x,y,d)=>fpBodyVisible(kind,{x,y,z:0},d)
-  // Head, mask, chest, shoulder, upper arm: never.
-  assert.equal(at(6,0,1600),false);assert.equal(at(15,0,1600),false)
-  assert.equal(at(40,0,1600),false);assert.equal(at(13,0,1350),false)
-  assert.equal(at(35,0,1350),false);assert.equal(at(9,180,1440),false)
-  assert.equal(at(36,260,1330),false,'upper arm')
-  assert.equal(at(10,0,1500),false,'hood')
-  // Forearm, hand, glove: the web hand while swinging, wall hands.
-  assert.equal(at(36,470,1080),true,'forearm')
-  assert.equal(at(9,-470,1080),true,'jacket forearm')
-  assert.equal(at(7,540,990),true);assert.equal(at(20,540,990),true)
-  assert.equal(at(38,-540,990),true)
-  // Pelvis, legs, feet: looking down shows a body, not a shell.
-  assert.equal(at(13,0,950),true,'pelvis')
-  assert.equal(at(8,90,600),true);assert.equal(at(22,-90,600),true)
-  assert.equal(at(37,90,600),true);assert.equal(at(39,90,60),true)
-  assert.equal(at(12,90,60),true,'shoe')
-  // Distance guard: a thigh swung past the face mid-flip goes;
-  // a hand stays until it is almost on the eye.
-  assert.equal(at(22,90,600,.2),false)
-  assert.equal(at(20,540,990,.2),true)
-  assert.equal(at(20,540,990,.05),false)
-  // Momentum guard: at swing speed thighs/pelvis/forearms driven
-  // into the eye drop whole; the web hand and distant feet stay.
-  const atm=(kind,x,y,d)=>fpBodyVisible(kind,{x,y,z:0},d,1)
-  assert.equal(atm(22,90,600,.5),false,'thigh at half a metre, swinging')
-  assert.equal(atm(13,0,950,1.2),false,'pelvis gone at full momentum')
-  assert.equal(atm(36,470,1080,.25),false,'forearm driven into the eye')
-  assert.equal(atm(38,540,990,.2),true,'web hand stays')
-  assert.equal(atm(39,90,60,1.4),true,'feet below stay')
-  // Eye-plane-crossing triangles (wing-like sheets looking down a
-  // wall-crawl): view depth inside the guard, or a rest span of many
-  // millimetres per pixel from blown-up interpolation, drops them
-  // even when the Euclidean distance looks safe.
-  assert.equal(fpBodyVisible(22,{x:90,y:600,z:0},1.2,0,.1),false,'behind the guard plane')
-  assert.equal(fpBodyVisible(36,{x:470,y:1080,z:0},.8,0,.05),false,'forearm through the eye')
-  assert.equal(fpBodyVisible(22,{x:90,y:600,z:0},1.2,0,1.1,40),false,'singular interpolation span')
-  assert.equal(fpBodyVisible(22,{x:90,y:600,z:0},1.2,0,1.1,1),true,'ordinary leg surface stays')
-  assert.equal(fpBodyVisible(38,{x:540,y:990,z:0},.5,0,.45,.5),true,'web hand stays')
+test('first person never draws the real body; viewmodel targets are clamped',async()=>{
+  for(const kind of [6,7,8,9,13,15,20,22,35,36,37,38,39,40,41,42,43,44])
+    assert.equal(fpBodyVisible(kind,{x:470,y:1080,z:0},2),false,'kind '+kind)
+  const {viewmodelPose}=await import('../src/player/viewmodel.js')
+  for(const sample of [{mode:'ground',planar:12},{mode:'swing',hand:1},{mode:'swing',hand:-1},
+    {mode:'air'},{mode:'swim'},{wall:true},{combat:true},{mode:'ground',pitch:1.4,grounded:true}]){
+    const pose=viewmodelPose({time:1.3,...sample})
+    for(const a of [pose.L,pose.R]){
+      assert(Math.abs(a.x)<=.45&&a.y>=-.48&&a.y<=.38&&a.z<=-.38&&a.z>=-.78,JSON.stringify(a))
+    }
+  }
+  assert.equal(viewmodelPose({pitch:1.4,grounded:true}).feet,1)
+  assert.equal(viewmodelPose({pitch:0,grounded:true}).feet,0)
 })
 
 test('first-person settings are kept, clamped and cycled',()=>{

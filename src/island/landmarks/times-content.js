@@ -461,7 +461,7 @@ const theSheet = ctx => sheet ??= sheetLook(ctx)
 // The material every screen of the square wears: the painted sheet and
 // its play (times-screens.js), then the reels over it.
 export function screenLook(ctx) {
-  painted ??= paintAtlas(ctx.low ? .5 : 1)
+  if (!painted || painted.width < 2) painted = paintAtlas(ctx.low ? .5 : 1) // release may shrink it to 1x1
   const atlas = new CanvasTexture(painted)
   atlas.minFilter = LinearMipmapLinearFilter
   atlas.anisotropy = ctx.low ? 2 : 8

@@ -3,6 +3,7 @@ import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
 import {densityScale} from './settings.js'
 import {suitTextures} from '../player/suit-material.js'
 import {poseFigure,envTexture} from './npc-figure.js'
+import {releaseGeometry,releaseTexture} from '../render/release.js'
 export {envTexture}
 
 // Street props layered over the native cities: bus stops with waiting
@@ -102,6 +103,7 @@ function grain() {
     tex.wrapS = tex.wrapT = T.RepeatWrapping
     tex.repeat.set(3,3)
     tex.anisotropy = 4
+    releaseTexture(tex)
     return tex
   }
   const at = (x,y) => height[((y%n+n)%n)*n+((x%n+n)%n)]
@@ -146,6 +148,7 @@ export function contactShadow(w,d,opacity=.34) {
     }
     blobTex = new T.DataTexture(data,n,n)
     blobTex.needsUpdate = true
+    releaseTexture(blobTex)
   }
   const m = new T.Mesh(unitPlane,new T.MeshBasicMaterial({
     map:blobTex,color:0x000000,transparent:true,opacity,
@@ -169,6 +172,7 @@ export function glowTexture() {
     }
     glowTex = new T.DataTexture(data,n,n)
     glowTex.needsUpdate = true
+    releaseTexture(glowTex)
   }
   return glowTex
 }
@@ -183,6 +187,7 @@ export function canvasTexture(w,h,draw) {
   const tex = new T.CanvasTexture(canvas)
   tex.anisotropy = 4
   tex.colorSpace = T.SRGBColorSpace
+  releaseTexture(tex)
   return tex
 }
 export function decalPlane(w,h,tex,opacity=1) {
@@ -738,21 +743,27 @@ export function loadNycProps() {
       const q = dec(d.pos,Int16Array)
       const pos = new Float32Array(q.length)
       q.forEach((v,i) => pos[i] = v*d.scale)
+      // Normals/colours stay quantized (normalized byte attributes,
+      // as the city's batches use): expanding them to Float32 held
+      // 24 bytes a vertex on CPU and card where 6 carry the same
+      // values. The colour lift is baked into the byte (within half
+      // a step of the float it replaces).
       const n8 = dec(d.nor,Int8Array)
-      const nor = new Float32Array(n8.length)
-      n8.forEach((v,i) => nor[i] = v/127)
       const c8 = dec(d.col,Uint8Array)
-      const col = new Float32Array(c8.length)
       // Vertex colours are linear-space in the GLB; lift slightly so
       // the props sit with the city's brighter grade.
-      c8.forEach((v,i) => col[i] = Math.min(1,(v/255)**.82*1.12))
+      c8.forEach((v,i) => c8[i] =
+        Math.round(Math.min(1,(v/255)**.82*1.12)*255))
       const geo = new T.BufferGeometry()
       geo.setAttribute('position',new T.BufferAttribute(pos,3))
-      geo.setAttribute('normal',new T.BufferAttribute(nor,3))
-      geo.setAttribute('color',new T.BufferAttribute(col,3))
+      geo.setAttribute('normal',new T.BufferAttribute(n8,3,true))
+      geo.setAttribute('color',new T.BufferAttribute(c8,3,true))
       geo.setIndex(new T.BufferAttribute(
         dec(d.idx,d.idx32?Uint32Array:Uint16Array),1))
       geo.computeBoundingSphere()
+      // Pooled meshes share this geometry; its arrays drop at the
+      // first upload and revisits reuse the GPU buffers.
+      releaseGeometry(geo)
       nycGeos[name] = {geo,size:d.size}
     }
     return nycGeos

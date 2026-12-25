@@ -1,4 +1,6 @@
 import * as T from 'three'
+import {releaseTexture} from '../render/release.js'
+import {loadKTX2} from '../render/ktx2.js'
 
 // Lazy loader for the baked Far From Home texture set (ffh-data.js, baked
 // by scripts/suit-bake/ffh.py). Nothing downloads until the suit is first
@@ -42,6 +44,9 @@ function decode(base64, srgb) {
       tex.wrapS = tex.wrapT = T.ClampToEdgeWrapping
       tex.anisotropy = 4
       tex.needsUpdate = true
+      // The decoded picture drops once uploaded; a cached set
+      // re-applies from the card, an evicted set loads afresh.
+      releaseTexture(tex)
       resolve(tex)
     }
     img.onerror = reject
@@ -49,7 +54,12 @@ function decode(base64, srgb) {
   })
 }
 
-function decodeUrl(url, srgb) {
+async function decodeUrl(url, srgb) {
+  // KTX2 UASTC first (1 byte/texel on the card); WebP fallback where
+  // no compressed format is supported or the file is missing.
+  const ktx = await loadKTX2(url.replace(/\.webp$/, '.ktx2'),
+    {srgb, anisotropy: 4}).catch(() => null)
+  if (ktx) { ktx.wrapS = ktx.wrapT = T.ClampToEdgeWrapping; return ktx }
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.onload = () => {
@@ -58,6 +68,9 @@ function decodeUrl(url, srgb) {
       tex.wrapS = tex.wrapT = T.ClampToEdgeWrapping
       tex.anisotropy = 4
       tex.needsUpdate = true
+      // The decoded picture drops once uploaded; a cached set
+      // re-applies from the card, an evicted set loads afresh.
+      releaseTexture(tex)
       resolve(tex)
     }
     img.onerror = reject

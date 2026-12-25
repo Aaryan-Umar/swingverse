@@ -106,10 +106,11 @@ The pill at the top right names the course raced now: the city's name on the cit
 
 ## Build it yourself
 
-You need Node 24, npm, FFmpeg with `libmp3lame`, and a browser with hardware-accelerated WebGL 2. To build the character you also need Blender 5.2 and ImageMagick.
+You need Node 24, npm, FFmpeg with `libmp3lame`, and a browser with hardware-accelerated WebGL 2. To build the character you also need Blender 5.2 and ImageMagick. A clone contains everything except the character model (licence, below); [`docs/cloning.md`](docs/cloning.md) is the short version.
 
 ```sh
 npm ci
+npm run setup   # checks prerequisites and names anything missing
 ```
 
 ### 1. Get the character model

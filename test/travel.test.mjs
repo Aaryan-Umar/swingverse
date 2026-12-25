@@ -37,7 +37,7 @@ test('the map says when going ends the run',()=>{
   assert.equal(howWords(true,false,'keyboard'),'Click a spot to go there · drag · scroll to zoom')
   assert.equal(howWords(true,true,'keyboard'),'Click a spot to end the run and go there · drag · scroll to zoom')
   assert.equal(howWords(true,true,'touch'),'Tap a spot to end the run and go there · drag · pinch to zoom')
-  assert.equal(howWords(true,true,'gamepad'),'B to close')
+  assert.match(howWords(true,true,'gamepad'),/Left stick pan.*A pick\/go.*B\/Y close/)
   assert.equal(howWords(false,false,'keyboard'),'View only')
 })
 
@@ -225,9 +225,9 @@ test('Y on a gamepad opens and closes the map, in play and paused; B still close
     const p=pad(paused)
     try {
       p.press(3)
-      assert.deepEqual(p.invoked,['map'])
+      assert.deepEqual(p.invoked,['introSkip','map'])
       p.press(1)
-      assert.deepEqual(p.invoked,paused ? ['map','togglePause'] : ['map'])
+      assert.deepEqual(p.invoked,paused ? ['introSkip','map','introSkip','togglePause'] : ['introSkip','map','introSkip'])
     } finally { p.restore() }
   }
 })
