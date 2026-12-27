@@ -50,7 +50,8 @@ test('a glide into a wall stands at its foot and does not climb it',()=>{
   assert(motor.position.z>-1.7&&Math.abs(motor.position.y)<.02,motor.position.toArray().join())
 })
 
-// The dance is found, not taught: G dances at once, and nothing lists it.
+// G dances at once; the Controls page lists it for every device
+// (guide.test.mjs), the cue strips and README do not.
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
 
 // A player's dance as the figure has it (player/index.js), on a rig that is
@@ -64,10 +65,10 @@ function shelf(saved){
   const items=new Map(saved?[['swing-dance',saved]]:[])
   return {items,getItem:k=>items.get(k)??null,setItem:(k,v)=>items.set(k,String(v))}
 }
-function setup(saved){
+function setup(saved,hint){
   const actor=player(),store=shelf(saved),notes=[],taken=[]
   const say=text=>{notes.push(text);return ()=>taken.push(text)}
-  return {actor,store,notes,taken,moves:dancer({actor:()=>actor,say,storage:()=>store})}
+  return {actor,store,notes,taken,moves:dancer({actor:()=>actor,say,storage:()=>store,hint})}
 }
 
 test('G dances at once, the first dance before any is chosen, and G again stops',()=>{
@@ -163,7 +164,7 @@ test('the dance wheel is gone',()=>{
     assert(!/wheel/i.test(read(path)),path)
 })
 
-test('no list of the controls mentions the dance',()=>{
+test('the cue strips, menu card and README do not mention the dance',()=>{
   // The strips over the play, for keys and for a gamepad, and the menu's own.
   const overlay=read('src/game/input/overlay.js')
   const strips=overlay.slice(overlay.indexOf('<div class="cue">'),overlay.indexOf('<div class="pad">'))
@@ -178,10 +179,31 @@ test('no list of the controls mentions the dance',()=>{
   assert(!/dance|^\| G /im.test(keys))
 })
 
-test('a touch screen shows no Dance button',()=>{
+test('a touch screen dances and emotes from its own buttons',()=>{
+  // Touch was the one device with no way to emote or dance at all:
+  // no button, and no Controls row to find one by.
   const overlay=read('src/game/input/overlay.js')
-  const pad=overlay.slice(overlay.indexOf('<div class="pad">'),overlay.indexOf('<dialog'))
-  assert(pad.includes('data-do="togglePause"'))
-  assert(!/dance|emote/i.test(pad))
-  assert(!/data-do="dance"|aria-label="Dance"/.test(overlay))
+  const pad=overlay.slice(overlay.indexOf('<div class="pad">'),overlay.indexOf('<div class="corner"'))
+  assert.match(pad,/touch\('emote','[^']+','Emote'\)/)
+  assert.match(pad,/touch\('dance','Dance on or off','Dance'\)/)
+  // The buttons are held roles controls.js reads on the press: Dance
+  // toggles as G does, Emote cycles the four and, while a dance
+  // plays, switches it as Right does.
+  const controls=read('src/game/controls.js')
+  assert.match(controls,/emote:emoteButton, dance:danceButton/)
+  assert.match(controls,/if \(config\.dancing\) invoke\('nextDance'\)/)
+  assert.match(controls,/emoteQueued = emoteCycle\[emoteNext\+\+ % emoteCycle\.length\]/)
+  assert.match(controls,/const emoteCycle = \['wave','point','selfie','thumbs'\]/)
+  assert.match(controls,/if \(danceButton\.tick\(\) && !danceWas\) invoke\('dance'\)/)
+  // Their slots in the cluster, and marks to read them by.
+  const css=read('src/game/input/controls.css')
+  assert.match(css,/\[data-hold="emote"\] \{right:calc\(var\(--bx\) \+ 162px/)
+  assert.match(css,/\[data-hold="dance"\] \{right:calc\(var\(--bx\) \+ 162px/)
+  const ink=read('src/game/input/ink.js')
+  assert.match(ink,/emote: '</); assert.match(ink,/dance: '</)
+  // The note names the touch switch, not the arrow keys.
+  const {notes,moves}=setup(null,()=>'Emote button for the next dance')
+  moves.toggle()
+  assert.deepEqual(notes,[`${DANCES[0].label} · Emote button for the next dance`])
+  assert.match(read('src/main.js'),/ui\.device==='touch'\?'Emote button for the next dance'/)
 })

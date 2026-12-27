@@ -27,17 +27,26 @@ const nearest = (c,p) => alive(c).sort((a,b)=>
 
 // Bot (core set): close on the nearest enemy, 3-hit combo, web
 // shield/gunner, launcher shields/brutes, dodge tells into counter,
-// finisher at full focus, heal when hurt.
+// finisher at full focus, heal when hurt. In a defend crime it
+// prioritises the witness hunters, as a player who read the
+// briefing would; witnessHp tracks the objective so a witness-down
+// fail never counts as cleared.
 function botFight(crimeKey,maxSeconds=240) {
   const sim = makeSim(), {motor,combat:c} = sim
   c.spawnNow({x:0,y:Y,z:14},crimeKey)
   let attackAt=0, webAt=2, dodgeAt=0, maxMeleeWindups=0, wavesSeen=1, t=0
-  let launchAt=4
+  let launchAt=4, witnessHp=c.encounter?.witness?.hp ?? null
   for (; t<maxSeconds && c.encounter; t+=1/60) {
-    const p=motor.position, target=nearest(c,p)
+    const p=motor.position
+    if (c.encounter?.witness) witnessHp=c.encounter.witness.hp
+    const hunters=alive(c).filter(e=>e.huntsWitness)
+      .sort((a,b)=>Math.hypot(a.x-p.x,a.z-p.z)-
+        Math.hypot(b.x-p.x,b.z-p.z))
+    const target=hunters[0] ?? nearest(c,p)
     wavesSeen=Math.max(wavesSeen,(c.encounter?.wave??0)+1)
     maxMeleeWindups=Math.max(maxMeleeWindups,c.enemies.filter(e=>
-      e.hp>0&&e.kind!=='gunner'&&(e.state==='windup'||e.state==='charge')).length)
+      e.hp>0&&e.kind!=='gunner'&&e.windupTarget!=='witness'&&
+      (e.state==='windup'||e.state==='charge')).length)
     const input={}
     if (target) {
       const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz)
@@ -71,7 +80,9 @@ function botFight(crimeKey,maxSeconds=240) {
     c.step(1/60,p,true)
     if (sim.hp<=0) break
   }
-  return {crime:crimeKey,cleared:!c.encounter&&sim.hp>0,seconds:+t.toFixed(1),
+  return {crime:crimeKey,
+    cleared:!c.encounter&&sim.hp>0&&(witnessHp===null||witnessHp>0),
+    witnessHp,seconds:+t.toFixed(1),
     hp:Math.round(sim.hp),hurt:Math.round(sim.hurtTotal),kills:c.kills,
     waves:wavesSeen,maxMeleeWindups,focus:Math.round(c.focus),
     style:c.encounterStyle,styleBest:c.styleBest,...c.stats}
@@ -239,6 +250,8 @@ if (balanceAt>=0) {
     console.log(JSON.stringify({crime:key,runs,
       cleared:rs.filter(r=>r.cleared).length+'/'+runs,
       seconds:avg(r=>r.seconds),hurt:avg(r=>r.hurt),hp:avg(r=>r.hp),
+      ...(rs[0].witnessHp!==null
+        ? {witnessHp:avg(r=>r.witnessHp)} : {}),
       focus:avg(r=>r.focus),style:Math.round(avg(r=>r.style)),
       webShots:avg(r=>r.webShots),perfectDodges:avg(r=>r.perfectDodges),
       finishers:avg(r=>r.finishers),heals:avg(r=>r.heals)}))

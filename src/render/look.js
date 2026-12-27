@@ -30,13 +30,20 @@ const PEAK=.8
 // comic amount to the finish pass, whose impressionInk blue/red clone
 // (gesture.frag) must be gated on it: extra.x is flourish, extra.z is real.
 // press.z is the doubled-plate ghost gain; it is exactly 0 in Real.
-export function styleGains(gain,paint,real,fovPitch=0){
+export function styleGains(gain,paint,real,fovPitch=0,dayAmt=0){
   const comic=1-real
+  // Comic daytime: the print was tuned for the sunset painting. At
+  // noon the full halftone/hatch over bright walls, misregistered
+  // plates and the ember shadow-rim read as noise, not print, so
+  // those four ease off as the sun climbs (dayAmt = comicDay ramp,
+  // 0 at sunset/night, 1 by mid-morning). Ink contour, flourishes,
+  // rooms, glass and glow keep full strength: they are the identity.
+  const print=1-.45*dayAmt, register=1-.4*dayAmt
   return {
-    tone:[gain.screen*paint*comic,gain.hatch*paint*comic,fovPitch,gain.rooms*paint],
-    grade:[gain.group*paint*comic,gain.rim*paint*comic,gain.glass*paint,gain.layers*paint*comic],
-    press:[gain.ink*comic,gain.plates*comic,gain.ghost*comic,gain.glow*(1-.68*real)],
-    extra:[gain.flourish*paint*comic,comic,real,0]
+    tone:[gain.screen*paint*comic*print,gain.hatch*paint*comic*print,fovPitch,gain.rooms*paint],
+    grade:[gain.group*paint*comic,gain.rim*paint*comic*(1-.5*dayAmt),gain.glass*paint,gain.layers*paint*comic],
+    press:[gain.ink*comic,gain.plates*comic*register,gain.ghost*comic*(1-.3*dayAmt),gain.glow*(1-.68*real)],
+    extra:[gain.flourish*paint*comic,comic,real,(gain.pc??0)*real]
   }
 }
 
@@ -57,11 +64,16 @@ export function look(ctx){
   const point=new Vector3()
   let level=2,hold=0,armed=false,holding=false,was='ground',fall=0,sweep=0,auto=true
 
-  let chosen=2,ceiling=2
-  function quality(n){
+  let chosen=2,ceiling=2,pcWanted=false
+  function quality(n,pc=false){
     chosen=clamp(Math.round(n),0,levels.length-1)
     level=Math.min(chosen,ceiling)
     Object.assign(gain,levels[level])
+    // PC-game grade (Nathan 2026-12-26): only the full quality
+    // level in Real style gets reflective glass, aerial depth
+    // and the filmic grade boost (extra.w); lower levels and
+    // Comic are unchanged, governor still sheds it first.
+    pcWanted=pc;gain.pc=pc&&level>=2?1:0
     return level
   }
   // The frame clock shrinks the picture when a machine falls behind.
@@ -72,7 +84,7 @@ export function look(ctx){
     const next=scale<.7?0:scale<.8?Math.min(ceiling,1):scale<.88?1:scale<.96?Math.max(ceiling,1):2
     if(next===ceiling)return
     ceiling=next
-    quality(chosen)
+    quality(chosen,pcWanted)
   }
   function place(mark){
     point.copy(mark.at).project(camera)
@@ -150,7 +162,10 @@ export function look(ctx){
     if(dt>0)watch(dt)
     const fov=2*Math.tan(camera.fov*Math.PI/360)
     const real=u.real?.value??0
-    const gains=styleGains(gain,paint,real,fov*pitch)
+    // Same comicDay elevation ramp as sky.js/wash.frag (u.day.x is
+    // sun elevation); 0 at sunset so the evening print is untouched.
+    const dayAmt=smoothstep(u.day?.value.x??0,.06,.50)
+    const gains=styleGains(gain,paint,real,fov*pitch,dayAmt)
     tone.value.set(...gains.tone)
     grade.value.set(...gains.grade)
     press.value.set(...gains.press)

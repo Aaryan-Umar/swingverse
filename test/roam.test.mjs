@@ -64,6 +64,34 @@ test('roam: after a finish and free roam, nothing of the course is left until a 
   assert.deepEqual(c.news().map(n=>n.type),['start','pass'])
 })
 
+// A run called off for straying fades into the same free roam as a finish:
+// `roaming` set, so the HUD guides to a picked map waypoint as the corner
+// map draws it, and the course stays off until a restart.
+test('roam: a run called off fades into free roam, waypoint guidance included',()=>{
+  const c=course(),{routes,motor}=c
+  c.at(start.x,start.y,start.z)
+  c.at(start.x+start.r+4,start.y-10,start.z)
+  assert.equal(routes.state,'run')
+  // Far past the first checkpoint for longer than the stray time.
+  motor.position.set(2000,100,2000)
+  routes.step(10,4,motor,{})
+  assert.equal(routes.state,'left')
+  assert.equal(routes.roaming,false)
+  // The fade over, it is free roam, not a bare idle.
+  routes.step(13,tick,motor,{})
+  assert.deepEqual([routes.state,routes.mark,routes.target,routes.roaming],['idle',0,null,true])
+  assert.deepEqual(c.news().map(n=>n.type),['start','left'])
+  // Back on the summit roof: still off, as after a finish.
+  motor.position.set(start.x,start.y,start.z)
+  routes.step(14,tick,motor,{})
+  routes.step(15,tick,motor,{})
+  assert.deepEqual([routes.state,routes.roaming],['idle',true])
+  // A restart arms it again.
+  routes.reset()
+  routes.step(16,tick,motor,{})
+  assert.deepEqual([routes.state,routes.roaming],['ready',false])
+})
+
 test('roam: facing the course turns nothing when there is no course',()=>{
   const c=course()
   finish(c)

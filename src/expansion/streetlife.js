@@ -89,9 +89,19 @@ export function corridorVerdict(samples) {
 // above the street. Pure so the triggers are unit-testable. Ordered by
 // urgency: get out of the way, stop for someone right in front, flinch
 // at a landing, then the social reactions (gather/cheer/wave/photo/look).
-export function pedReaction({dist,playerHeight,mode,landed=false,personality=0}) {
+export function pedReaction({dist,playerHeight,mode,landed=false,personality=0,
+    playerSpeed=0}) {
   if (dist < 5.5 && playerHeight < 4 &&
       (landed || mode === 'land' || mode === 'air'))
+    return 'dodge'
+  // A low, fast pass is a dodge too, not a photo opportunity: swinging
+  // or falling through head height, or sprinting straight through a
+  // crowd on foot. Slow overhead swings still get waved at below.
+  if (playerHeight < 4.5 && playerSpeed > 7 &&
+      (mode === 'swing' || mode === 'air') && dist < 7)
+    return 'dodge'
+  if (mode === 'ground' && playerSpeed > 6 && dist < 5 &&
+      playerHeight < 3)
     return 'dodge'
   if (dist < 3.4 && playerHeight < 3 && (mode === 'ground' || mode === 'land'))
     return 'stop' // player right in front: stop and step back
@@ -132,6 +142,34 @@ export function heliReaction({dist,personality=0}) {
   if (dist < 42) return 'flee'
   if (dist < 90) return personality > .45 ? 'photo' : 'look'
   return 'walk'
+}
+
+// What a pedestrian does about a fight nearby (ctx.combatDanger).
+// Close in, everyone runs. In the outer ring the bold back away slowly
+// still facing it (watching, phone probably out) while everyone else
+// runs — a whole pavement sprinting in lockstep reads as scripted.
+export function combatReaction({dist,personality=0}) {
+  if (dist < 13) return 'flee'
+  if (dist < 26) return personality > .62 ? 'back' : 'flee'
+  return 'walk'
+}
+
+// Which way to dodge a fast player: sidestep across their line of
+// travel, to whichever side the pedestrian already stands, instead of
+// running straight away along the line and staying in the path.
+// dx,dz is pedestrian-minus-player; vx,vz the player's velocity.
+// Slow player (a landing): straight away, as before. Unit vector.
+export function dodgeDirection({dx,dz,vx=0,vz=0}) {
+  const speed = Math.hypot(vx,vz), dist = Math.hypot(dx,dz)
+  if (speed < 3 || dist < .01)
+    return dist < .01 ? {x:1,z:0} : {x:dx/dist,z:dz/dist}
+  // Perpendicular to travel; flip it to the pedestrian's side.
+  let px = -vz/speed, pz = vx/speed
+  if (px*dx+pz*dz < 0) { px = -px; pz = -pz }
+  // Blend in a little away-from-player so the step also opens range.
+  const bx = px+dx/dist*.45, bz = pz+dz/dist*.45
+  const len = Math.hypot(bx,bz) || 1
+  return {x:bx/len,z:bz/len}
 }
 
 const SOLID_PROP_RADII = [['carts',1.15],['newsstands',1.25],
@@ -365,7 +403,8 @@ export function createStreetLife(ctx,{motor,settings}) {
       // conversations form at any density, not just on lucky rolls.
       talker:people.length%4 === 1 || Math.random() < .15,
       talk:null,talkCool:rand(2,10),
-      idle:0,idleCool:rand(6,26),cross:null,flee:0,dip:0,
+      idle:0,idleCool:rand(6,26),cross:null,crossCool:rand(4,30),
+      flee:0,dip:0,
       detailShown:true,lookPoint:null}
     // Group scale (height/build) is set by makeFigure.
     agent.group.visible = false
@@ -487,11 +526,13 @@ export function createStreetLife(ctx,{motor,settings}) {
         const gap = relX*n.dx+relZ*n.dz-n.len/2
         const across = relX*-n.dz+relZ*n.dx
         const react = nativeReaction({gap,across,
-          speed:s ? s.speed : n.speed,playerHeight,wid:n.wid,len:n.len})
+          speed:s ? s.speed : n.speed,playerHeight,wid:n.wid,len:n.len,
+          playerVy:ctx.streetLifeTraffic?.player?.vy||0})
         let obstacleGap = react.obstacleGap, obstacleSpeed = 0, stopGap = STOP_GAP
         // Yield at zebras here too (Sunset's own sim does the same).
         const pedGap = pedObstacle({x:rx,z:rz,dx:n.dx,dz:n.dz,
-          len:n.len,wid:n.wid},ctx.streetLifeTraffic?.crossers)
+          len:n.len,wid:n.wid,speed:s ? s.speed : n.speed},
+          ctx.streetLifeTraffic?.crossers)
         if (pedGap < obstacleGap) {
           obstacleGap = pedGap; stopGap = 2.4
         }
@@ -654,6 +695,9 @@ export function createStreetLife(ctx,{motor,settings}) {
     const counts = lifeCounts(settings,ctx.low)
     for (let spawned=0; people.length < counts.people && spawned<2; spawned++) spawnPerson(player) // cap first-frame burst; population ramps over ~1s
     const landed = action.mode === 'land' && action.age < .3 && action.impact > 6
+    // Horizontal player speed for the low/fast dodge. Capped so a
+    // teleport/respawn frame does not read as a sonic pass.
+    const playerSpeed = Math.min(60,Math.hypot(playerVel.x,playerVel.z))
 
     for (let i=0;i<people.length;i++) {
       const a = people[i]
@@ -674,7 +718,7 @@ export function createStreetLife(ctx,{motor,settings}) {
       // with a cooldown so a long swing past does not retrigger every
       // frame — earlier random gating made wave/photo unreliable.
       const reaction = pedReaction({dist,playerHeight,mode:action.mode,
-        landed,personality:a.personality})
+        landed,personality:a.personality,playerSpeed})
       a.cool = Math.max(0,a.cool-dt)
       if (reaction === 'dodge' && a.dodge <= 0) {
         a.dodge = .6; a.react = Math.max(a.react,.8); a.cool = 2
@@ -715,8 +759,29 @@ export function createStreetLife(ctx,{motor,settings}) {
       a.flee = Math.max(0,a.flee-dt); a.idle = Math.max(0,a.idle-dt)
       a.talkCool = Math.max(0,a.talkCool-dt)
       a.idleCool = Math.max(0,a.idleCool-dt)
+      a.crossCool = Math.max(0,(a.crossCool||0)-dt)
       a.lookPoint = null
-      if (heli?.present) {
+      // A fight nearby overrides everything social: conversations and
+      // crossings break up, gathering/cheering stops, and the movement
+      // branch below actually runs people away from it. (This used to
+      // be applied after movement had already been decided, so people
+      // turned and ran on the spot without going anywhere.)
+      const danger = ctx.combatDanger
+      let dangerMode = 'walk'
+      if (danger) {
+        const dangerDist = Math.hypot(p.x-danger.x,p.z-danger.z)
+        dangerMode = combatReaction({dist:dangerDist,
+          personality:a.personality})
+      }
+      if (dangerMode !== 'walk') {
+        a.flee = Math.max(a.flee,.5)
+        if (a.talk?.partner) a.talk.partner.talk = null
+        a.talk = null; a.cross = null; a.dip = 0; a.idle = 0
+        a.gather = a.cheer = a.clap = a.wave = a.photo = a.point = 0
+        a.stopFor = 0
+        a.lookPoint = {x:danger.x,z:danger.z,height:1.6}
+      }
+      if (heli?.present && dangerMode === 'walk') {
         const heliDist = Math.hypot(p.x-heli.position.x,p.z-heli.position.z)
         const hr = heliReaction({dist:heliDist,personality:a.personality})
         if (hr === 'flee') {
@@ -757,16 +822,41 @@ export function createStreetLife(ctx,{motor,settings}) {
       }
       // Idle phone check while walking an unhurried stretch.
       if (!a.talk && !a.cross && !a.free && a.idleCool <= 0 &&
-          a.look <= 0 && dist > 14) {
+          a.look <= 0 && dist > 14 && dangerMode === 'walk') {
         a.idle = rand(2.2,4.5); a.idleCool = rand(14,34)
       }
 
       let speed = a.speed, desiredYaw = laneYaw(a.lane)
       const toPlayer = Math.atan2(player.x-p.x,player.z-p.z)
       const awayYaw = Math.atan2(p.x-player.x,p.z-player.z)
-      if (a.dodge > 0) {
-        // Sidestep/jump away from the player's line, arms up.
-        a.free = {x:p.x+Math.sin(awayYaw)*3*dt,z:p.z+Math.cos(awayYaw)*3*dt}
+      if (dangerMode !== 'walk') {
+        // Run (or, for the bold outer ring, back away facing it).
+        // Probe ahead so nobody flees through a building: if the way
+        // out is blocked, slide along the wall instead. Bounded —
+        // only people inside the danger ring pay the samples.
+        let fx = p.x-danger.x, fz = p.z-danger.z
+        const fd = Math.hypot(fx,fz)
+        if (fd < .01) { fx = Math.sin(a.slot); fz = Math.cos(a.slot) }
+        else { fx /= fd; fz /= fd }
+        const clear = (ux,uz) =>
+          !sample('x',p.z+uz*1.3,p.x+ux*1.3).blocked
+        if (!clear(fx,fz)) {
+          const side = a.slot > Math.PI ? 1 : -1
+          if (clear(-fz*side,fx*side)) { const t = fx; fx = -fz*side; fz = t*side }
+          else if (clear(fz*side,-fx*side)) { const t = fx; fx = fz*side; fz = -t*side }
+          else { fx = 0; fz = 0 }
+        }
+        speed = dangerMode === 'flee' ? 3.45 : 1.25
+        if (!fx && !fz) speed = 0 // cornered: stay, facing the fight
+        a.free = {x:p.x+fx*speed*dt,z:p.z+fz*speed*dt}
+        desiredYaw = dangerMode === 'flee'
+          ? Math.atan2(fx,fz)
+          : Math.atan2(danger.x-p.x,danger.z-p.z)
+      } else if (a.dodge > 0) {
+        // Sidestep across the player's line of travel, arms up.
+        const dir = dodgeDirection({dx:p.x-player.x,dz:p.z-player.z,
+          vx:playerVel.x,vz:playerVel.z})
+        a.free = {x:p.x+dir.x*3*dt,z:p.z+dir.z*3*dt}
         desiredYaw = toPlayer; speed = 3
       } else if (a.stopFor > 0) {
         // Player right in front: stop, step back, hands half-raised.
@@ -850,10 +940,18 @@ export function createStreetLife(ctx,{motor,settings}) {
           const blocked = aheadBlocked(a,4.5)
           // Sometimes cross the road here instead of turning: only
           // where a far pavement validates, zebra stripes laid down.
-          if (!blocked && Math.random() < .16) {
+          // A long per-person cooldown after each crossing: at a 16%
+          // roll per ~0.75 s check with none, a mock-street census
+          // had each person crossing every ~27 s and ~31% of all
+          // pedestrian-time spent in the road, drivers yielding
+          // constantly. Now a crossing is an occasional choice
+          // (next one 50-110 s later), still frequent across a
+          // whole pavement of people.
+          if (!blocked && a.crossCool <= 0 && Math.random() < .16) {
             const crossing = findCrossing(a)
             if (crossing) {
               a.cross = crossing
+              a.crossCool = rand(50,110)
               const mid = {x:(crossing.from.x+crossing.to.x)/2,
                 z:(crossing.from.z+crossing.to.z)/2}
               props.addCrosswalk(mid.x,STREET_Y+.02,mid.z,
@@ -889,12 +987,7 @@ export function createStreetLife(ctx,{motor,settings}) {
           speed *= .5
         }
       }
-      const danger=ctx.combatDanger
-      if (danger && Math.hypot(a.group.position.x-danger.x,a.group.position.z-danger.z)<26) {
-        desiredYaw=Math.atan2(a.group.position.x-danger.x,a.group.position.z-danger.z)
-        speed=3.45; a.flee=Math.max(a.flee||0,.4)
-      }
-      if (a.gather > 0 && dist <= 4.6 && !danger) { desiredYaw = toPlayer; speed = 0 }
+      if (a.gather > 0 && dist <= 4.6 && dangerMode === 'walk') { desiredYaw = toPlayer; speed = 0 }
       a.speedNow = speed
       turnToward(a,desiredYaw,7,dt)
       // Pose via the shared figure's modes: walk cycle with counter-
@@ -908,7 +1001,7 @@ export function createStreetLife(ctx,{motor,settings}) {
         Math.sin(elapsed*.55+a.phase) > -.2 // turns at talking
       let mode = 'walk', posePhase = a.phase, amount = stride
       if (a.dodge > 0) { mode = 'dodge'; posePhase = elapsed+a.phase }
-      else if (a.flee > 0) { mode='walk'; amount=1 }
+      else if (a.flee > 0) { mode='walk'; amount=Math.min(1,speed/1.35) }
       else if (a.flinch > 0) mode = 'flinch'
       else if (a.cheer > 0) { mode = 'cheer'; posePhase = elapsed+a.phase }
       else if (a.clap > 0) { mode = 'clap'; posePhase = elapsed+a.phase }

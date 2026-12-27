@@ -118,6 +118,21 @@ def lens_sd(px, py, scale=1.0):
         inside &= (bx_ - ax_) * (py - ay_) - (by_ - ay_) * (px - ax_) <= 0
     return np.where(inside, -d, d) * scale
 
+def lens_sd_across(px, py):
+    """Across (Miles) lens: tall rounded oval, px=|x|-37, py=y-1628
+    (mm). 43x68mm white (vs the standard angular lensD's 46x56),
+    tilted so the top leans out, egg-tapered narrower at the bottom.
+    Mirror of layers.js lensDacross; keep the two in step."""
+    c, s = np.cos(.22), np.sin(.22)
+    x, y = c * px - s * py, s * px + c * py
+    taper = 1 - .22 * ss(6, -32, y) - .06 * ss(14, 34, y)
+    u, v, e = x / (21.5 * taper), y / 34., 2.2
+    r = (np.abs(u) ** e + np.abs(v) ** e) ** (1 / e)
+    # (r-1)/|grad r| is a true distance, so the rim stays even.
+    g = np.hypot(np.maximum(r, .01) ** (1 - e) * np.abs(u) ** (e - 1) / (21.5 * taper),
+                 np.maximum(r, .01) ** (1 - e) * np.abs(v) ** (e - 1) / 34.)
+    return (r - 1) / np.maximum(g, 1e-4)
+
 def paint_atlas(var, it, variant):
     img = np.asarray(Image.open(os.path.join(
         ROOT, 'out/methods/decal/base-atlas.png')).convert('RGB'),

@@ -10,14 +10,14 @@ import { SLOWEST, FASTEST, STEP } from './sense.js'
 export const GUIDE = {
   keyboard: {name:'Keyboard', rows:[
     ['Move', 'W', 'A', 'S', 'D'],
-    ['Sprint / timed pull on a swing', 'Shift'],
+    ['Sprint · timed pull: tap Shift at the swing low point, once per swing (too early or late is not spent — tap again)', 'Shift'],
     ['Walk (hold)', 'C'],
     ['Crouch (hold, tap to latch, sprint to slide)', 'X'],
-    ['Attack: 3-hit combo (far: web-strike in) / Web-shot / Launcher-finisher', 'J / K / L', '~Left / right mouse, captured'],
-    ['Hold attack to launch or finish · Air combo, heavy in the air ground-pounds', 'J hold / L'],
-    ['Focus heal (50 focus: hold Web, or crouch + heavy) · Shield: web them, launch, hook or hit from behind', 'K hold / X+L'],
+    ['Attack: 3-hit combo (far: web-strike in) / Web-shot / Heavy', 'J / K / L', '~Left mouse attack / right mouse web-shot, captured'],
+    ['Launcher (hold attack, or L) · finisher at full focus · air combo J, falling L ground-pounds', 'J hold / L'],
+    ['Focus heal (50 focus: hold Web, or crouch + heavy) · Shield: web them, launch/finish, ground-pound or hit from behind', 'K hold / X+L'],
     ['Mix combo, launcher, web and counter to build STYLE rank (D–SSS)', 'J K L Z'],
-    ['Stopping crimes pays XP (style rank boosts it) and unlocks outfits', 'N for district tracker'],
+    ['Stopping crimes pays XP (style rank boosts it) and unlocks outfits; Witness protection: defend the witness — hit attackers to peel them off', 'N for district tracker'],
     ['Gold B markers are rooftop backpacks; blue ◉ rings are photo spots — stand in one', 'N'],
     ['Dodge at the last moment: perfect dodge slow-mo, then J counter', 'Z'],
     ['Dodge roll', 'Z'],
@@ -25,63 +25,108 @@ export const GUIDE = {
     ['Emotes (wave, point, selfie, thumbs up)', '1', '2', '3', '4'],
     ['Emote wheel (hold + WASD)', 'Y'],
     ['Swing (hold)', 'E'],
+    ['Release timing: let go early to dive, near the bottom for speed, late on the rise for height', '~Let go of E'],
     ['Jump / zip in the air', 'Space'],
+    ['Wall-run: meet a tall wall at a glancing angle at speed, no line on; hold toward it to climb, let go to hop off, pull away to drop', '~WASD along the wall · Space kicks off'],
+    ['Climb: press square into a wall and keep holding toward it; steer sideways to traverse, pull away to drop', '~Hold WASD into the wall · Space kicks off'],
+    ['Vault: run into a waist-high obstacle (or jump into it) and keep pushing over it', '~WASD toward it'],
     ['Dive', 'Q', 'Ctrl'],
     ['Look', 'Mouse', '← → ↑ ↓'],
     ['Zoom', 'Mouse wheel'],
-    ['Front flip in the air (on the ground: face the checkpoint)', 'F'],
-    ['Back flip in the air (hood on the ground)', 'B'],
-    ['Face the checkpoint', 'T', 'F', '~Middle click'],
+    ['Front flip: press on a swing to queue it for the release, in the air to flip now (on the ground: face the checkpoint)', 'F'],
+    ['Back flip: press on a swing to queue it for the release, in the air to flip now (hood on the ground, jackets only)', 'B'],
+    ['Face the checkpoint (F on the ground only)', 'T', 'F', '~Middle click'],
     ['Big map', 'N'],
     ['Leaderboard', 'Tab'],
+    ['Multiplayer: other players in the city, rooms and invites', '~Pause, then Multiplayer (or the pill, top right)'],
     ['First / third person', 'V'],
+    ['First-person camera: A Body / B VR wide / C Bodycam (compare in first person)', '~Pause, then Settings, then FP cam'],
+    ['Expressive lenses: mask eyes blink, narrow and track (off by default)', '~Pause, then Settings, then Lenses'],
+    ['Dev freeze capture: enable Dev mode before reproducing a freeze, then copy its log', '~Pause, then Settings, then Dev mode, then Freeze log'],
+    ['Dev Stats overlay: FPS, frame times, memory and renderer load (Dev mode on)', '~Pause, then Settings, then Dev mode, then Stats'],
+    ['Dev Anim lab: cycle animation source Best mix → Mixamo → SupaVoxel → Stride (Dev mode off always plays Best mix)', '~Pause, then Settings, then Dev mode, then Anim lab'],
     ['Restart', 'R'],
     ['Radio on or off', 'M'],
     ['Radio tuner', 'U'],
+    ['Customizer: suits, characters, extras (Q/E tabs, R turns the preview)', '~Esc, then Customizer'],
     ['Dance, and change it', 'G', '← →'],
     ['Hide the HUD', 'H'],
+    ['Pause menu: arrows move, Enter chooses, Esc goes back', '← → ↑ ↓'],
     ['Pause', 'Esc', 'P', '/']
-  ], note:'Click the game to steer the view with the mouse; Esc lets the mouse go. Green SUBWAY signs mark station entrances — the K line runs underground between Harbor, Summit Central and Foundry.'},
+  ], note:'Click the game to steer the view with the mouse; Esc lets the mouse go. In a race the bright checkpoint is the one to hit next: a faint outline through buildings is that same checkpoint hidden behind them, so head for the outline. A smaller, fainter checkpoint is the one after that. Amber ◆ markers are explorable landmarks — walk in through the glowing street door at ground level. Green SUBWAY signs and green M map markers are station entrances — walk down the stairs and board a stopped K line train with Space; the K line runs underground between Harbor, Summit Central and Foundry. Pick a ◆ or M marker on the big map (N) to be guided to its door or stairs.'},
   touch: {name:'Touch', rows:[
     ['Move', '~Drag low on the left'],
-    ['Run', '~Push the stick far'],
+    ['Run · timed pull: push the stick far at the swing low point, once per swing', '~Push the stick far'],
+    ['Walk toggle (tap on or off; the button stays lit while you walk)', '~Walk button'],
+    ['Crouch / slide (hold, tap to latch; while running, tap to slide)', '~Crouch button'],
     ['Look', '~Drag anywhere else'],
     ['Zoom', '~Pinch'],
     ['Swing (hold)', '~Swing button'],
+    ['Release timing: let go early to dive, near the bottom for speed, late on the rise for height', '~Let go of Swing'],
     ['Aim the swing', '~Drag on Swing'],
     ['Take a corner', '~Throw Swing sideways'],
     ['Jump', '~Jump button'],
+    ['Wall-run: meet a tall wall at a glancing angle at speed, no line on; push toward it to climb, let go to hop off, pull away to drop', '~Stick along the wall · Jump kicks off'],
+    ['Climb: press square into a wall and keep pushing toward it; steer sideways to traverse, pull away to drop', '~Hold the stick into the wall · Jump kicks off'],
+    ['Vault: run into a waist-high obstacle (or jump into it) and keep pushing over it', '~Stick toward it'],
     ['Dive', '~Dive button'],
-    ['Attack (tap combo, hold to launch/finish)', '~Attack button'],
+    ['Front flip: press on a swing to queue it for the release, in the air to flip now (on the ground: face the checkpoint)', '~Front flip button'],
+    ['Back flip: press on a swing to queue it for the release, in the air to flip now (hood on the ground, jackets only)', '~Back flip button'],
+    ['Attack (tap 3-hit combo, hold to launch/finish; in air tap air combo, falling fast ground-pounds)', '~Attack button'],
     ['Dodge (at the last moment: slow-mo, then Attack counters)', '~Dodge button'],
     ['Web-shot (webbed enemies take more damage; Attack web-strikes in)', '~Web button'],
     ['Focus heal (50 focus) / finisher (full focus)', '~Hold Web to heal · hold Attack to finish'],
-    ['Stopping crimes pays XP and unlocks outfits; gold B = backpack, blue ring = photo spot', '~Tap the map for the district tracker'],
-    ['First / third person', '~Pause, then View'],
+    ['Stopping crimes pays XP and unlocks outfits; Witness protection: defend the witness — hit attackers to peel them off; gold B = backpack, blue ring = photo spot', '~Tap the map for the district tracker'],
+    ['Emotes: wave, point, selfie, thumbs up in turn (stand still); while dancing, next dance', '~Emote button'],
+    ['Dance on or off', '~Dance button'],
+    ['First / third person', '~Pause, then View (First/Third)'],
+    ['First-person camera: A Body / B VR wide / C Bodycam (compare in first person)', '~Pause, then Settings, then FP cam'],
+    ['Expressive lenses: mask eyes blink, narrow and track (off by default)', '~Pause, then Settings, then Lenses'],
+    ['Dev freeze capture: enable Dev mode before reproducing a freeze, then copy its log', '~Pause, then Settings, then Dev mode, then Freeze log'],
+    ['Dev Stats overlay: FPS, frame times, memory and renderer load (Dev mode on)', '~Pause, then Settings, then Dev mode, then Stats'],
+    ['Dev Anim lab: cycle animation source Best mix → Mixamo → SupaVoxel → Stride (Dev mode off always plays Best mix)', '~Pause, then Settings, then Dev mode, then Anim lab'],
     ['Face the checkpoint', '~Tap the arrow'],
+    ['Hood up or down (jackets only; stays down over a suit)', '~Pause, then Settings, then Hood'],
     ['Big map', '~Tap the map'],
+    ['Leaderboard', '~Pause, then Leaderboard'],
+    ['Multiplayer: other players in the city, rooms and invites', '~Tap the people pill, top right (or Pause, then Multiplayer)'],
+    ['Radio tuner / on or off', '~Tap the radio pill under the map'],
+    ['Customizer: suits, characters, extras', '~Pause, then Customizer'],
     ['Pause', '~Pause, top right']
-  ], note:'Slide between Swing, Jump and Dive without lifting your thumb.'},
+  ], note:'Slide between Swing, Jump, Dive and Crouch without lifting your thumb. Tap Front flip or Back flip with your other thumb while holding Swing to queue the flip for the release. In a race the bright checkpoint is the one to hit next: a faint outline through buildings is that same checkpoint hidden behind them, so head for the outline. A smaller, fainter checkpoint is the one after that. Amber ◆ markers are explorable landmarks — walk in through the glowing street door at ground level. Green SUBWAY signs and green M map markers are station entrances — walk down the stairs and board a stopped K line train with the Jump button (Harbor — Summit Central — Foundry). Tap a ◆ or M marker on the big map to be guided to its door or stairs.'},
   gamepad: {name:'Gamepad', rows:[
     ['Move / Look', 'Left stick', 'Right stick'],
-    ['Sprint / timed pull on a swing', 'LT'],
-    ['Walk toggle · Strafe facing (hold)', '~LT+click left stick · LT+LB'],
-    ['Crouch (hold; sprint + LB slides)', 'LB'],
+    ['Sprint · timed pull: tap LT at the swing low point, once per swing (too early or late is not spent — tap again)', 'LT'],
+    ['Walk toggle · Strafe facing (hold LB, then LT)', '~LT+click left stick · LB then LT'],
+    ['Crouch (hold, tap to latch; sprinting, then LB, slides)', 'LB'],
     ['Swing (hold) / Jump / Dive', 'RT', 'A', 'B'],
-    ['Front flip (ground: face checkpoint) · Back flip (ground: hood)', '~LT+A · LT+B'],
-    ['Attack combo (hold to launch/finish) / Web-shot', 'X', 'RB'],
+    ['Wall-run: meet a tall wall at a glancing angle at speed, no line on; push toward it to climb, let go to hop off, pull away to drop', '~Left stick along the wall · A kicks off'],
+    ['Climb: press square into a wall and keep pushing toward it; steer sideways to traverse, pull away to drop', '~Hold left stick into the wall · A kicks off'],
+    ['Vault: run into a waist-high obstacle (or jump into it) and keep pushing over it', '~Left stick toward it'],
+    ['Release timing: let go early to dive, near the bottom for speed, late on the rise for height', '~Let go of RT'],
+    ['Front / back flip: press on a swing to queue it for the release, in the air to flip now (ground: face checkpoint / hood, jackets only)', '~LT+A · LT+B'],
+    ['Attack: 3-hit combo (hold X to launch, finisher at full focus; in air tap air combo, falling fast ground-pounds)', 'X'],
+    ['Web-shot (webbed enemies take more damage; X web-strikes in)', 'RB'],
     ['Dodge (perfect dodge, then X counter)', '~Click the left stick'],
     ['Focus heal (50 focus)', '~Hold RB'],
-    ['Stopping crimes pays XP and unlocks outfits; gold B = backpack, blue ring = photo spot', 'Y map / tracker'],
+    ['Stopping crimes pays XP and unlocks outfits; Witness protection: defend the witness — hit attackers to peel them off; gold B = backpack, blue ring = photo spot', 'Y map / tracker'],
     ['Emotes · Dance on/off (D-pad ←/→ switches dance)', '~D-pad · LT+Y'],
     ['First / third person (tap) · Restart (hold)', '~View tap / hold'],
-    ['Face the checkpoint', '~Tap the right stick'],
+    ['First-person camera: A Body / B VR wide / C Bodycam (compare in first person)', '~Menu, then Settings, then FP cam'],
+    ['Expressive lenses: mask eyes blink, narrow and track (off by default)', '~Menu, then Settings, then Lenses'],
+    ['Dev freeze capture: enable Dev mode before reproducing a freeze, then copy its log', '~Menu, then Settings, then Dev mode, then Freeze log'],
+    ['Dev Stats overlay: FPS, frame times, memory and renderer load (Dev mode on)', '~Menu, then Settings, then Dev mode, then Stats'],
+    ['Dev Anim lab: cycle animation source Best mix → Mixamo → SupaVoxel → Stride (Dev mode off always plays Best mix)', '~Menu, then Settings, then Dev mode, then Anim lab'],
+    ['Face the checkpoint', '~Click the right stick'],
     ['Zoom (third person)', '~Hold right stick + LB / RB'],
-    ['Big map: left stick pan, right stick zoom, A pick/go, X clear pin', 'Y'],
+    ['Big map: D-pad or left stick pan, right stick or LB/RB zoom, A pick/go, X clear pin, B/Y close', 'Y'],
     ['Leaderboard', '~LT+Menu'],
+    ['Multiplayer: other players in the city, rooms and invites', '~Menu, then Multiplayer'],
+    ['Radio tuner (LT+D-pad ↑) · Radio on or off (LT+D-pad ↓)', '~LT+D-pad'],
+    ['Customizer: suits, characters, extras (LB/RB tabs, X turns the preview)', '~Menu, then Customizer'],
     ['Hide the HUD', '~LT+click right stick'],
     ['Pause / menu: D-pad or left stick moves, A chooses, B back, LB/RB tabs, right stick scrolls', 'Menu']
-  ], note:'Xbox, PlayStation and Switch pads work over USB or Bluetooth; press any button once so the browser sees the pad. In menus the D-pad or left stick moves, A chooses, B goes back, LB/RB switch tabs and the right stick scrolls. On the map, A picks at the centre ring and A again goes there.'}
+  ], note:'Xbox, PlayStation and Switch pads work over USB or Bluetooth; press any button once so the browser sees the pad. In menus the D-pad or left stick moves, A chooses, B goes back, LB/RB switch tabs and the right stick scrolls. On the map, A picks at the centre ring and A again goes there. In a race the bright checkpoint is the one to hit next: a faint outline through buildings is that same checkpoint hidden behind them, so head for the outline. A smaller, fainter checkpoint is the one after that. Amber ◆ markers are explorable landmarks — walk in through the glowing street door at ground level. Green SUBWAY signs and green M map markers are station entrances — walk down the stairs and board a stopped K line train with A (Harbor — Summit Central — Foundry); pick a ◆ or M marker on the map to be guided to its door or stairs.'}
 }
 export const DEVICES = ['keyboard','touch','gamepad']
 
@@ -101,7 +146,7 @@ export const times = speed => `${+speed.toFixed(2)}×`
 
 // The camera's settings under the lists (sense.js), the same on every tab:
 // the vertical look the other way round, and how fast every look turns.
-export const camera = ({invert = false, speed = 1, view, fpFov, fpSensitivity, fpBob, reducedShake} = {}) =>
+export const camera = ({invert = false, speed = 1, view, fpFov, fpSensitivity, fpBob, fpMotionBlur, fpCameraFlip, reducedShake} = {}) =>
   `<section class="camera" aria-labelledby="camera-title"><h3 id="camera-title">Camera</h3>`+
   `<div class="row"><span id="invert-label">Invert vertical look</span>`+
   `<button type="button" class="flip" data-act="invert" aria-pressed="${invert}" aria-labelledby="invert-label">${invert ? 'On' : 'Off'}</button></div>`+
@@ -124,7 +169,11 @@ export const camera = ({invert = false, speed = 1, view, fpFov, fpSensitivity, f
   `<output for="fp-sensitivity">${times(fpSensitivity)}</output></div>`+
   `<div class="row"><span id="fp-bob-label">Head bob</span>`+
   `<button type="button" class="flip" data-act="fpBob" aria-pressed="${!!fpBob}" aria-labelledby="fp-bob-label">${fpBob ? 'On' : 'Off'}</button></div>`+
-  `<p class="note">V steps between first and third person. There is no zoom in first person; field of view is set here, and Auto cam rests.</p>`)+
+  `<div class="row"><span id="fp-blur-label">Motion blur</span>`+
+  `<button type="button" class="flip" data-act="fpMotionBlur" aria-pressed="${fpMotionBlur !== false}" aria-labelledby="fp-blur-label">${fpMotionBlur !== false ? 'On' : 'Off'}</button></div>`+
+  `<div class="row"><span id="fp-flip-label">Camera flips</span>`+
+  `<button type="button" class="flip" data-act="fpCameraFlip" aria-pressed="${fpCameraFlip !== false}" aria-labelledby="fp-flip-label">${fpCameraFlip !== false ? 'On' : 'Off'}</button></div>`+
+  `<p class="note">V (keyboard), Pause then View (touch), or a View tap (gamepad) steps between first and third person. FP cam in Pause Settings cycles A Body, B VR wide and C Bodycam — change it while in first person to compare. There is no zoom in first person; field of view is set here, and Auto cam rests. Motion blur smears only the edges of the view at speed; camera flips take the view round with your body through flips and rolls. Reduced camera shake softens both.</p>`)+
   `</section>`
 
 // The page, on `device` ('keyboard', 'touch' or 'gamepad'). `direct`: opened
@@ -186,6 +235,18 @@ export function controlsPanel({device, sense = null}) {
       sense.setFpBob(!sense.fpBob)
       hit.setAttribute('aria-pressed',String(!!sense.fpBob))
       hit.textContent = sense.fpBob ? 'On' : 'Off'
+      return
+    }
+    if (hit.dataset.act === 'fpMotionBlur' && sense?.setFpMotionBlur) {
+      sense.setFpMotionBlur(!sense.fpMotionBlur)
+      hit.setAttribute('aria-pressed',String(!!sense.fpMotionBlur))
+      hit.textContent = sense.fpMotionBlur ? 'On' : 'Off'
+      return
+    }
+    if (hit.dataset.act === 'fpCameraFlip' && sense?.setFpCameraFlip) {
+      sense.setFpCameraFlip(!sense.fpCameraFlip)
+      hit.setAttribute('aria-pressed',String(!!sense.fpCameraFlip))
+      hit.textContent = sense.fpCameraFlip ? 'On' : 'Off'
       return
     }
     if (hit.dataset.device && hit.dataset.device !== shown) {

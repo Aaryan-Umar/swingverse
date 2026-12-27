@@ -7,7 +7,7 @@ import { cut } from './cut.js'
 import { print } from './print.js'
 import { denim, redye } from './denim.js'
 import { suitTextures } from './suit-material.js'
-import { loadFfh, ffhPlaceholder } from './ffh-suit.js'
+import { loadFfh, pinFfh, ffhPlaceholder } from './ffh-suit.js'
 import { suitShell, suitShellReady } from './suit-shell.js'
 import { dusk, outfit, dress } from './wardrobe.js'
 import { applyRaisedHood } from './hood.js'
@@ -21,7 +21,6 @@ import { figureShadows } from './shade.js'
 import { bounded } from './bounded.js'
 import { dance } from './dance.js'
 import { createAnimOverlay } from './anim-overlay.js'
-import { createViewmodel } from './viewmodel.js'
 
 const u = value => ({value})
 
@@ -99,7 +98,6 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
   const direct = director()
   const bounds = bounded({table,root,feet,eyes})
   const wrists = [new T.Vector3(), new T.Vector3()]
-  const viewmodel = createViewmodel()
   const where = new T.Vector3()
   const draft = new T.Vector3()
   const up = new T.Vector3(0,1,0)
@@ -112,18 +110,21 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     // actors share this uniform object; the preview hides the city and
     // switches it off on close, before they are seen again.
     studio(on){uniforms.studio.value=on?1:0},
-    // Dev-mode-gated expressive lenses (Nathan approval pending for
+    // Expressive lenses, own persisted pause toggle (default off;
     // public use): default 0 keeps the shipped lens behaviour exact.
     setExpressiveLenses(on){uniforms.expressiveLenses.value=on?1:0},
     setAnimSource(source){overlay.setSource(source)},
     // Eyes Open intro: lenses open, gaze centred, while the drawn
     // loading lenses land on them (main.js introFrame).
     holdEyesOpen(on){eyesHeld=!!on;if(eyesHeld)uniforms.look.value.set(0,0,0,0)},
-    // First-person body clip (layers.js): 1 while the lens is in the
-    // head, so only forearms/hands/pelvis/legs/feet draw. The lens
-    // drives it from the blend; crowd copies get their own 0.
-    setFirstPersonBody(on){uniforms.fpBody.value=typeof on==='number'?on:on?1:0;if(!on)viewmodel.hide()},
-    viewmodel,updateViewmodel(camera,sample,blend){viewmodel.update(camera,sample,blend)},
+    // First-person body (layers.js): 1 while the lens is in first
+    // person, so this actual rigged body is drawn with only the
+    // head kinds discarded -- arms, hands, chest, legs and feet
+    // in the equipped suit (A/B/C alike). The lens drives it from
+    // the blend; crowd copies get their own 0.
+    setFirstPersonBody(on){uniforms.fpBody.value=on?1:0;overlay.setFirstPerson(on)},
+    // Continuous flip/roll/twist angles for the FP camera (acrobat.js).
+    bodyTurn:animate.bodyTurn,
     get expressiveLenses(){return uniforms.expressiveLenses.value>0},
     toggleDance:groove.toggle,playDance:groove.play,get danceName(){return groove.current},
     get dancing(){return groove.active},get travel(){return groove.travel},
@@ -182,9 +183,16 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
   // ready resolves when both have landed (or failed to the fallback).
   // Re-wearing the set already on returns the same pending load, or
   // cached once it has settled, so hovering it again shows nothing.
-  function wear(set) {
+  // `equipped` marks the set actually chosen (equip, restore, first
+  // wear) rather than merely previewed: its baked atlas is pinned
+  // in the texture cache (ffh-suit.js), so browsing other suits
+  // cannot evict it and restoring it never flashes the fallback.
+  // The pin is set before the already-on return, because equipping
+  // the suit just hovered is exactly that case.
+  function wear(set, equipped = false) {
     if (typeof set === 'string') set = outfit(set)
     set ||= dusk
+    if (equipped) pinFfh(set.suit?.baked ?? null)
     if (set === worn)
       return wearLoad && !wearLoad.settled ? wearLoad
         : {cached:true, ready:Promise.resolve(true)}
@@ -199,7 +207,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     const textures = set.suit?.baked ? loadFfh(uniforms, set.suit.baked)
       : {cached:true, ready:Promise.resolve(true)}
     const shell = setShell(set.suit?.baked ?? null)
-    worn = set; viewmodel.wear(set)
+    worn = set
     const load = {cached:textures.cached && shell.cached, settled:false,
       ready:Promise.all([textures.ready, shell.ready]).then(() => true)}
     load.ready.then(() => { load.settled = true })
@@ -234,6 +242,29 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     player.uniforms=uniforms
     globalThis.rook=player
   }
+  // Last finite pose: one transient NaN bone (a division by a
+  // zero dt/tension upstream) otherwise enters the pose-hold and
+  // the restore path and the model vanishes until reset
+  // (Nathan 2026-12-26). Validate after every solver has run;
+  // restore the last good pose instead of drawing NaN.
+  const goodPose = new Float64Array(bones.length*7)
+  let goodPoseReady = false
+  function guardFinitePose() {
+    let finite = true
+    for (let i = 0, k = 0; i < bones.length; i++, k += 7) {
+      const {quaternion:q, position:p} = bones[i]
+      if (!Number.isFinite(q.x+q.y+q.z+q.w+p.x+p.y+p.z)) { finite = false; break }
+      goodPose[k]=q.x; goodPose[k+1]=q.y; goodPose[k+2]=q.z; goodPose[k+3]=q.w
+      goodPose[k+4]=p.x; goodPose[k+5]=p.y; goodPose[k+6]=p.z
+    }
+    if (finite) { goodPoseReady = true; return }
+    if (!goodPoseReady) return
+    for (let i = 0, k = 0; i < bones.length; i++, k += 7) {
+      bones[i].quaternion.set(goodPose[k],goodPose[k+1],goodPose[k+2],goodPose[k+3])
+      bones[i].position.set(goodPose[k+4],goodPose[k+5],goodPose[k+6])
+    }
+    root.updateMatrixWorld(true)
+  }
   function update(t,dt,speed,reset,action) {
     player.action=action
     // The solvers read the motor's state through one place: see phases.js.
@@ -258,6 +289,7 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
     if(hold.apply(t,dt,reset,action,feet.stunt || (groove.turned ? 'turn' : still ? 'dance' : null))) root.updateMatrixWorld(true)
     // Last, so whatever pose was drawn or held, it stays out of the walls.
     if(player.limits) bounds.apply(dt,reset,action,player.limits)
+    guardFinitePose()
     const velocity = action?.velocity || where.set(0,0,speed).applyAxisAngle(up,root.rotation.y)
     draft.lerp(velocity,reset ? 1 : 1-Math.exp(-dt*13))
     uniforms.flow.value.copy(draft).applyAxisAngle(up,-root.rotation.y)
@@ -267,6 +299,11 @@ export function makePlayer(asset, shared = {}, look = {}, sewn = null) {
         wrists[i].addScaledVector(where.copy(point).applyMatrix4(bone.matrixWorld),weight)
       }
     }
+    // Wrists are the real rig's in both views: the web leaves
+    // from the actual hand the player sees in first person.
+    // Eyes likewise, re-read after overlay/hold/bounds so the
+    // first-person camera locks to the head as drawn.
+    animate.refreshEyes?.()
     feet.stroke=0
     if(action?.mode==='swim' || spray?.active || (reset && spray)) {
       spray ??= droplets(root,bones,feet,uniforms)

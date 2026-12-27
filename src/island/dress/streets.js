@@ -25,18 +25,22 @@ export function avenue(s) {
 // The pavement between the fronts and the kerb, in metres: the city's own
 // (world/street/concrete.js lays its pavements 4 m deep).
 export const PAVEMENT = 4
-// Downtown's old streets are narrow, and where the fronts stand far back
-// from one (a tower's plaza, an open lot, a crossing's wide corner) the
-// street keeps its own width: its kerb stays where the data puts it and
-// the open ground beyond, wider than OPEN, is kept as s.lot = [side +1,
-// side -1] (metres from that kerb to the fronts' pavement) for lots.js.
+// Where the fronts stand far back from a street (a tower's plaza, an
+// open lot, a crossing's wide corner, a tower-in-park superblock's
+// grounds) the street keeps its own width: its kerb stays where the
+// data puts it and the open ground beyond, wider than OPEN, is kept
+// as s.lot = [side +1, side -1] (metres from that kerb to the fronts'
+// pavement) for lots.js/plazas.js. This was downtown-only (bands
+// 0-1); Nathan's 2026-12-25 screenshot of the Stuyvesant Town loop
+// drives (band 3) showed the rest of the island's open ground as
+// bare pink land lid, so every band keeps its width now. Plaza
+// furniture stays downtown (dress/lots.js); deep grounds get lawn.
 export const OPEN = 6
-const KEEPS = new Set([0,1])
-export const keepsWidth = band => KEEPS.has(band)
+export const keepsWidth = band => band >= 0
 export function measureKerbs(streets,footprints,{band = -1} = {}) {
   measure(streets,footprints)
   for (const s of streets) delete s.lot
-  if (KEEPS.has(band)) for (const s of streets) {
+  if (keepsWidth(band)) for (const s of streets) {
     if (!s.kerb) continue
     const base = widthOf(s)/2
     if (!s.kerb.some(k => k > base+OPEN)) continue

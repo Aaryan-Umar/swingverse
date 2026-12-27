@@ -3,7 +3,10 @@ import { DataTexture, LinearFilter } from 'three'
 // Pools of colour above the neighbourhoods. A lit street is narrow from
 // the pavement but fills the lower part of its canyon with reflected light.
 // Store the plan once and integrate it up to the visible wall in dust.frag.
-export const dyes={cyan:[.04,.66,1],blue:[.03,.21,1],rose:[1,.11,.31],
+// Rose was the most saturated dye (green .11) and read neon magenta
+// against the others, especially pooled over whole districts in the
+// island plan; lifted toward a lit-sign pink. Still the rose accent.
+export const dyes={cyan:[.04,.66,1],blue:[.03,.21,1],rose:[1,.20,.36],
   violet:[.55,.18,1],apricot:[1,.47,.19],peach:[1,.31,.18]}
 
 // A plan n cells wide over span metres, centred on the origin, and rows

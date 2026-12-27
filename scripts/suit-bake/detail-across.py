@@ -16,7 +16,7 @@ notes from public references (see report). Outputs 1024 atlas +
 height + rough (+ normal with rough in alpha) PNGs beside this file
 and renders front/back/neck/chest via method-gentex.render_views on
 out/methods/lens/q-spidermiles.npz, with red lens frames overlaid
-(method-lens.lens_sd, as in method-q-suits.render). Prototype only:
+(method-lens.lens_sd_across, as in method-q-suits.render). Prototype only:
 nothing under src/ is touched.
 """
 import argparse, importlib.util, os
@@ -409,7 +409,7 @@ def render(geom, atlas, prefix):
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
         mx = (xx - w / 2) / scale + centre[0]
         my = centre[1] - (yy - h / 2) / scale
-        sd = L.lens_sd(np.abs(mx) - 37, my - 1628, 1.04)
+        sd = L.lens_sd_across(np.abs(mx) - 37, my - 1628)
         head = (np.abs(mx) < 92) & (my > 1545) & (my < 1715)
         img[head & (sd < 6.5) & (sd >= -.5)] = frame
         img[head & (sd < -.5)] = [.97, .98, 1.0]

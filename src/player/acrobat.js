@@ -5,7 +5,7 @@ import {descent} from './descent.js'
 import {hang,hangShapes} from './hang.js'
 import {flips,room as roomFor} from './tricks.js'
 import * as T from 'three'
-import { V, X, Y, Z, PI, TAU, sin, cos, min, max, smooth, sat, mix } from './atelier.js'
+import { V, X, Y, Z, PI, TAU, sin, cos, min, max, smooth, sat, mix, flipEase } from './atelier.js'
 
 // Pose angles in degrees. Side +1 is the left arm or leg.
 const D = PI / 180
@@ -523,6 +523,13 @@ export function acrobat({rig,root,uniforms}) {
   // then a full turn about the spine on the way up to it.
   const top=hang({spine,pelvis,leg,arm,pitch,yaw,roll})
   let figure=0, trick=null, lastTrick=null, trickTime=0, trickSpan=1, trickSide=1, flipUntil=-1
+  // The body's whole turn, for the first-person camera (game/camera.js
+  // via movement.js): continuous angles in camera terms -- pitch
+  // down-positive, roll head-left-positive, yaw left-positive -- with
+  // amount 0..1 while a flip, barrel, twist, somersault or landing
+  // tumble owns the body. Mutated in place; read a tick stale by the
+  // lens, which is one frame of a continuous turn.
+  const bodyTurn={pitch:0,roll:0,yaw:0,amount:0,kind:null}
   let queuedFlip=null, queuedAt=-9
   const trickAxis=V(), trickTurn=Q()
   function crest(beat,v) {
@@ -1567,6 +1574,8 @@ export function acrobat({rig,root,uniforms}) {
     if(reset) {
       trick=null
       flipUntil=-1
+      bodyTurn.pitch=bodyTurn.roll=bodyTurn.yaw=bodyTurn.amount=0
+      bodyTurn.kind=null
     }
     if(trick) {
       const closing=mode!=='air' || move==='zip' || action.dive || (action.touchdown??Infinity)<.3
@@ -1574,20 +1583,46 @@ export function acrobat({rig,root,uniforms}) {
       trickTime+=dt*(closing ? (done<.28 ? -2.6 : 2.6) : 1)
       if(trickTime<=0 || trickTime>=trickSpan) trick=null
       else {
-        trickTurn.setFromAxisAngle(trickAxis,TAU*trickSide*smooth(0,1,trickTime/trickSpan))
+        trickTurn.setFromAxisAngle(trickAxis,TAU*trickSide*flipEase(trickTime/trickSpan))
         joints.hip.b.quaternion.premultiply(trickTurn)
       }
+    }
+    // Report the turn the pose above just made. A trick's angle is
+    // the one laid over the hips below; the somersault's is its
+    // shoulder curve (coast.js: pitch -24..-367 degrees over the
+    // span, a backflip over the shoulder), normalised to start at 0.
+    bodyTurn.pitch=bodyTurn.roll=bodyTurn.yaw=bodyTurn.amount=0
+    bodyTurn.kind=null
+    if(trick) {
+      const angle=TAU*trickSide*flipEase(trickTime/trickSpan)
+      bodyTurn.kind=trick
+      bodyTurn.amount=sin(PI*sat(trickTime/trickSpan))**.5
+      if(flips[trick]) bodyTurn.pitch=angle
+      else if(trick==='barrel') bodyTurn.roll=-angle
+      else bodyTurn.yaw=angle
+    } else if(somersault && mode==='air') {
+      const u=sat(elapsed/somersault)
+      bodyTurn.kind='flip'
+      bodyTurn.pitch=-TAU*flipEase(u)
+      bodyTurn.amount=sin(PI*u)**.5
     }
     // Named for the sound of the cloth going round.
     fly.turn=trick || (mode==='air' && move!=='zip' && t<flipUntil ? 'flip' : null)
   }
   fly.turn=null
+  fly.bodyTurn=bodyTurn
   function expression() {
     look.set(aimX,aimY,look.z,furrow)
     motion.set(drag,jolt,motion.z,motion.w)
   }
   // Poses played on the roof, for movement.js. Each draws the whole figure.
-  fly.tumble=(u,side)=>{ tumble(u,side); expression() }
+  fly.tumble=(u,side)=>{
+    tumble(u,side); expression()
+    // The landing roll goes over the front (tumble pitch 26..371
+    // degrees): the camera goes with it.
+    bodyTurn.pitch=TAU*flipEase(u)*.96; bodyTurn.roll=bodyTurn.yaw=0
+    bodyTurn.amount=sin(PI*sat(u))**.5; bodyTurn.kind='roll'
+  }
   fly.threePoint=(age,side,depth,rise)=>{ threePoint(age,side,depth,rise); expression() }
   return fly
 }

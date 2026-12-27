@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {createAtmosphereState, sunAt, DAY_SECONDS, rainParams, snowParams,
   easeChannel, TRANSITION_TAU, gustAt, effectiveWind, windDirAt,
   makeStrike, flashEnvelope, nextLightningDelay, accumulationStep,
-  fogParams, horizonColour} from '../src/expansion/atmosphere.js'
+  fogParams, horizonColour, lightingAt, shelterStep, directionalAt}
+  from '../src/expansion/atmosphere.js'
 import {styleGains, levels} from '../src/render/look.js'
 
 test('day cycle starts at sunset and runs 15 minutes', () => {
@@ -52,6 +53,17 @@ test('blue clone/ghost and comic effects are exactly off in Real, on in Comic', 
   assert.ok(comic.press[2] > 0 && comic.extra[1] === 1 && comic.extra[0] > 0)
   // Rooms/glass lighting survives in Real; glow is only reduced.
   assert.ok(real.tone[3] > 0 && real.grade[2] > 0 && real.press[3] > 0)
+  // Comic noon: screen/hatch/rim/plates/ghost ease off, ink and
+  // flourishes keep full strength; sunset (dayAmt 0) is unchanged
+  // and Real is unaffected by dayAmt.
+  const noon = styleGains(gain,1,0,0,1)
+  assert.ok(noon.tone[0] < comic.tone[0]*.6 && noon.tone[1] < comic.tone[1]*.6)
+  assert.ok(noon.grade[1] < comic.grade[1]*.55)
+  assert.ok(noon.press[1] < comic.press[1]*.65 && noon.press[2] < comic.press[2])
+  assert.equal(noon.press[0],comic.press[0])
+  assert.equal(noon.extra[0],comic.extra[0])
+  assert.deepEqual(styleGains(gain,1,0,0,0),comic)
+  assert.deepEqual(styleGains(gain,.8,1,0,1),real)
 })
 
 test('rain params intensify with amount/wind and scale with quality', () => {
@@ -252,4 +264,193 @@ test('wash shader avoids GLSL reserved words as identifiers', async () => {
   const src = readFileSync(new URL('../src/render/wash.frag', import.meta.url), 'utf8')
   // 'patch' is reserved in GLSL ES 3.0; using it broke every wash material.
   assert.doesNotMatch(src, /\b(?:float|int|vec[234])\s+(?:patch|sample|filter|input|output)\b/)
+})
+
+test('Real sunset lifted, Comic noon trimmed, sunset painting and night unchanged', () => {
+  const sunset = {elevation:0,day:.043,night:.17,cloud:.14,flash:0}
+  const real = lightingAt(sunset,1), comic = lightingAt(sunset,0)
+  // Was: sun ~0.07, hemi ~0.29, exposure 0.93 in Real at sunset.
+  assert.ok(real.sunIntensity > .28, `sun ${real.sunIntensity}`)
+  assert.ok(real.hemiIntensity > .62, `hemi ${real.hemiIntensity}`)
+  assert.ok(real.exposure > 1.14, `exposure ${real.exposure}`)
+  // Comic's painted sunset keeps its old hemisphere/exposure, and
+  // the comic-noon trim is exactly 0 at sunset.
+  assert.ok(comic.hemiIntensity < .32 && comic.exposure < .96)
+  assert.equal(comic.comicDay,0)
+  assert.equal(real.sunIntensity,comic.sunIntensity)
+  // Midnight: dusk lift and noon trim both gone, styles agree.
+  const midnight = {elevation:-.92,day:0,night:1,cloud:.14,flash:0}
+  const mr = lightingAt(midnight,1), mc = lightingAt(midnight,0)
+  assert.equal(mr.dusk,0)
+  assert.deepEqual([mr.sunIntensity,mr.hemiIntensity,mr.exposure],
+    [mc.sunIntensity,mc.hemiIntensity,mc.exposure])
+  // Noon: Real keeps the full physical sun; Comic trims sun/hemi so
+  // standard materials do not blow out against the painted city,
+  // exposure (shared) unchanged.
+  const noon = {elevation:.92,day:1,night:0,cloud:.14,flash:0}
+  const nr = lightingAt(noon,1), nc = lightingAt(noon,0)
+  assert.equal(nr.dusk,0)
+  assert.ok(nc.sunIntensity < nr.sunIntensity*.86,
+    `comic noon sun ${nc.sunIntensity} vs real ${nr.sunIntensity}`)
+  assert.ok(nc.hemiIntensity < nr.hemiIntensity)
+  assert.equal(nc.exposure,nr.exposure)
+  assert.ok(lightingAt({elevation:.92,day:1,night:0,cloud:.14},1).sunIntensity > 2)
+  // Cloud still dims the dusk lift; lightning still lifts everything.
+  assert.ok(lightingAt({...sunset,cloud:1},1).hemiIntensity < real.hemiIntensity)
+  assert.ok(lightingAt({...sunset,flash:1},1).exposure > real.exposure)
+})
+
+test('comic daytime and real dusk are keyed to sun elevation in the shaders', async () => {
+  const {readFileSync} = await import('node:fs')
+  const read = p => readFileSync(new URL(p,import.meta.url),'utf8')
+  const sky = read('../src/render/sky.js')
+  const wash = read('../src/render/wash.frag')
+  const aerial = read('../src/render/aerial.js')
+  // Comic noon: daytime sky, disc climbs with the true sun (not y=.156).
+  assert.match(sky,/comicDay=smoothstep\(\.06,\.50,day\.x\)/)
+  assert.match(sky,/mix\(normalize\(vec3\(sun\.x,\.156,sun\.z\)\),sun,comicDay\)/)
+  assert.match(wash,/float comicDay=smoothstep\(\.06,\.50,day\.x\)\*\(1\.-real\)/)
+  // Rose aerial haze is a dusk effect, not an azimuth effect.
+  assert.match(aerial,/float duskB = 1\.-smoothstep\(\.02,\.42,abs\(sun\.y\+\.03\)\)/)
+  assert.match(aerial,/sunsetB = pow\(forwardB,4\.\)\*mix\(\.25,1\.,duskB\)/)
+  // Daytime aerial haze leans to the pale noon horizon both skies
+  // share, on the same elevation ramp, after the deck branch so the
+  // high-altitude palette is lifted too; exactly 0 at sunset/night.
+  assert.match(aerial,/float dayB=smoothstep\(\.06,\.50,sun\.y\)\*\(1\.-night\)/)
+  assert.match(aerial,/fogB=mix\(fogB,dayHazeB,\.62\*dayB\)/)
+  assert.ok(aerial.indexOf('dayHazeB') > aerial.indexOf('sunsetAirB'))
+  assert.ok(aerial.indexOf('dayHazeB') < aerial.indexOf('washedB'))
+  // Real sunset wash lift.
+  assert.match(wash,/float duskAmt=1\.-smoothstep\(\.02,\.42,abs\(day\.x\+\.03\)\)/)
+  assert.match(wash,/skyLight\+=vec3\(\.22,\.12,\.05\)\*duskAmt/)
+  assert.match(wash,/\+.22\*duskAmt,real\)/)
+})
+
+test('shelter fades precipitation in/out, no pop, no overshoot', () => {
+  // Entering a room / descending to the subway: most of the fade
+  // lands within a second, fully sheltered (draw skipped) by ~2s.
+  let s = 0, prev = 0
+  for (let i=0;i<60;i++) { s = shelterStep(s,1,1/60)
+    assert.ok(s >= prev && s <= 1); prev = s }
+  assert.ok(s > .85 && s < 1, `1s in: ${s}`)
+  for (let i=0;i<60;i++) s = shelterStep(s,1,1/60)
+  assert.ok(s > .98)
+  // One frame never jumps: crossing a doorway is a fade, not a pop.
+  assert.ok(shelterStep(0,1,1/60) < .05)
+  assert.ok(shelterStep(1,0,1/60) > .95)
+  // Re-emerging fades back symmetrically; mid-fade reversal retargets.
+  let out = s
+  for (let i=0;i<120;i++) out = shelterStep(out,0,1/60)
+  assert.ok(out < .02)
+  const half = shelterStep(0,1,.45)
+  assert.ok(half > .55 && half < .7)
+  assert.ok(shelterStep(half,0,.45) < half)
+  // Degenerate inputs stay in bounds and still.
+  assert.equal(shelterStep(.5,1,0),.5)
+  assert.equal(shelterStep(.5,7,0),.5)
+  assert.ok(shelterStep(0,-3,1) === 0)
+})
+
+test('precipitation is shelter-gated in frame and wired from interiors/subway', async () => {
+  const {readFileSync} = await import('node:fs')
+  const read = p => readFileSync(new URL(p,import.meta.url),'utf8')
+  const atmo = read('../src/expansion/atmosphere.js')
+  assert.match(atmo,/function frame\(camera,shelterTarget=0\)/)
+  assert.match(atmo,/system\.object\.visible = amount > \.004 && shelter < \.98/)
+  assert.match(atmo,/uAlpha\.value = params\.alpha\*\(1-shelter\)/)
+  const index = read('../src/expansion/index.js')
+  assert.match(index,/interiors\.buildings\.some\(b => b\.inside\)/)
+  // Depth condition required: the subway zone also covers the street.
+  assert.match(index,/p\.y < STREET_Y-1\.2 && undergroundAt\(p\)/)
+  assert.match(index,/atmosphere\.frame\(ctx\.camera,sheltered \? 1 : 0\)/)
+})
+
+test('sun->moon directional handover blends, endpoints unchanged, no pop', () => {
+  const at = phase => directionalAt(sunAt(phase))
+  // Endpoints are the old swap values exactly: sunset/noon pure sun
+  // (warm, direction = sun, no dip), midnight pure moon (blue,
+  // opposite azimuth .55 up, no dip).
+  for (const phase of [0,.75]) {
+    const s = sunAt(phase), d = directionalAt(s)
+    assert.equal(d.moonAmt,0)
+    assert.equal(d.intensityScale,1)
+    assert.ok(d.colour[0] > d.colour[2], `warm at phase ${phase}`)
+    for (let i=0;i<3;i++)
+      assert.ok(Math.abs(d.direction[i]-[s.sun.x,s.sun.y,s.sun.z][i]) < 1e-9)
+  }
+  const mid = sunAt(.25), dm = directionalAt(mid)
+  assert.equal(dm.moonAmt,1)
+  assert.equal(dm.intensityScale,1)
+  assert.ok(dm.colour[2] > dm.colour[0], 'moonlight is blue')
+  const ml = Math.hypot(-mid.sun.x,.55,-mid.sun.z)
+  assert.ok(Math.abs(dm.direction[0]-(-mid.sun.x/ml)) < 1e-9)
+  assert.ok(Math.abs(dm.direction[1]-(.55/ml)) < 1e-9)
+  // Continuity sunset -> midnight at ~0.2s steps, straight through
+  // the old one-frame swap at elevation -.02: direction, colour and
+  // intensity scale all move in small increments, moonAmt monotonic.
+  let prev = at(0), prevAmt = 0
+  for (let phase=.0002;phase<=.25;phase+=.0002) {
+    const d = at(phase)
+    assert.ok(d.moonAmt >= prevAmt, `moonAmt fell at ${phase}`)
+    for (let i=0;i<3;i++) {
+      // ~.003 per rendered frame at 60fps; .04 bounds the 0.2s step.
+      assert.ok(Math.abs(d.direction[i]-prev.direction[i]) < .04,
+        `direction jump at phase ${phase}`)
+      assert.ok(Math.abs(d.colour[i]-prev.colour[i]) < .02,
+        `colour jump at phase ${phase}`)
+    }
+    assert.ok(Math.abs(d.intensityScale-prev.intensityScale) < .02,
+      `intensity jump at phase ${phase}`)
+    assert.ok(Math.abs(Math.hypot(...d.direction)-1) < 1e-9)
+    prev = d; prevAmt = d.moonAmt
+  }
+  assert.equal(prevAmt,1)
+  // Sunrise unwinds the same band: moonAmt falls monotonically back
+  // to pure sun, and the pure helper is direction-symmetric (the
+  // value at a phase is the same approached from either side).
+  prevAmt = 1
+  for (let phase=.45;phase<=.5;phase+=.0002) {
+    const d = at(phase)
+    assert.ok(d.moonAmt <= prevAmt, `moonAmt rose at ${phase}`)
+    prevAmt = d.moonAmt
+  }
+  assert.equal(at(.5).moonAmt,0)
+  assert.deepEqual(at(.013),at(.013))
+  // Crossover: direction passes high overhead, intensity dips to
+  // .45, colour midpoint is desaturated warm-grey, never green
+  // (an HSL hue lerp .07->.63 would put green on top).
+  const cross = directionalAt({sun:{x:1,y:-.08,z:0},elevation:-.08,night:.55})
+  assert.ok(Math.abs(cross.moonAmt-.5) < 1e-9)
+  assert.ok(cross.direction[1] > .8, `overhead ${cross.direction}`)
+  assert.ok(Math.abs(cross.intensityScale-.45) < 1e-9)
+  assert.ok(cross.colour[1] < cross.colour[0], `midpoint ${cross.colour}`)
+  // Lightning is exempt from the dip.
+  const flash = directionalAt({sun:{x:1,y:-.08,z:0},elevation:-.08,
+    night:.55,flash:1})
+  assert.equal(flash.intensityScale,1)
+})
+
+test('precipitation alpha ramps in from zero at onset, full when established', () => {
+  // No alpha floor pop when amount crosses the draw gate (.004) in
+  // either direction; established amounts keep their old alpha.
+  assert.equal(rainParams(0,.2).alpha,0)
+  assert.equal(snowParams(0,.2).alpha,0)
+  assert.ok(rainParams(.004,.2).alpha < .01)
+  assert.ok(snowParams(.004,.2).alpha < .01)
+  let prev = 0
+  for (const a of [.01,.03,.06,.1,.15]) {
+    assert.ok(rainParams(a,.2).alpha > prev); prev = rainParams(a,.2).alpha
+  }
+  assert.ok(Math.abs(rainParams(.15,.2).alpha-(.14+.48*.15)) < 1e-9)
+  assert.ok(Math.abs(rainParams(.78,.2).alpha-(.14+.48*.78)) < 1e-9)
+  assert.ok(Math.abs(snowParams(1,.2).alpha-.86) < 1e-9)
+})
+
+test('frame uses the blended directional, old elevation swap is gone', async () => {
+  const {readFileSync} = await import('node:fs')
+  const atmo = readFileSync(new URL('../src/expansion/atmosphere.js',
+    import.meta.url),'utf8')
+  assert.match(atmo,/const dir = directionalAt\(a\)/)
+  assert.match(atmo,/lighting\.sunIntensity\*dir\.intensityScale/)
+  assert.doesNotMatch(atmo,/a\.elevation < -\.02/)
 })

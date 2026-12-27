@@ -2,7 +2,9 @@
 // hydrants everywhere, litter bins and news boxes at the corners, mail
 // boxes at some, newsstands and bus shelters on the avenues, bike racks
 // downtown and in the Village, subway stairs at avenue corners from the
-// Village up, and sidewalk sheds along some fronts (a deck to land on).
+// Village up, sidewalk sheds along some fronts (a deck to land on), and
+// a bench facing the street along some block sides (the bench model was
+// already placed in plazas and lots, never on an ordinary pavement).
 // Models and their collision boxes: fixtures.js.
 import {inPlaza} from './plaza.js'
 import {BAND} from './common.js'
@@ -21,6 +23,9 @@ const odds = {
   newsbox: [.4,.2,.35,.3,.5,.15,.1,.05],
   mailbox: [.25,.15,.2,.2,.3,.15,.15,.1],
   rack:    [.2,.4,.45,.35,.15,.25,.15,.1],
+  // One bench a block side at most: commonest where people stroll and
+  // sit (Village, Upper), thinnest among the towers (FiDi, Midtown).
+  bench:   [.25,.35,.45,.4,.3,.45,.4,.3],
   newsstand:[.12,.03,.06,.06,.18,.04,.03,.02],
   shelter: [.15,.1,.12,.15,.2,.2,.2,.15],
   subway:  [.45,.15,.2,.2,.3,.18,.15,.12],
@@ -37,7 +42,10 @@ function place(out,shapes,kind,x,y,z,yaw,sx = 1,seed = 0) {
     shapes.push(x+c*u*sx+s*v,y+y0,z-s*u*sx+c*v,w*sx,h,d,yaw+a,0)
 }
 
-export function furnish(streets,band,footprints,y,rnd,out,shapes,{low = false,heights = []} = {}) {
+// avoid: [x,z,...] of what already stands by the kerb (trees, lamps,
+// signals), which a bench keeps clear of. benchRnd is the benches' own
+// stream, so adding them leaves every other kind where it was.
+export function furnish(streets,band,footprints,y,rnd,out,shapes,{low = false,heights = [],avoid = [],benchRnd = rnd} = {}) {
   const chance = kind => (odds[kind][band] ?? .1)*(low ? .5 : 1)
   for (const s of streets) {
     if (s.kind !== STREET) continue
@@ -93,6 +101,34 @@ export function furnish(streets,band,footprints,y,rnd,out,shapes,{low = false,he
           const sx = mx+nx*(depth/2-.55), sz = mz+nz*(depth/2-.55)
           out.scaffold.push(sx,y+3.45,sz,Math.atan2(-uz,ux),length,tall-3.45,1.1,rnd())
           shapes.push(sx,y+3.45+(tall-3.45)/2,sz,length,tall-3.45,1.1,Math.atan2(-uz,ux),0)
+        }
+      }
+      // A bench facing the street, mid-block: clear of the corners, of
+      // the trees, lamps and signals already standing by the kerb, and
+      // of any shed along the front. Its seat and back collide (the
+      // fixture's solids), so it can be landed and stood on.
+      if (spots.length >= 4 && benchRnd() < chance('bench')) {
+        const clearOf = (x,z) => {
+          for (let k = 0; k < avoid.length; k += 2)
+            if ((x-avoid[k])**2+(z-avoid[k+1])**2 < 1.7**2) return false
+          // Sheds placed so far: [x,y,z,yaw,length,...] a stride of 8.
+          const shed = out.shed.data
+          for (let k = 0; k < out.shed.count; k++) {
+            const sx = shed[8*k], sz = shed[8*k+2], yaw = shed[8*k+3], half = shed[8*k+4]/2
+            const dx = x-sx, dz = z-sz, c = Math.cos(yaw), s = Math.sin(yaw)
+            const along = Math.max(-half,Math.min(half,dx*c-dz*s))
+            if ((dx-along*c)**2+(dz+along*s)**2 < 1.7**2) return false
+          }
+          return true
+        }
+        for (let tries = 0; tries < 4; tries++) {
+          const k = 1+Math.floor(benchRnd()*(last-1))
+          if (used.has(k)) continue
+          const [x,z,yaw] = spots[k]
+          if (!free(x,z,.9) || !clearOf(x,z)) continue
+          used.add(k)
+          place(out,shapes,'bench',x,y,z,yaw,1,benchRnd())
+          break
         }
       }
     }

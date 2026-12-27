@@ -185,6 +185,35 @@ export function roadPlan(plan,bounds) {
     let from = a, to = b
     if (ends[0].crossing) { lay(a,a+head,0,1); from = a+head }
     if (ends[1].crossing) { lay(b-head,b,0,-1); to = b-head }
+    // Miter wedges at interior bends: each leg's sheet tile is cut
+    // square at the polyline vertex, leaving a wedge of bare land on
+    // the outside of every bend (the segmented-slab look on curved
+    // loop drives). Fill the outer wedge with a plain-asphalt
+    // triangle a hair under the sheet, so overlaps never z-fight.
+    for (let i = 0; i+1 < legs.length; i++) {
+      const l1 = legs[i], l2 = legs[i+1], at = l2.from
+      if (at < a+.3 || at > b-.3) continue
+      const cross = l1.ux*l2.uz-l1.uz*l2.ux
+      const dot = l1.ux*l2.ux+l1.uz*l2.uz
+      if (Math.abs(cross) < .06 || dot < .2) continue
+      const side = cross > 0 ? -1 : 1, w = width/2
+      const n1 = [-l1.uz*side,l1.ux*side], n2 = [-l2.uz*side,l2.ux*side]
+      const vx = l2.ax, vz = l2.az
+      const c1 = [vx-l1.uz*shift+n1[0]*w,vz+l1.ux*shift+n1[1]*w]
+      const c2 = [vx-l2.uz*shift+n2[0]*w,vz+l2.ux*shift+n2[1]*w]
+      // Intersection of the two outer kerb lines.
+      const den = l1.ux*l2.uz-l1.uz*l2.ux
+      const t = ((c2[0]-c1[0])*l2.uz-(c2[1]-c1[1])*l2.ux)/den
+      if (!(t > 0 && t < w*2.5)) continue
+      const tip = [c1[0]+l1.ux*t,c1[1]+l1.uz*t]
+      const [pu,pv,pw,ph] = atlas[part], m = .045
+      const uvAt = f => [(pu+m+f*(pw-2*m))/64,1-(pv+m+.5*(ph-2*m))/64]
+      const laneAt = ([x,z]) => [x-vx,z-vz,reach,reach]
+      tiles.push({poly:[c1,tip,c2,c1],
+        uv:[uvAt(.1),uvAt(.5),uvAt(.9),uvAt(.1)],
+        lane:[laneAt(c1),laneAt(tip),laneAt(c2),laneAt(c1)],
+        key:part,color,lift:LIFT-.004})
+    }
     const [p0,p1] = PLAIN[part], span = p1-p0
     while (to-from > .3) {
       const l = Math.min(to-from,span*(.55+.45*r()))
@@ -232,7 +261,41 @@ export function roadPlan(plan,bounds) {
     // segment tiles already meet.
     const trims = node.ways.map(w =>
       Math.min(clear(node,w),lengthOf(w.segment.points)/2))
-    if (Math.max(...trims) < .5) continue
+    if (Math.max(...trims) < .5) {
+      // A straight-through bend (degree 2, nothing to clear): the two
+      // square-cut sheet heads leave an outer wedge of bare land.
+      // Fill it with a plain triangle under the sheet, as lay() does
+      // at interior polyline bends.
+      if (node.ways.length === 2) {
+        const [w1,w2] = node.ways
+        const l1 = {ux:-w1.ux,uz:-w1.uz}, l2 = {ux:w2.ux,uz:w2.uz}
+        const cross = l1.ux*l2.uz-l1.uz*l2.ux
+        const dot = l1.ux*l2.ux+l1.uz*l2.uz
+        if (Math.abs(cross) >= .06 && dot > .2) {
+          const side = cross > 0 ? -1 : 1
+          const half = w => (w.segment.sides[0]+w.segment.sides[1])/2
+          const n1 = [-l1.uz*side,l1.ux*side], n2 = [-l2.uz*side,l2.ux*side]
+          const c1 = [node.x+n1[0]*half(w1),node.z+n1[1]*half(w1)]
+          const c2 = [node.x+n2[0]*half(w2),node.z+n2[1]*half(w2)]
+          const den = l1.ux*l2.uz-l1.uz*l2.ux
+          const t = ((c2[0]-c1[0])*l2.uz-(c2[1]-c1[1])*l2.ux)/den
+          const w = Math.max(half(w1),half(w2))
+          if (t > 0 && t < w*2.5) {
+            const tip = [c1[0]+l1.ux*t,c1[1]+l1.uz*t]
+            const part = partOf(w1.segment)
+            const [pu,pv,pw,ph] = atlas[part], m = .045
+            const uvAt = f => [(pu+m+f*(pw-2*m))/64,1-(pv+m+.5*(ph-2*m))/64]
+            const laneAt = ([x,z]) => [x-node.x,z-node.z,w+PAVEMENT,w+PAVEMENT]
+            const r = random(((Math.round(node.x*7)*83492791)^(Math.round(node.z*7)*2654435761))>>>0)
+            tiles.push({poly:[c1,tip,c2,c1],
+              uv:[uvAt(.1),uvAt(.5),uvAt(.9),uvAt(.1)],
+              lane:[laneAt(c1),laneAt(tip),laneAt(c2),laneAt(c1)],
+              key:part,color:tone(r),lift:LIFT-.004})
+          }
+        }
+      }
+      continue
+    }
     for (const [wi,w] of node.ways.entries()) {
       const trim = Math.max(.5,trims[wi])
       // The roadway either side of the centre line, looking out along w
@@ -302,7 +365,7 @@ export function layRoad(layer,tiles,y) {
   for (const t of tiles) {
     if (t.poly) {
       // Wound to face up: the layer draws a, c, b.
-      let [a,b,c,d] = t.poly.map(([x,z]) => [x,y+LIFT,z]), uv = t.uv, lane = t.lane
+      let [a,b,c,d] = t.poly.map(([x,z]) => [x,y+(t.lift ?? LIFT),z]), uv = t.uv, lane = t.lane
       if ((c[2]-a[2])*(b[0]-a[0])-(c[0]-a[0])*(b[2]-a[2]) < 0) { [a,b,c,d] = [d,c,b,a]; uv = [...uv].reverse(); lane = [...lane].reverse() }
       const base = layer.n
       layer.quad(a,b,c,d,up,{color:t.color,kind:'asphalt'},undefined,uv.flat())

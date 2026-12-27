@@ -235,3 +235,17 @@ test('the print is shed as the picture shrinks and returns as it grows back',()=
   low.quality(2)
   assert.equal(low.level,0,'a chosen level waits for the picture to grow back')
 })
+
+test('PC grade only at full quality in Real style',()=>{
+  const {ctx,style,frame}=stage()
+  ctx.u.real={value:1}
+  style.quality(2,true);frame(0)
+  assert.equal(ctx.u.extra.value.w,1,'full+Real gets PC grade')
+  style.quality(1,true);frame(1/60)
+  assert.equal(ctx.u.extra.value.w,0,'lower level sheds it')
+  style.quality(2,false);frame(2/60)
+  assert.equal(ctx.u.extra.value.w,0,'trim (not full) sheds it')
+  ctx.u.real.value=0
+  style.quality(2,true);frame(3/60)
+  assert.equal(ctx.u.extra.value.w,0,'Comic never gets it')
+})

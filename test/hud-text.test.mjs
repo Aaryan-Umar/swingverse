@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {text,timed,mapped} from '../src/game/routes/hud.js'
+import {text,timed,mapped,tipLabel} from '../src/game/routes/hud.js'
 
 // A label with the few parts of an element that text() touches.
 function label(words) {
@@ -62,4 +62,21 @@ test('the corner map shows in every state but the results', () => {
   for (const state of ['ready','run','left','idle']) assert.equal(mapped({state}),true,state)
   assert.equal(mapped({state:'idle',roaming:true}),true)
   assert.equal(mapped({state:'done'}),false)
+})
+
+// A checkpoint hidden behind a building shows only as a faint outline
+// through it (the ghost draw): the pointer names that outline, so it
+// reads as the checkpoint to head for. In plain sight it needs no
+// name, and a label of its own (the finish, a picked map marker) is
+// kept either way.
+test('the pointer names a checkpoint only while a building hides it', () => {
+  assert.equal(tipLabel({},false),'Next checkpoint')
+  assert.equal(tipLabel({},true),'')
+  assert.equal(tipLabel({label:'Finish'},false),'Finish')
+  assert.equal(tipLabel({label:'Finish'},true),'Finish')
+  assert.equal(tipLabel({label:'Grand Central'},false),'Grand Central')
+  // Wired to the occlusion the pointer already tests, not a guess.
+  const source=readFileSync(new URL('../src/game/routes/hud.js',import.meta.url),'utf8')
+  assert.match(source,/const seen=!motor \|\| motor\.cast\(camera\.position,point,\.03\)>d-\.4/)
+  assert.match(source,/text\(dest,tipLabel\(target,seen\)\)/)
 })

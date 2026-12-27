@@ -201,6 +201,36 @@ test('own sim: drivers stop for a pedestrian on the zebra, then resume', () => {
   assert.ok(sim.poseOf(0).z > 20,`leader never resumed: z=${sim.poseOf(0).z}`)
 })
 
+test('own sim: driver anticipates a crosser stepping off the kerb', () => {
+  const {cars,positions} = fakeFleet()
+  // Crosser steps off the kerb (x=-3.2) 12 m ahead of the leader
+  // (z=-46 at 8 m/s) and walks the zebra at 1.65 m/s. Braking only
+  // once they reached the lane band nosed the car into them
+  // (measured gap -0.9 m); anticipating the step-in stops it short.
+  const crossZ = -46+2.3+12
+  const shared = {player:{x:9,y:STREET_Y,z:crossZ},density:1,honk:null,
+    crossers:[{x:-3.2,z:crossZ,vx:1.65,vz:0}]}
+  const sim = createOwnSim({cars,positions,shared})
+  let minGap = Infinity, hit = false
+  for (let step = 0;step < 60*10;step++) {
+    const ped = shared.crossers[0]
+    if (ped) {
+      ped.x += 1.65/60
+      if (ped.x > 6) shared.crossers = []
+    }
+    sim.update(step/60,shared.player)
+    const pose = sim.poseOf(0), gap = crossZ-pose.z-2.3
+    if (ped && Math.abs(ped.x) < 1.4) minGap = Math.min(minGap,gap)
+    if (ped && Math.abs(ped.x) < .94 && Math.abs(crossZ-pose.z) < 2.3)
+      hit = true
+  }
+  assert.ok(!hit,'leader drove through the stepping-in crosser')
+  assert.ok(minGap > 1.6,`leader stopped too close: gap ${minGap}`)
+  // And once the zebra is clear it pulls away through it.
+  assert.ok(sim.poseOf(0).z > crossZ+4,
+    `leader never resumed: z=${sim.poseOf(0).z}`)
+})
+
 test('own sim: junction yield stops clear of a held crossing car', () => {
   // a drives +z on x=0, b drives +x on z=0; the player stops b inside
   // the junction and a must yield rather than drive through it.

@@ -84,6 +84,10 @@ export function film(ctx){
   const output=new T.ShaderMaterial({vertexShader:quad,fragmentShader:surface,depthTest:false,depthWrite:false,
     defines:low?{SHORT_TRACE:1}:{},
     uniforms:{...lens,...gestureLayer.uniforms,...climbing.uniforms,film:value(hdr.texture),stepSize:value(new T.Vector2()),
+      blur:value(new T.Vector2(0,0)),prevViewProj:value(new T.Matrix4()),
+      // FP lens layer: speed vignette, breath fog, rain droplets,
+      // foreground DOF (all 0 outside first person).
+      fpLens:value(new T.Vector4()),
       rain:ctx.rain,rainy:value(false),
       shafts:value(rays.texture),reflected:value(rays.textures[1]),shaftPx:value(new T.Vector2()),
       aura1:value(pyramid[1].texture),aura2:value(pyramid[2].texture),aura3:value(pyramid[3].texture),aura4:value(pyramid[5].texture)}})
@@ -200,7 +204,16 @@ export function film(ctx){
   // Live quality: the scene buffer's sample count and the light-shaft
   // buffer's size can change during play. Both reallocate like a resize.
   let shaft=low?5:3,width=1,height=1
-  function tune({samples:count=hdr.samples,shaftDivisor=shaft}){
+  // Motion-blur taps from the quality level (quality.js): the bare
+  // level sets 0 and the shader branch never runs there.
+  let blurTaps=low?0:6
+  // Last frame's view-projection, for reprojection blur; reset on a
+  // cut/resize so a respawn never smears across the city.
+  const prevViewProj=new T.Matrix4(),viewProj=new T.Matrix4()
+  const prevCamPos=new T.Vector3(),prevCamQuat=new T.Quaternion()
+  let blurFresh=true
+  function tune({samples:count=hdr.samples,shaftDivisor=shaft,motionBlur=blurTaps}){
+    blurTaps=motionBlur
     count=test&&(test.has('single')||test.has('two'))?samples:Math.min(count,r.capabilities.maxSamples)
     if(hdr.samples!==count){
       hdr.samples=count
@@ -212,7 +225,7 @@ export function film(ctx){
     }
   }
   function resize(w,h){
-    width=w;height=h
+    width=w;height=h;blurFresh=true
     gestureLayer.resize(w,h)
     hdr.setSize(w,h)
     pyramid.forEach((a,i)=>{a.setSize(Math.max(1,w>>(i+1)),Math.max(1,h>>(i+1)))})
@@ -221,7 +234,34 @@ export function film(ctx){
     output.uniforms.shaftPx.value.set(1/rays.width,1/rays.height)
     output.uniforms.stepSize.value.set(1/w,1/h)
   }
-  function expose(actor){
+  function expose(actor,dt=0){
+    // Motion blur ask: the lens's first-person state (game/camera.js
+    // publishes it on ctx), normalised to a 1/60s shutter so the
+    // smear is the same at any frame rate, gated by quality taps.
+    camera.updateMatrixWorld()
+    viewProj.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
+    const cut=blurFresh||camera.position.distanceTo(prevCamPos)>25||
+      Math.abs(camera.quaternion.dot(prevCamQuat))<.7
+    const ask=cut||dt<=0?0:(ctx.firstPerson?.blur??0)
+    output.uniforms.blur.value.set(
+      ask*Math.min(2,Math.max(.6,1/(60*dt||1))),blurTaps)
+    output.uniforms.prevViewProj.value.copy(cut?viewProj:prevViewProj)
+    // FP lens asks from the lens state (game/first-person.js via
+    // ctx.firstPerson): vignette and breath are already eased and
+    // blend-scaled there; rain droplets ride the weather's rain
+    // channel times the FP blend, sheltered underground; foreground
+    // DOF only where the quality level already pays for blur taps
+    // (bare level: 0, the shader branch never runs).
+    const fpState=cut?null:ctx.firstPerson
+    const fpBlend=fpState?.blend??0
+    output.uniforms.fpLens.value.set(
+      fpState?.vignette??0,
+      fpState?.breath??0,
+      (u.weather?.value.x??0)*fpBlend*(camera.position.y>-2.51?1:0),
+      blurTaps>0?(fpState?.dof??0):0)
+    prevViewProj.copy(viewProj)
+    prevCamPos.copy(camera.position);prevCamQuat.copy(camera.quaternion)
+    blurFresh=false
     r.setRenderTarget(hdr)
     r.render(scene,camera)
     let read=hdr
@@ -250,5 +290,5 @@ export function film(ctx){
     r.setRenderTarget(null)
     r.render(plane,frame)
   }
-  return {expose,resize,tune}
+  return {expose,resize,tune,cut(){blurFresh=true}}
 }

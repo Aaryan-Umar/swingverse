@@ -310,14 +310,14 @@ async function desktop(){
   await through(1)
   assert.equal((await peek()).mark,2)
 
-  // Fly past the next ring outside its rim: the miss is called at once.
-  // A sphere counts from any side, so there is no miss to call.
-  const [x,ry,z,r,kind]=rings[2],[nx,nz]=facing(2),wide=r+12
-  if(kind==='ring'){
-    await warp([x-nx*20-nz*wide,ry,z-nz*20+nx*wide],[nx*3,0,nz*3])
-    await warp([x+nx*6-nz*wide,ry,z+nz*6+nx*wide],[nx*3,0,nz*3])
-    await shows('.note',/^Missed: turn back$/)
-  }
+  // Fly past the next checkpoint outside it — a ring outside its rim, a
+  // sphere gone by across the way in — in steps a body could cover in a
+  // tick: the miss is called at once.
+  const [x,ry,z,r]=rings[2],[nx,nz]=facing(2),wide=r+12
+  await warp([x-nx*20-nz*wide,ry,z-nz*20+nx*wide],[nx*3,0,nz*3])
+  for(let d=-18;d<=24;d+=2)
+    await warp([x+nx*d-nz*wide,ry,z+nz*d+nx*wide],[nx*3,0,nz*3])
+  await shows('.note',/^Missed: turn back$/)
   assert.equal((await peek()).mark,2)
   // The arrow at the edge gives the way back and the distance.
   const y=150

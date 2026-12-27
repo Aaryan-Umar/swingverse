@@ -9,7 +9,7 @@ import { course } from './chosen.js'
 import { time } from './hud.js'
 import { check, reasons, suggest, longest, plain } from './names.js'
 import { typing, tidied, refusal, spun } from './entry.js'
-import { shown, counted, everyone } from './board.js'
+import { shown, counted, everyone, emptyBoard } from './board.js'
 import { cityName } from '../../map.js'
 import { css } from '../../player/wardrobe.js'
 
@@ -417,16 +417,17 @@ export function racePanel({host,board:own,view,device,outfits}) {
     get('.where').textContent = where()
   }
 
-  // The words for a board with nothing to show: loading, out of reach, or
-  // older than the game on the server.
+  // The words for a board with nothing to show: loading, out of reach,
+  // older than the game on the server, or no board on this site at all
+  // (board.js emptyBoard, which also says which way out to offer).
   function empty(node) {
-    const old = board.status === 'stale'
-    node.textContent = loading && !old ? 'Loading…' : old ? 'The game has been updated.' : 'Can’t reach the leaderboard right now.'
-    if (loading && !old) return
+    const {text,action} = emptyBoard(board.status,!!loading)
+    node.textContent = text
+    if (!action) return
     const again = document.createElement('button')
     again.type = 'button'
-    again.className = old ? 'refresh' : 'reload'
-    again.textContent = old ? 'Reload the page' : 'Try again'
+    again.className = action === 'reload' ? 'refresh' : 'reload'
+    again.textContent = action === 'reload' ? 'Reload the page' : 'Try again'
     node.append(' ',again)
   }
 
@@ -451,11 +452,12 @@ export function racePanel({host,board:own,view,device,outfits}) {
     pinned.replaceChildren()
     pinned.hidden = true
     const named = board.name
-    rename.hidden = !named
+    // No board on this site: nothing to rename on, and no run to offer up.
+    rename.hidden = !named || board.status === 'none'
     rename.querySelector('b').textContent = named
     // A finished run of this visit that is not on the board yet.
     const held = origin === 'menu' ? board.held : null
-    unsent.hidden = !held || board.status === 'stale'
+    unsent.hidden = !held || !board.available || board.status === 'stale'
     if (held) unsent.firstChild.textContent = 'Your '+time(held.result.time)+' isn’t on the board yet.'
     if (!data) {
       empty(state)
@@ -490,7 +492,11 @@ export function racePanel({host,board:own,view,device,outfits}) {
     view('race')
     editing(false)
     data = null
-    fetchBoard().then(paint)
+    // A site known to have no board is not asked again (board.retry's
+    // rule too): the panel paints its 'none' words at once, with no
+    // loading flash. Every other state is asked, so a board still
+    // unknown on opening loads, or says why it cannot.
+    if (board.status !== 'none') fetchBoard().then(paint)
     paint()
     // The board's own tab when it has two, else its rows.
     queueMicrotask(()=>(table.querySelector('.tabs [aria-selected="true"]') || scroller).focus({preventScroll:true}))

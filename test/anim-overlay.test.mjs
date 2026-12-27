@@ -258,3 +258,110 @@ test('clip wrists stay in line with the forearm at idle and walk', async () => {
       `speed ${speed} worst wrist bend ${(worst*180/Math.PI).toFixed(1)}deg`)
   }
 })
+
+test('clip changes crossfade instead of dipping through the solver', () => {
+  // Regression: the single clip slot decayed the outgoing clip to
+  // <.05 before swapping (~.25 s), so combo clips chained at .21 s
+  // arrived a move late / after their hit frame and locomotion->
+  // combat boundaries dipped through the bare solver pose. Two
+  // constant opposite poses isolate the blend: idle holds the arm
+  // at +1.2 rad, walk at -1.2, solver pose is identity (0).
+  const {root,bones,hip} = rig()
+  const names = bones.map(b => b.name)
+  const clipOf = angle => {
+    const q = new Int16Array(2*names.length*4)
+    for (let f = 0; f < 2; f++)
+      names.forEach((n,i) => {
+        const o = (f*names.length+i)*4
+        if (n === 'upperarm_l') {
+          q[o] = Math.round(Math.sin(angle/2)*32767)
+          q[o+3] = Math.round(Math.cos(angle/2)*32767)
+        } else q[o+3] = 32767
+      })
+    return {dur:1,fps:2,frames:2,
+      data:Buffer.from(q.buffer).toString('base64'),
+      hip:Buffer.from(new Int16Array(6).buffer).toString('base64')}
+  }
+  const overlay = createAnimOverlay(bones,root,{
+    MIXAMO_BONES:names,
+    MIXAMO_CLIPS:{idle:clipOf(1.2),walk:clipOf(-1.2)}})
+  overlay.setSource('mixamo')
+  const arm = bones.find(b => b.name === 'upperarm_l')
+  const loco = over => ({idle:0,walk:0,jog:0,sprint:0,strafe:0,
+    backpedal:0,strafeSide:0,dirAngle:0,...over})
+  let tick = 0
+  const frame = l => {
+    for (const b of bones) b.quaternion.identity()
+    hip.position.set(0,.95,0); root.updateMatrixWorld(true)
+    overlay.apply(tick/60,1/60,action({free:{tick:tick++,loco:l,
+      idleTier:0,crouch:0,crouching:false}}),false)
+    root.updateMatrixWorld(true)
+    return 2*Math.atan2(arm.quaternion.x,arm.quaternion.w)
+  }
+  let angle = 0
+  for (let i = 0; i < 90; i++) angle = frame(loco({idle:1}))
+  assert.ok(angle > 1,`idle settled ${angle}`)
+  const angles = []
+  for (let i = 0; i < 18; i++) angles.push(frame(loco({walk:1})))
+  // Incoming clip is clearly present within 100 ms (the old gate
+  // still showed the decaying idle pose, angle ~+.35, at 100 ms).
+  assert.ok(angles[5] < -.3,`walk present at 100ms ${angles[5]}`)
+  // No solver dead zone: only the frames actually crossing between
+  // the two poses pass near identity (old blend: ~6 frames).
+  const dead = angles.filter(a => Math.abs(a) < .15).length
+  assert.ok(dead <= 3,`solver dead-zone frames ${dead}`)
+  // And no pop: bounded per-frame travel throughout.
+  let prevAngle = angle
+  for (const a of angles) {
+    assert.ok(Math.abs(a-prevAngle) < .5,
+      `pop ${prevAngle} -> ${a}`)
+    prevAngle = a
+  }
+  assert.ok(angles.at(-1) < -.65,`walk settled ${angles.at(-1)}`)
+})
+
+test('swing with Infinity catchAge keeps every bone finite', () => {
+  // catchAge stays Infinity until a fast catch; sampling the
+  // swing clip at Infinity made all bone quaternions NaN and
+  // the body vanished mid-swing (Nathan 2026-12-26).
+  const {root,bones} = rig()
+  const overlay = createAnimOverlay(bones,root)
+  overlay.setFirstPerson(true)
+  for (let i = 0; i < 30; i++)
+    overlay.apply(i/60,1/60,action({mode:'swing',hand:-1,anchor:{},
+      tension:.8,age:i/60,speed:20,velocity:{x:0,y:2,z:20}}),false)
+  root.updateMatrixWorld(true)
+  for (const b of bones) {
+    assert.ok(Number.isFinite(b.quaternion.x+b.quaternion.y+
+      b.quaternion.z+b.quaternion.w), b.name+' quaternion finite')
+    assert.ok(Number.isFinite(b.position.x+b.position.y+b.position.z),
+      b.name+' position finite')
+  }
+})
+
+test('model never vanishes: stale free on a wall, missing wind, Infinity carriage', () => {
+  // Nathan 2026-12-26: "sometimes it just disappears the model".
+  // Holes found: stride shaping read free.climbPhase after the
+  // free state went stale (race) on a wall -- a throw mid-tick;
+  // combat pose without wind NaN'd the hip; an Infinity carriage
+  // angle passed turn() and NaN'd bone quaternions.
+  const {root,bones} = rig()
+  const overlay = createAnimOverlay(bones,root)
+  overlay.setFirstPerson(true)
+  const fm = createFreeMove()
+  fm.state.tick = 1
+  // Tick the free state once, then let it go stale (>0.3 s) while
+  // the action stays on a wall.
+  overlay.apply(0,1/60,action({mode:'wall',speed:3,free:fm.state}),false)
+  for (let i = 1; i <= 30; i++)
+    overlay.apply(i/60,1/60,action({mode:'wall',speed:3,free:fm.state,
+      combat:{name:'finisher',u:.2,side:1,strike:.5,
+        carriage:{inward:Infinity,lift:NaN,guard:Infinity,forward:0}}}),false)
+  root.updateMatrixWorld(true)
+  for (const b of bones) {
+    assert.ok(Number.isFinite(b.quaternion.x+b.quaternion.y+
+      b.quaternion.z+b.quaternion.w), b.name+' quaternion finite')
+    assert.ok(Number.isFinite(b.position.x+b.position.y+b.position.z),
+      b.name+' position finite')
+  }
+})

@@ -15,6 +15,10 @@ import {overCarriageway} from './road/posts.js'
 // raised a kerb's step over the road sheet where the strip is trimmed
 // clear of carriageways (below).
 export const PAVING = {color:[.52,.48,.53],kind:'stone',ao:.95}
+// Deep open ground (tower-in-park grounds, campus lawns) is grass
+// past a paved path by the kerb, not a stone plaza to the fronts.
+export const LAWN = {color:[.16,.29,.08],kind:'leaf',ao:.95}
+export const LAWN_DEPTH = 13, PATH_DEPTH = 3.3
 const KERB = {color:[.62,.58,.6],kind:'stone',ao:.9}
 const STEP = 3, REACH = 45, RISE = .1
 
@@ -106,7 +110,12 @@ export function pave(layer,strips,y) {
   for (const s of strips) {
     const at = (x,z,o,h) => [x+s.nx*o,h,z+s.nz*o]
     const top = y+RISE
-    quad(at(s.x0,s.z0,s.from+.3,top),at(s.x1,s.z1,s.from+.3,top),at(s.x1,s.z1,s.to,top),at(s.x0,s.z0,s.to,top),up,PAVING)
+    if (s.to-s.from > LAWN_DEPTH) {
+      const path = s.from+PATH_DEPTH
+      quad(at(s.x0,s.z0,s.from+.3,top),at(s.x1,s.z1,s.from+.3,top),at(s.x1,s.z1,path,top),at(s.x0,s.z0,path,top),up,PAVING)
+      quad(at(s.x0,s.z0,path,top-.02),at(s.x1,s.z1,path,top-.02),at(s.x1,s.z1,s.to,top-.02),at(s.x0,s.z0,s.to,top-.02),up,LAWN)
+    } else
+      quad(at(s.x0,s.z0,s.from+.3,top),at(s.x1,s.z1,s.from+.3,top),at(s.x1,s.z1,s.to,top),at(s.x0,s.z0,s.to,top),up,PAVING)
     quad(at(s.x0,s.z0,s.from,top+.02),at(s.x1,s.z1,s.from,top+.02),at(s.x1,s.z1,s.from+.3,top+.02),at(s.x0,s.z0,s.from+.3,top+.02),up,KERB)
     quad(at(s.x0,s.z0,s.from,y-.05),at(s.x1,s.z1,s.from,y-.05),at(s.x1,s.z1,s.from,top+.02),at(s.x0,s.z0,s.from,top+.02),[-s.nx,0,-s.nz],KERB)
   }

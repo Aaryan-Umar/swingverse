@@ -8,24 +8,72 @@
 // lays out those circuits and their stops; the fleet's own solver (drive)
 // and makes (convoys) do the rest, and its fleet() draws them.
 // Plain arithmetic: runs on the page and in tests alike.
-import {convoys,drive,enamel,halfLength,phase,separate} from '../../world/street/fleet.js'
+import {convoys,drive,enamel,halfLength,halfWidth,separate} from '../../world/street/fleet.js'
 import {rng} from '../../world/batch.js'
 import {inPlaza} from '../dress/plaza.js'
 import {sides} from '../road/page.js'
-import {zoneAt} from '../plan.js'
+import {signalPhase,zoneAt} from '../plan.js'
 
 // The signal cycle, seconds: one stretch a queue.
 export const CYCLE = 30
 // The shortest stretch between stops: the fleet's start and stop need four
 // seconds each at cruising pace, and a waiting queue 30 m behind its bar.
-export const SHORTEST = 38
+// 46, not the bare 38 that fits: on a 38 m stretch the waiting queue's
+// tail (30 m of cars plus QUEUE_SPREAD) stands in the junction behind,
+// where the cross queue drives through it. Measured over 120 one-second
+// samples of the whole island, 38 -> 46 (with the spread and turn floor
+// below) took overlapping car pairs from a mean of 38.6 a sample to
+// 37.1 and the worst sample from 89 to 79, for 1.4% fewer cars; the
+// cross-traffic class fell 10.7 -> 8.4 a sample.
+export const SHORTEST = 46
 // The longest: a queue must reach its next stop within its cycle.
 export const LONGEST = 150
 // Lanes each way that carry a circuit.
 export const MOST = 3
 // The lowest cruising pace the fleet gives a queue, its start and stop,
 // and the most a car lags its queue's start, for the stretches' timing.
-const SLOWEST = 7.13, RAMP = 4, LAG = 1.35
+const SLOWEST = 7.13, RAMP = 4, LAG = 3.2
+// Extra start delay for each car back in an island queue, seconds, and
+// extra stopped spacing a car back, metres. The fleet's own lag
+// (.041 a metre of offset) sets a queue off almost as one: measured
+// over the island's queues, the leader-to-tail start wave was a median
+// 0.40 s, about 0.28 s a car, where a real queue discharges nearer a
+// second a car, and its stopped gaps were 1.4-2.6 m. Adding these a
+// car back (the leader unchanged) takes the wave medians to about
+// 1.1 s and 0.9 s a car. The wave stops short of the full second on
+// purpose: at 0.65 a car the tail was still short of its next bar when
+// its stretch rolled over, and the queue behind, held by the solver's
+// cap behind that tail, jumped forward on release. The tail-clear
+// margin in path() below grows with it (6.5 to 8.5 s), so the queue
+// ahead is spaced to be gone before the queue behind arrives. The
+// spacing is what the turn slowing below spends: a queue compresses
+// as its leader eases for a bend, and without the extra room that
+// compression drew followers into the car ahead -- measured over a
+// signal cycle, overlapping car pairs averaged 47 a sample with the
+// slowing alone against 42 before it, and 43 with the spacing and
+// wave together, the worst sample down from 108 pairs to 89.
+// (Spread since raised 1.5 -> 2.0 with SHORTEST above: the longer
+// stretch is what gives the wider-spaced tail somewhere to stand;
+// 2.2+ made a held tail jump on cap release, smoothness-tested.)
+export const QUEUE_WAVE = .6, QUEUE_SPREAD = 2.0
+// Turning pace: the fleet cruises every stretch at about 7.4 m/s and
+// its start/stop ramps are the only slowing, so a queue's followers
+// reach a junction bend at full pace however tight it is. Measured
+// over a signal cycle (poses every 0.25 s, lateral acceleration from
+// the velocity change), 1.7% of moving-car samples exceeded
+// 3 m/s^2 sideways and the 99th percentile was 4.7 m/s^2 -- a
+// 7 m-radius turn taken at cruising pace is over 7 m/s^2, where a
+// city driver takes it nearer 2-3. Each circuit therefore carries
+// slow zones (slowZones below, read by the fleet's drive): through a
+// bend tighter than TURN_LAT at cruising pace a car eases to the pace
+// that holds TURN_LAT, never below TURN_FMIN of cruising (the bound
+// that keeps a queue's spacing from closing up into the car ahead),
+// then makes the lost metres back on the straight after, so arrival
+// at the next bar and the signal spacing are unchanged.
+// TURN_FMIN since raised .8 -> .88: with the wider queue spread the
+// compression into a bend no longer needs the deep ease, and the
+// shallower floor keeps followers out of the leader (same measure).
+export const TURN_LAT = 2.4, TURN_PACE = 7.4, TURN_FMIN = .88
 
 // A travel lane's width, and a parking lane's, as the roadway is laid.
 export const LANE = 3.13, PARKING = 2.4
@@ -269,7 +317,7 @@ export function circuits(plan) {
   const done = new Uint8Array(units.length), loops = []
   for (let k0 = 0; k0 < units.length; k0++) {
     if (done[k0]) continue
-    const points = [], stops = []
+    const points = [], stops = [], turns = []
     let k = k0
     while (!done[k]) {
       done[k] = 1
@@ -278,13 +326,93 @@ export function circuits(plan) {
       const n = list[u.road].to, after = units[next[k]]
       const [ux,uz] = heading(p,true), [vx,vz] = heading(after.points,false)
       if (signal[n]) stops.push([points.length/2-1,n,Math.abs(uz) > Math.abs(ux)])
+      // A turn worth indicating: the circuit leaves this street (or
+      // turns back on itself at a dead end) bent more than about
+      // twenty degrees from the way in. Following the same street
+      // round a bend is not a turn, however sharp the road. The sign
+      // is the fleet's motion convention (drive): -1 a right turn,
+      // +1 a left, as the Manhattan bends already report theirs.
+      const dot = ux*vx+uz*vz
+      if (dot < .94 && (list[after.road].street !== list[u.road].street || dot < -.5))
+        turns.push([points.length/2-1,ux*vz-uz*vx > 0 ? -1 : 1])
       points.push(...bend(p[p.length-2],p[p.length-1],ux,uz,after.points[0],after.points[1],vx,vz))
       k = next[k]
     }
     const first = list[units[k0].road]
-    loops.push({points,stops,band:first.band,cls:first.cls})
+    loops.push({points,stops,turns,band:first.band,cls:first.cls})
   }
   return {list,flow,units,loops}
+}
+
+// The circuit's slow zones for tight bends, as flat
+// [start, bend end, recovery end, metres lost] quadruples in distance
+// along the circuit, in order of their starts. Curvature is the
+// heading change over the six metres centred on each point of
+// the circuit -- a car's own length, near enough -- so a kink where
+// the street polyline joints counts as the tight bend it is. The lost
+// metres are the depth of the lag drive() eases a car into across
+// [start, bend end] and back out of across the recovery, chosen so
+// the slowest pace in the bend is the TURN_LAT pace above; the
+// recovery is long enough that making the metres back never asks
+// for more than about a twelfth over cruising pace.
+function slowZones(p,cum,total) {
+  const n = p.length/2, theta = new Float64Array(n)
+  for (let k = 0; k < n; k++) {
+    const b = (k+1)%n
+    theta[k] = Math.atan2(p[2*b]-p[2*k],p[2*b+1]-p[2*k+1])
+  }
+  const headingAt = s => {
+    s %= total
+    if (s < 0) s += total
+    let lo = 0, hi = n
+    while (hi-lo > 1) { const m = (lo+hi) >> 1; if (cum[m] <= s) lo = m; else hi = m }
+    return theta[lo]
+  }
+  const least = TURN_LAT/(TURN_PACE*TURN_PACE), runs = []
+  for (let k = 0; k < n; k++) {
+    const s = cum[k]
+    let d = headingAt(s+3)-headingAt(s-3)
+    while (d > Math.PI) d -= 2*Math.PI
+    while (d < -Math.PI) d += 2*Math.PI
+    const kappa = Math.abs(d)/6
+    if (kappa <= least) continue
+    const last = runs.at(-1)
+    if (last && s-last.end < 10) { last.end = s; last.kpeak = Math.max(last.kpeak,kappa) }
+    else runs.push({start:s,end:s,kpeak:kappa})
+  }
+  // A bend across the circuit's seam is one run, not two.
+  if (runs.length > 1 && runs[0].start+total-runs.at(-1).end < 10) {
+    const first = runs.shift(), last = runs.at(-1)
+    last.end = first.end+total
+    last.kpeak = Math.max(last.kpeak,first.kpeak)
+  }
+  const zones = []
+  const settle = z => {
+    const width = z.s1-z.s0
+    const pace = Math.max(TURN_FMIN,Math.min(1,
+      Math.sqrt(TURN_LAT/(TURN_PACE*TURN_PACE*z.kpeak))))
+    z.lost = Math.min(2.6,(1-pace)*width/1.5)
+    z.r1 = z.s1+Math.min(48,Math.max(16,z.lost/.055))
+  }
+  for (const run of runs) {
+    let s0 = run.start-4, s1 = run.end+4
+    if (s1-s0 < 10) { const mid = (s0+s1)/2; s0 = mid-5; s1 = mid+5 }
+    const z = {s0,s1,kpeak:run.kpeak}
+    settle(z)
+    // A bend and its recovery covering the whole circuit (the
+    // shortest loops) has nowhere to make the metres back: leave it.
+    // Zones may otherwise overlap a neighbour's recovery; drive()
+    // sums the lags, so the pace through back-to-back bends is the
+    // two easings together rather than a jump between them.
+    if (z.lost >= .12 && z.r1-z.s0 < Math.min(total-20,220)) zones.push(z)
+  }
+  // Starts in [0, total) for drive()'s search; a zone may run past
+  // the seam, and drive() reads it there.
+  for (const z of zones) if (z.s0 < 0) { z.s0 += total; z.s1 += total; z.r1 += total }
+  zones.sort((a,b) => a.s0-b.s0)
+  const out = new Float32Array(zones.length*4)
+  zones.forEach((z,i) => out.set([z.s0,z.s1,z.r1,z.lost],4*i))
+  return out
 }
 
 // A circuit as the fleet's path: closed, its stops spaced for the fleet's
@@ -331,9 +459,28 @@ export function path(loop,junctions,plan = null) {
     for (let q = 1; q < parts; q++) stops.push({s:a+(b-a)*q/parts,j:-1})
   }
   // Phases: the signal's at each stop bar, the one before at the others;
-  // then later where a queue would not reach its next stop in time.
+  // then later where a queue would not reach its next stop in time. A
+  // queue that turns left at its bar (its heading forty metres past the
+  // bar bent left of its heading at it, as the assignment above reads a
+  // left) wants its phase five and a half seconds lower: it sets off
+  // that much later into its green, behind the oncoming platoon it
+  // crosses, instead of through it. Lefts on the same green as the
+  // oncoming straight flow were the largest class of cars drawn in one
+  // place at a junction. The signal's stagger is damped (plan.js
+  // signalPhase) so the fifteen seconds between the axes, this offset
+  // and the stagger still fit the solver's range below; the spacing
+  // pass after this one may still move a phase off its want where a
+  // queue would otherwise arrive at a bar before the queue ahead has
+  // left it, which is the lesser wrong there.
   const L = stops.length
-  const want = stops.map(s => s.j >= 0 ? phase(junctions[s.j][0],junctions[s.j][1],s.alongZ) : null)
+  const want = stops.map(s => {
+    if (s.j < 0) return null
+    place(spot,0,s.s-4)
+    const ux = spot[2], uz = spot[3]
+    place(spot,0,s.s+40)
+    const left = ux*spot[2]+uz*spot[3] < .7 && spot[2]*-uz+spot[3]*ux < 0
+    return signalPhase(junctions[s.j][0],junctions[s.j][1],s.alongZ)-(left ? 5.5 : 0)
+  })
   const phases = new Float64Array(L)
   const first = want.findIndex(v => v !== null)
   for (let q = 0; q < L; q++) {
@@ -341,11 +488,29 @@ export function path(loop,junctions,plan = null) {
     phases[i] = want[i] ?? (q ? phases[(i-1+L)%L] : 0)
   }
   const need = i => ((i+1 < L ? stops[i+1].s : stops[0].s+total)-stops[i].s)/SLOWEST+RAMP+LAG
+  // A queue must not arrive at a bar before the queue ahead has left
+  // it: where a circuit turns, the signal phase drops by the cross
+  // street's fifteen seconds, and on a short stretch the queue behind
+  // reached the bar while the queue ahead still waited there, the two
+  // drawn in the same place. Departing that bar a little early (a
+  // higher phase) is the lesser wrong: the cross traffic it waits for
+  // set off fifteen seconds before it either way. duration is the
+  // fleet's own timing for the stretch (drive: pace from the phase
+  // gap, four seconds of start and stop), and the margin lets the
+  // ahead queue's tail clear the bar — 8.5 s, grown from 6.5 with
+  // QUEUE_WAVE: a tail that sets off half a second a car later needs
+  // that much more room to be gone, or the queue behind is held by
+  // the solver's cap and jumps when the cap releases.
+  const stretch = i => (i+1 < L ? stops[i+1].s : stops[0].s+total)-stops[i].s
   for (let pass = 0; pass < 4*L+8; pass++) {
     let changed = false
     for (let i = 0; i < L; i++) {
       const k = (i+1)%L, most = phases[i]+CYCLE-need(i)
       if (phases[k] > most+1e-9) { phases[k] = most; changed = true }
+      const gap = phases[i]-phases[k]
+      const pace = Math.max(5.05,7.41-Math.max(0,gap-3.14)*.49)
+      const least = phases[i]-(stretch(i)/pace+RAMP)+8.5
+      if (phases[k] < least-1e-9) { phases[k] = least; changed = true }
     }
     if (!changed) break
   }
@@ -364,9 +529,15 @@ export function path(loop,junctions,plan = null) {
     place(bounds,4*j,(a+b)*.5)
     bounds[4*j+2] = .5*(b-a)+1
   }
-  // side: no turn signals, and no broad phase by a single axis.
+  // The circuit's turns as [distance along, signal] pairs in order,
+  // for the fleet's drive() to light the indicators on the approach:
+  // without them an island car never indicated at all, however sharp
+  // the junction it was about to take.
+  const turns = new Float32Array((loop.turns?.length ?? 0)*2)
+  loop.turns?.forEach(([k,dir],i) => { turns[2*i] = cum[k]; turns[2*i+1] = dir })
+  // side: no broad phase by a single axis.
   return {stops:rows,at:place,bounds,groups:[],pad:0,side:true,center:NaN,curvature:0,turn:0,
-    near:false,length:total,band:loop.band}
+    turns,slow:slowZones(p,cum,total),near:false,length:total,band:loop.band}
 }
 
 // Parked cars along both kerbs of the streets with traffic (not the
@@ -473,6 +644,37 @@ export function kerbside(plan,{list,units,loops},{seed = 914,passing = crossed(l
     for (const e of ALONG) if (passing(x+hx*e,z+hz*e,hx,hz)) return null
     return {x,z,dx:hx,dz:hz,type,paint:enamel(type,u)}
   }
+  // No two parked cars in one place: the spaces are spaced along each
+  // kerb alone, so where kerbs meet at a sharp corner, or a street bends
+  // at a joint, one kerb's car can land on another's. The cars kept are
+  // filed by 6 m squares -- a van's diagonal is under 5.9 m, so a car it
+  // could touch stands in its square or the next -- and a drawn car
+  // whose outline meets a kept one's is turned away. The draw is made
+  // either way, so every other space keeps the car it had.
+  const kept = new Map()
+  const radius = (c,ax,az) =>
+    Math.abs(c.dx*ax+c.dz*az)*halfLength(c.type)+Math.abs(-c.dz*ax+c.dx*az)*halfWidth(c.type)
+  const meets = (car,other,ex,ez) => {
+    for (let k = 0; k < 4; k++) {
+      const c = k < 2 ? car : other, ax = k%2 ? -c.dz : c.dx, az = k%2 ? c.dx : c.dz
+      if (Math.abs(ex*ax+ez*az) >= radius(car,ax,az)+radius(other,ax,az)) return false
+    }
+    return true
+  }
+  const place = car => {
+    const i = Math.floor(car.x/6), j = Math.floor(car.z/6)
+    for (let a = i-1; a <= i+1; a++) for (let b = j-1; b <= j+1; b++) {
+      const near = kept.get(cellKey(a,b))
+      if (near) for (const n of near) {
+        const other = out[n], ex = other.x-car.x, ez = other.z-car.z
+        if (ex*ex+ez*ez <= 34.8 && meets(car,other,ex,ez)) return
+      }
+    }
+    const key = cellKey(i,j)
+    if (!kept.has(key)) kept.set(key,[])
+    kept.get(key).push(out.length)
+    out.push(car)
+  }
   plan.streets.forEach((s,i) => {
     if (s.cls === 3 || s.oneway === 2) return
     const lanes = fitted(s)
@@ -511,7 +713,7 @@ export function kerbside(plan,{list,units,loops},{seed = 914,passing = crossed(l
           const facing = Math.atan2(ux*ahead,uz*ahead)
           let car = city ? draw(r,cab,x,z,facing) : null
           if (own) car = z2() <= fill*zone.parked ? draw(z2,zone.taxis >= 0 ? zone.taxis : cab,x,z,facing) : null
-          if (car) out.push(car)
+          if (car) place(car)
         }
         total += l
       }
@@ -546,7 +748,7 @@ function zoned(plan,paths,cars) {
       const half = halfLength(type), offset = tail+half
       if (offset+half > QUEUE) break
       const car = {type,paint:enamel(type,r),offset,id:cars.length,near:last.near,curve:last.curve,
-        lag:.041*offset+.09*Math.sin(cars.length*3.39)}
+        lag:.041*offset+.09*Math.sin(cars.length*3.39)+line.length*QUEUE_WAVE}
       cars.push(car); line.push(car)
       tail = offset+half+.8+.5*r()
     }
@@ -565,7 +767,15 @@ export function traffic(plan,{seed = 72641} = {}) {
     convoys(r,cars,p,loop.cls === 1,0,p.stops.length-1,p.band >= 6,false)
   }
   for (const p of paths) for (const {line} of p.groups)
-    for (let j = 0; j < line.length; j++) separate(line[j],line[j-1],null)
+    for (let j = 0; j < line.length; j++) {
+      separate(line[j],line[j-1],null)
+      // The queue sets off car by car, not as one, with room to
+      // compress into a bend (QUEUE_WAVE and QUEUE_SPREAD above).
+      // The fleet's lag is .041 a metre of offset, so the spread
+      // carries its share of lag with it.
+      line[j].offset += j*QUEUE_SPREAD
+      line[j].lag += j*(QUEUE_WAVE+.041*QUEUE_SPREAD)
+    }
   if (plan.zones?.length) zoned(plan,paths,cars)
   return {cars,paths,loops:loops.length,positions:drive(paths),parked:kerbside(plan,made)}
 }
