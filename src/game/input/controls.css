@@ -103,12 +103,21 @@
   0%,8%,100% {opacity:0}
   15%,89% {opacity:1}
 }
-/* A wide screen has room for one more key on the strip. */
+/* A wide screen has room for more keys on the strip. The keyboard
+   strip also carries V (first/third) and N (map) at every width, as
+   the gamepad strip carries View and Y, so its roomy extras wait
+   for a wider screen and its grid starts sooner. */
+@media (max-width:1299px) {
+  .ink-controls .cue .keys .roomy {display:none}
+}
 @media (max-width:1149px) {
   .ink-controls .cue .roomy {display:none}
 }
 @media (max-width:990px) {
   .ink-controls .cue :is(.keys,.gamepad) {gap:12px}
+}
+@media (max-width:900px) {
+  .ink-controls .cue .keys {display:grid;grid-template-columns:repeat(4,auto);gap:7px 12px}
 }
 @media (max-width:820px) {
   .ink-controls .cue .keys {display:grid;grid-template-columns:repeat(4,auto);gap:7px 12px}
@@ -154,7 +163,9 @@
   transition:opacity .13s;
 }
 .ink-controls .rim {position:absolute;inset:0;width:100%;height:100%;z-index:-1}
-.ink-controls .play button svg:last-child {width:53%;height:53%}
+/* The mark, not the ring: a labelled button's label follows the mark,
+   so :last-child would leave every labelled button's mark at 21px. */
+.ink-controls .play button svg:not(.rim) {width:53%;height:53%}
 .ink-controls .play button:focus-visible {opacity:1}
 @media (hover:hover) {
   .ink-controls .play button:hover {opacity:1}
@@ -197,12 +208,50 @@
    resting thumb), then Web, Throw, Impact and Trip down the column. */
 .ink-controls [data-hold="dodge"],.ink-controls [data-hold="webShot"],
 .ink-controls [data-hold="throwProp"],.ink-controls [data-hold="gadget"],
-.ink-controls [data-hold="tripWeb"] {width:calc(54px*var(--u));height:calc(54px*var(--u))}
+.ink-controls [data-hold="tripWeb"],.ink-controls [data-hold="emote"],
+.ink-controls [data-hold="dance"] {width:calc(54px*var(--u));height:calc(54px*var(--u))}
 .ink-controls [data-hold="dodge"] {right:calc(var(--bx) + 87px*var(--u));bottom:calc(var(--by) + 164px*var(--u))}
-.ink-controls [data-hold="throwProp"] {right:calc(var(--bx) + 162px*var(--u));bottom:calc(var(--by) + 164px*var(--u))}
+/* Emote and Dance take the column slots Throw and Impact left empty. */
+.ink-controls [data-hold="throwProp"],.ink-controls [data-hold="emote"] {right:calc(var(--bx) + 162px*var(--u));bottom:calc(var(--by) + 164px*var(--u))}
 .ink-controls [data-hold="webShot"] {right:calc(var(--bx) + 162px*var(--u));bottom:calc(var(--by) + 92px*var(--u))}
-.ink-controls [data-hold="gadget"] {right:calc(var(--bx) + 162px*var(--u));bottom:calc(var(--by) + 20px*var(--u))}
+.ink-controls [data-hold="gadget"],.ink-controls [data-hold="dance"] {right:calc(var(--bx) + 162px*var(--u));bottom:calc(var(--by) + 20px*var(--u))}
 .ink-controls [data-hold="tripWeb"] {right:calc(var(--bx) + 237px*var(--u));bottom:calc(var(--by) + 164px*var(--u))}
+/* Flips sit in a row of their own above Dodge and Emote, as big as
+   Jump: the other thumb taps one while Swing stays held, to queue
+   the flip for the release, and they stand clear of the walk stick
+   and the top row. Front left, back right, as the guide lists them. */
+.ink-controls [data-hold="flipFront"],.ink-controls [data-hold="flipBack"] {
+  width:calc(62px*var(--u));height:calc(62px*var(--u));
+  bottom:calc(var(--by) + 236px*var(--u));
+}
+.ink-controls [data-hold="flipFront"] {right:calc(var(--bx) + 158px*var(--u))}
+.ink-controls [data-hold="flipBack"] {right:calc(var(--bx) + 83px*var(--u))}
+.ink-controls :is([data-hold="flipFront"],[data-hold="flipBack"]) .pad-label {
+  font-size:calc(8.5px*var(--u));letter-spacing:.02em;bottom:calc(5px*var(--u));
+}
+/* Short of height, the flips drop to just above Dodge and Emote,
+   clear of the top row's pills. */
+@media (max-height:350px) {
+  .ink-controls [data-hold="flipFront"],.ink-controls [data-hold="flipBack"] {
+    bottom:calc(var(--by) + 222px*var(--u));
+  }
+}
+/* Crouch takes the free corner under Swing, as big as Jump and Dive:
+   the right thumb taps it while the left stick runs, which is the
+   slide, and a slide of the thumb from it onto Swing catches a line.
+   Walk, a toggle tapped now and then, stands above Jump at the flips'
+   height, clear of the resting thumb. It stays lit while it is on. */
+.ink-controls [data-hold="crouch"] {
+  width:calc(62px*var(--u));height:calc(62px*var(--u));
+  right:calc(var(--bx) + 6px*var(--u));bottom:calc(var(--by) + 8px*var(--u));
+}
+.ink-controls [data-hold="walk"] {
+  width:calc(54px*var(--u));height:calc(54px*var(--u));
+  right:calc(var(--bx) + 10px*var(--u));bottom:calc(var(--by) + 244px*var(--u));
+}
+@media (max-height:350px) {
+  .ink-controls [data-hold="walk"] {bottom:calc(var(--by) + 230px*var(--u))}
+}
 .ink-controls .pad-label {
   position:absolute;left:50%;bottom:calc(4px*var(--u));transform:translateX(-50%);
   font:800 calc(10px*var(--u))/1 system-ui,sans-serif;letter-spacing:.06em;
@@ -346,6 +395,25 @@ body:has(>#open-full) .ink-controls .corner {--pill:32px;top:calc(var(--top) + 5
    menu has the way to what the HUD offered. The radio's tuner, open, is
    the one piece that stays (radio.css). */
 body:has(.ink-controls dialog[open]) :is(.ink-route,.ink-controls .corner,.ink-live,.ink-city,#made-with,.ink-radio:not(.open)) {display:none!important}
+/* The health and XP plates (expansion/index.js, expansion/progress.js)
+   are body-level, outside .ink-controls, and paint their own inline
+   display, so neither hiding the HUD (H, overlay.js hud-hidden) nor
+   pausing stepped them back: they sat over the clean screen and over
+   the pause card. This rule is the one place that covers both. The
+   damage arcs / low-health vignette (#expansion-damage) step back
+   with them: a frozen arc over the pause card helps nobody. So do
+   every other informational plate, prompt, toast, banner and chip
+   that lives at body level: the combat plate and hit marker, the
+   subway and inspection prompts, the progression toasts / district
+   banner / collectible prompt, the entry-guide prompt-toast, the
+   release-grade chip, and the credit pill. Their lifetimes keep
+   running underneath, so unhiding never resurrects a stale note.
+   Exempt on purpose: critical warnings with no plate to read -- the
+   spider-sense edge flash (#expansion-sense) and the damage flash /
+   death note (expansion/index.js) -- the course loading/error status
+   (.ink-course-note, whose silence would read as a hang), and the
+   explicitly toggled debug readouts (#dev-stats, #frame-hud). */
+body:has(.ink-controls dialog[open],.ink-controls.hud-hidden) :is(#expansion-health,#progression-hud,#expansion-damage,#expansion-combat,#expansion-hitmark,#expansion-subway,#expansion-inspection,#progression-toasts,#progression-banner,#progression-prompt,#entry-guide,#release-chip,#made-with) {display:none!important}
 body:has(.ink-controls dialog[open])::after {
   content:'';
   position:fixed;

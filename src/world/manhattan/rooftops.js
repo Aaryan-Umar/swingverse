@@ -257,7 +257,7 @@ function register(p,r,j) {
 }
 
 function plan(p) {
-  let budget=84, big=false, count=0
+  let budget=150, big=false, count=0 // PC-grade rooftop density: more plant/tanks/cooler/flue per block; distance stages shed it
   const roofs=[], random=rng(p.seed ^ 0x9a51c)
   for (const m of p.masses) {
     if (!m.roof || m.top< -13.4) continue
@@ -298,7 +298,7 @@ function plan(p) {
   const signal=extras.some(r=>r.m.outbuilding==='station')
   if (signal) budget-=cost.station
   const garden=big && special==='pergola'
-  const limit=6+Math.floor(random()*3)
+  const limit=10+Math.floor(random()*4)
   const terraceChance=park?.87:port?.18:.39
   for (let turn=0;turn<3 && count<limit;turn++) for (const r of roofs) {
     if (count===limit) break
@@ -319,7 +319,7 @@ function plan(p) {
   }
   let hatches=0
   for (const r of roofs) {
-    if (r.area<57 || hatches>=6 || r.items.some(j=>j.type==='station'||j.type==='shed'||j.core)) continue
+    if (r.area<57 || hatches>=10 || r.items.some(j=>j.type==='station'||j.type==='shed'||j.core)) continue
     if (tryFit(r,'hatch',r.m.seed^0x7e53)) hatches++
   }
   workshops(p,roofs)

@@ -303,8 +303,8 @@ export function gridPlan(ctx) {
     for(let i=-1;i<avenues.length;i++) {
       const quay=z===-120, viaduct=z===-42
       const key=()=>quay?'quay':viaduct?'el':bikeway(z)?'cycle':r()<.46?'local':'back'
-      const a=i<0 ? west : avenues[i]+9
-      const c=i===avenues.length-1 ? east : avenues[i+1]-9
+      const a=i<0 ? ctx.borough ? avenue(-12)+9 : west : avenues[i]+9
+      const c=i===avenues.length-1 ? ctx.borough ? avenue(13)-9 : east : avenues[i+1]-9
       tile(a,z,Math.PI/2,key(),(c-a)/2)
       tile(c,z,-Math.PI/2,key(),(c-a)/2)
     }
@@ -312,23 +312,25 @@ export function gridPlan(ctx) {
   for(let j=0;j<crossings.length;j++){
     const a=crossings[j]+halfRoad(crossings[j])
     const c=j===crossings.length-1?south:crossings[j+1]-halfRoad(crossings[j+1])
-    let last=west
+    let last=ctx.borough ? avenue(-12)+9 : west
     for(const x of avenues){
       const face=()=>r()<.47 ? 'avenue':'express'
-      // Twelve avenues carry on inland to the next cross street.
-      const end=ctx.borough && c===south && annex.avenues.includes(x) ? annex.crossings[0]-6 : c
+      // The annex avenues and the eastern edge avenue carry on inland
+      // to the next cross street.
+      const end=ctx.borough && c===south &&
+        (annex.avenues.includes(x) || x===avenue(12)) ? annex.crossings[0]-6 : c
       tile(x,a,0,face(),(end-a)/2)
       tile(x,end,Math.PI,face(),(end-a)/2)
       blank(last,x-9,a,c)
       last=x+9
     }
-    blank(last,east,a,c)
+    blank(last,ctx.borough ? avenue(13)-9 : east,a,c)
   }
   if(ctx.borough) {
     const {avenues:lanes,crossings:streets,left,right,top,bottom}=annex
     // The mills' last avenue runs down the old western edge of the annex.
     const gaps=lanes.map((x,i)=>[i ? lanes[i-1]+9 : left+9,x-9])
-    gaps.push([lanes.at(-1)+9,right])
+    gaps.push([lanes.at(-1)+9,avenue(12)-9])
     for(const z of streets) {
       for(const x of lanes) tile(x,z-6,0,'small',12)
       for(const [a,c] of gaps) {
@@ -352,7 +354,7 @@ export function gridPlan(ctx) {
   // The mills' avenues come on from the old edge; their cross streets
   // run out to the far frontage.
   function mill({avenues:lanes,crossings:streets,left,top,bottom}) {
-    const gaps=lanes.map((x,i)=>[i ? lanes[i-1]+9 : left,x-9])
+    const gaps=lanes.map((x,i)=>[i ? lanes[i-1]+9 : avenue(-12)+9,x-9])
     for(const z of streets) {
       for(const x of lanes) tile(x,z-6,0,'small',12)
       for(const [a,c] of gaps) {
@@ -371,25 +373,95 @@ export function gridPlan(ctx) {
       for(const [l,e] of gaps) blank(l,e,a,c)
     }
   }
-  // Where a street truly ends at the city's edge: an apron and a
-  // barrier row (surface) instead of the sheet stopping dead against
-  // bare ground. Avenues the annex and mills carry on are capped at
-  // their far end; the two the annex does not carry stop at the old
-  // grid's south edge. Cross streets cap at the east and west edges.
+  // The city's edge, completed to the traffic network's extent. The
+  // fleet's horizon avenue pairs run one avenue beyond the old grid
+  // each side (avenue -12 and 13) and every avenue's queues wrap a
+  // stretch past the last crossing, so the sheet must carry those
+  // avenues, the eastern edge avenue through the annex (without it
+  // the south-east quadrant was a 60 by 444 m hole with cross streets
+  // ending in void), the strips beside them, and a paved apron past
+  // each wrap point. Caps then stand beyond where cars vanish, so no
+  // barrier is ever driven through. Appended after the older tiles,
+  // as the mills are, so their seeded tones stay put.
   if(ctx.borough) {
-    const g=grid(true)
-    for(let k=-11;k<=12;k++) {
-      const x=avenue(k)
-      if(k>11) caps.push({x,z:g.bottom,dx:0,dz:1,width:18})
-      else caps.push({x,z:annex.bottom,dx:0,dz:1,width:18})
+    const capWest=-1060, capEast=1090, capSouth=annex.bottom+64
+    const edgeAvenues=[avenue(-12),avenue(12),avenue(13)]
+    const face=()=>r()<.47 ? 'avenue':'express'
+    const segment=(x,a,c)=>{ tile(x,a,0,face(),(c-a)/2); tile(x,c,Math.PI,face(),(c-a)/2) }
+    for(const x of edgeAvenues) {
+      const rows=x===avenue(12) ? annex.crossings : [...crossings,...annex.crossings]
+      for(const z of rows) {
+        const h=z===-42 ? 9 : 6
+        tile(x,z-h,0,h===6?'small':'broad',2*h)
+      }
+      if(x!==avenue(12)) for(let j=0;j<crossings.length;j++) {
+        const a=crossings[j]+halfRoad(crossings[j])
+        const c=j===crossings.length-1 ? annex.crossings[0]-6
+          : crossings[j+1]-halfRoad(crossings[j+1])
+        segment(x,a,c)
+      }
+      for(let j=0;j<annex.crossings.length;j++) {
+        const a=annex.crossings[j]+6
+        const c=j===annex.crossings.length-1 ? annex.bottom : annex.crossings[j+1]-6
+        segment(x,a,c)
+      }
     }
-    for(const z of g.crossings) {
+    // Cross-street aprons past the horizon avenues, and the annex
+    // cross streets' last block east of avenue 12.
+    const crossTile=(a,c,z)=>{
+      const key=z===-120 ? 'quay' : z===-42 ? 'el' : bikeway(z) ? 'cycle'
+        : r()<.46 ? 'local' : 'back'
+      tile(a,z,Math.PI/2,key,(c-a)/2); tile(c,z,-Math.PI/2,key,(c-a)/2)
+    }
+    for(const z of [...crossings,...annex.crossings]) {
+      crossTile(capWest,avenue(-12)-9,z)
+      crossTile(avenue(13)+9,capEast,z)
+    }
+    for(const z of annex.crossings) crossTile(avenue(12)+9,avenue(13)-9,z)
+    // The strips beside the horizon avenues, and east of avenue 12
+    // through the annex: yards, as the older edge strips are.
+    const rows=[]
+    for(let j=0;j<crossings.length;j++)
+      rows.push([crossings[j]+halfRoad(crossings[j]),
+        j===crossings.length-1 ? south : crossings[j+1]-halfRoad(crossings[j+1])])
+    rows.push([annex.top,annex.crossings[0]-6])
+    for(let j=0;j<annex.crossings.length;j++)
+      rows.push([annex.crossings[j]+6,
+        j===annex.crossings.length-1 ? annex.bottom : annex.crossings[j+1]-6])
+    for(const [a,c] of rows) {
+      blank(capWest,avenue(-12)-9,a,c)
+      blank(avenue(13)+9,capEast,a,c)
+      if(a>=annex.top) blank(avenue(12)+9,avenue(13)-9,a,c)
+    }
+    // South aprons: every avenue's sheet runs past its queues' wrap
+    // point to the cap, with yard between the aprons.
+    for(let k=-12;k<=13;k++) segment(avenue(k),annex.bottom,capSouth)
+    blank(capWest,avenue(-12)-9,annex.bottom,capSouth)
+    for(let k=-12;k<13;k++) blank(avenue(k)+9,avenue(k+1)-9,annex.bottom,capSouth)
+    blank(avenue(13)+9,capEast,annex.bottom,capSouth)
+    // North aprons likewise: the avenues' north stubs ended six
+    // metres past the top cross street, inside its junction, where
+    // northbound queues wrapped out of sight of nobody — they
+    // vanished in the junction itself.
+    const capNorth=-196
+    for(let k=-12;k<=13;k++) segment(avenue(k),capNorth,-126)
+    blank(capWest,avenue(-12)-9,capNorth,-126)
+    for(let k=-12;k<13;k++) blank(avenue(k)+9,avenue(k+1)-9,capNorth,-126)
+    blank(avenue(13)+9,capEast,capNorth,-126)
+    for(let k=-12;k<=13;k++)
+      caps.push({x:avenue(k),z:capNorth,dx:0,dz:-1,width:18})
+    // Where a street truly ends: an apron and a barrier row (surface)
+    // beyond the traffic's wrap point, instead of the sheet stopping
+    // dead against bare ground or a barrier cars drive through.
+    for(let k=-12;k<=13;k++)
+      caps.push({x:avenue(k),z:capSouth,dx:0,dz:1,width:18})
+    for(const z of crossings) {
       const width=2*halfRoad(z)
-      caps.push({x:g.left,z,dx:-1,dz:0,width},{x:g.right,z,dx:1,dz:0,width})
+      caps.push({x:capWest,z,dx:-1,dz:0,width},{x:capEast,z,dx:1,dz:0,width})
     }
     for(const z of annex.crossings)
-      caps.push({x:mills.left,z,dx:-1,dz:0,width:12},
-        {x:annex.right,z,dx:1,dz:0,width:12})
+      caps.push({x:capWest,z,dx:-1,dz:0,width:12},
+        {x:capEast,z,dx:1,dz:0,width:12})
   }
   return {tiles,blanks,caps}
 }
@@ -403,10 +475,13 @@ export function sheetUV(key,from=0,to=atlas[key][3]) {
   return [[l,bb],[rr,bb],[rr,t],[l,t]]
 }
 
-// The ground inside a block that no building covers: a parking and
-// service yard, painted once and repeated at world scale, so an empty
-// lot reads as a lot (stalls, aisle, oil, cracks) and not as a void
-// the road fell into. One 26 m tile: two stall rows and the aisle.
+// The ground inside a block that no building covers, and the strips
+// at the city's edge: a plain service yard, painted once and repeated
+// at world scale, so open ground reads as ground and not as a void
+// the road fell into. No stall markings or arrows: most of a blank is
+// courtyard and alley between buildings, and the edge strips carry
+// the horizon traffic, so parking paint there read as a road messed
+// up. One 26 m tile: aggregate, oil, cracks and expansion joints.
 export function lotAtlas(low) {
   const sheet=document.createElement('canvas')
   sheet.width=sheet.height=low ? 256 : 512
@@ -417,9 +492,9 @@ export function lotAtlas(low) {
     c.fillRect(r()*sheet.width,r()*sheet.height,1+r()*2,1+r()*2)
   }
   for(let i=0;i<26;i++) { // oil and patch stains
-    c.fillStyle=r()<.6?'#26282d88':'#45484e77'
+    c.fillStyle=r()<.6?'#26282d55':'#45484e4d'
     c.beginPath()
-    c.ellipse(r()*sheet.width,r()*sheet.height,(.6+r()*2.2)*S,(.4+r()*1.4)*S,r()*3,0,7)
+    c.ellipse(r()*sheet.width,r()*sheet.height,(.4+r()*1.4)*S,(.3+r()*.9)*S,r()*3,0,7)
     c.fill()
   }
   c.strokeStyle='#23252999'; c.lineWidth=1.4
@@ -429,27 +504,19 @@ export function lotAtlas(low) {
     for(let j=0;j<6;j++){ x+=(r()-.5)*3*S; y+=(r()-.5)*3*S; c.lineTo(x,y) }
     c.stroke()
   }
-  // Stall rows top and bottom (2.6 m stalls, 5 m deep), aisle between.
-  c.fillStyle='#d9d2bdaa'
-  for(let i=0;i<=10;i++) {
-    c.fillRect(i*2.6*S-.07*S,0,.14*S,5*S)
-    c.fillRect(i*2.6*S-.07*S,21*S,.14*S,5*S)
-  }
-  c.fillRect(0,5*S,sheet.width,.14*S)
-  c.fillRect(0,20.86*S,sheet.width,.14*S)
-  // Aisle direction arrows and a faded centre dash.
-  c.fillStyle='#c9a24a88'
-  for(let i=0;i<4;i++) c.fillRect((2+i*6.5)*S,12.93*S,3*S,.14*S)
-  for(const x of [6.5,19.5]) {
-    c.beginPath()
-    c.moveTo(x*S,10.6*S); c.lineTo((x-1)*S,12.4*S); c.lineTo((x-.35)*S,12.4*S)
-    c.lineTo((x-.35)*S,15.4*S); c.lineTo((x+.35)*S,15.4*S); c.lineTo((x+.35)*S,12.4*S)
-    c.lineTo((x+1)*S,12.4*S); c.closePath(); c.fill()
+  // Expansion joints every 6.5 m, worn pale at the lip.
+  for(let i=0;i<=4;i++) {
+    c.fillStyle='#24262acc'
+    c.fillRect(i*6.5*S-.035*S,0,.07*S,sheet.height)
+    c.fillRect(0,i*6.5*S-.035*S,sheet.width,.07*S)
+    c.fillStyle='#565a6066'
+    c.fillRect(i*6.5*S+.035*S,0,.035*S,sheet.height)
+    c.fillRect(0,i*6.5*S+.035*S,sheet.width,.035*S)
   }
   const map=new CanvasTexture(sheet)
   map.wrapS=map.wrapT=RepeatWrapping
   map.anisotropy=low ? 4 : 8
-  map.name='Parking lot'
+  map.name='Yard asphalt'
   return map
 }
 

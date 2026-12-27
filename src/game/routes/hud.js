@@ -1,6 +1,6 @@
 import { minimap } from './minimap.js'
 import { cityName } from '../../map.js'
-import { getWaypoint,setWaypoint } from '../../map-places.js'
+import { getWaypoint,setWaypoint,waypointLabel } from '../../map-places.js'
 import { Vector3 } from 'three'
 
 const style = `
@@ -249,6 +249,28 @@ body:has(.ink-controls dialog[open]) .ink-route :is(.hint,.tip) {visibility:hidd
 .ink-route .tip.mark .quill {display:none!important}
 .ink-route .tip.ready {translate:0 0;margin-top:calc(8vmin - 14px)}
 .ink-route .tip.ready svg {display:none!important}
+/* Where a picked map marker leads, named over the distance so the
+   arrow still says what it points at after the map closes. A race
+   checkpoint in plain sight shows nothing; one hidden behind a
+   building is named, so its faint outline through the building
+   (the ghost in spheres.js/columns.js) reads as the checkpoint to
+   head for, not as part of the building. Empty shows nothing. */
+.ink-route .dest {
+  display:block;
+  width:fit-content;
+  color:var(--paper);
+  font:700 13px/1.2 Barlow,sans-serif;
+  padding:3px 9px;
+  margin:0 auto 3px;
+  border:1.5px solid #ffb03a;
+  border-radius:99px;
+  white-space:nowrap;
+  max-width:70vw;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  background:#161328df;
+}
+.ink-route .dest:empty {display:none}
 .ink-route .range {
   display:inline-block;
   color:var(--paper);
@@ -282,6 +304,7 @@ const markup = `<style>${style}</style>
       <path fill="#47d8c7" stroke="#161328" stroke-width="3" stroke-linejoin="round" d="M2 2L31 14L2 26L9 14Z"/>
       <path fill="#d8fff8" d="M6 5L26 14L11 13Z"/>
     </svg>
+    <span class="dest"></span>
     <span class="range"></span>
     <svg class="chevron pulse" viewBox="0 0 28 18">
       <path fill="#47d8c7" stroke="#161328" stroke-width="2.6" stroke-linejoin="round" d="M2 2L14 8L26 2L14 16Z"/>
@@ -314,12 +337,28 @@ export const timed = ({state}) => state==='run' || state==='done' || state==='le
 // free roam was reached (a finish, Go here, a run called off, a teleport).
 export const mapped = ({state}) => state!=='done'
 
-function note(run) {
+export function note(run) {
   const {state,mark,elapsed,best}=run
   if (state==='left') return 'Free roam'
   if (state==='run' && run.t-run.missed < 2.5 && run.missed > run.passed) return 'Missed: turn back'
   if (state==='run' && mark<=1 && elapsed<4) return best ? 'Best  '+time(best.at(-1)) : 'Hit the checkpoints'
   return ''
+}
+
+// The name over the pointer's distance: a picked marker's or the
+// finish's own label always; a race checkpoint's only while a
+// building hides it, naming the faint outline seen through it.
+export const tipLabel = (target,seen) =>
+  target.label || (seen ? '' : 'Next checkpoint')
+
+// The clock's leg: the leg the next checkpoint ends, but the last
+// checkpoint is the finish and is named so while it is still to reach,
+// not only once the run is done. A course of one checkpoint is its
+// finish from the start.
+export function legName({state,mark,course,legs,record}) {
+  if (state==='done') return record ? 'New best' : 'Finish'
+  if (mark >= course.length-1) return 'Finish'
+  return (legs.find(l=>l.end>=mark)||legs.at(-1)).name
 }
 
 export function hud(blocks,water,north) {
@@ -334,7 +373,7 @@ export function hud(blocks,water,north) {
   const named=get('.hint .city')
   const calm=matchMedia('(prefers-reduced-motion: reduce)')
   let fade=0
-  const tip=get('.tip'),arrow=get('.tip .arrow'),range=get('.range')
+  const tip=get('.tip'),arrow=get('.tip .arrow'),range=get('.range'),dest=get('.dest')
   const ghost=get('.quill').cloneNode(true)
   tip.insertBefore(ghost,range)
   const local = new Vector3(), head = new Vector3(), feet = new Vector3()
@@ -431,6 +470,7 @@ export function hud(blocks,water,north) {
     ghost.style.display=inView?'':'none'
     if (!inView) arrow.style.transform='rotate('+Math.atan2(y,x*camera.aspect)+'rad)'
     clear()
+    text(dest,tipLabel(target,seen))
     const meters=motor ? motor.position.distanceTo(point) : d
     const drop=motor ? Math.round(motor.position.y-point.y) : 0
     text(range,ready && drop>20 ? '\u2193 '+drop+' m' : Math.round(meters)+' m')
@@ -439,7 +479,7 @@ export function hud(blocks,water,north) {
   // `others`: the crowd, if there is one, for the map (minimap.js).
   function draw(camera,run,others) {
     root.hidden=false
-    const {state,mark,elapsed,course,best,legs,splits,t,passed}=run
+    const {state,mark,elapsed,course,best,splits,t,passed}=run
     const racing=timed(run)
     watch.hidden=!racing
     if (run.hint) {
@@ -471,13 +511,14 @@ export function hud(blocks,water,north) {
         const d = Math.hypot(wp.x-run.motor.position.x,
           wp.z-run.motor.position.z)
         if (d < 12) setWaypoint(null)
-        else target = {point:new Vector3(wp.x,wp.y??0,wp.z),r:3}
+        else target = {point:new Vector3(wp.x,wp.y??0,wp.z),r:3,
+          label:waypointLabel(wp)}
       }
       guide(camera,target,run.motor,state==='ready')
       return
     }
     const done=state==='done'
-    text(leg,done ? (run.record?'New best':'Finish') : (legs.find(l=>l.end>=mark)||legs.at(-1)).name)
+    text(leg,legName(run))
     text(total,mark+' / '+course.length)
     const clock=done ? splits.at(-1) : Math.round(elapsed*100)
     timer.classList.toggle('long',clock>=60000)

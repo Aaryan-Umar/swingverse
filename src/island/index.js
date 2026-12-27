@@ -150,6 +150,14 @@ export const CLOSE_BELOW = 70, CLOSE_ABOVE = 150, CLOSE_EVERY = 1.5
 // again when the player has moved this far.
 // On a phone, its workers start again this long apart once play has begun.
 const GROW_AFTER = 4000
+// On a computer, surplus workers idle this long are let go (one stays
+// warm): each holds its plan, far data and building heap (budget.js,
+// BUILDER) whether or not it has work. They start again the moment work
+// queues past the one kept (pool.js, respawn), so a player who sets off
+// again waits on no worker for the first tile and only on a fresh
+// worker's start for the rest. Fifteen seconds of no queued or running
+// job does not happen mid-swing; it is standing still, a menu, a pause.
+const IDLE_RETIRE = 15000
 const REPLAN = 24
 // Which layers are within reach is looked at again this often (metres).
 const RESHOW = 8
@@ -479,7 +487,17 @@ export async function island(ctx,progress) {
   function quays(tile,p) {
     const q = tile.quays
     if (!q) return
-    for (const name of ['walk','rails','print']) if (q[name]) quay[name].add(tile.key,q[name])
+    // The walk, rails and print go in once and stay until the tile leaves
+    // (dropQuays takes them out by key alone), so the merged store's copy
+    // is the only one read again: the tile's own arrays are let go here,
+    // as the walls', roofs' and road's are, and the reference with them,
+    // so a later reshow does not ask for them again. The fixtures and
+    // detail come and go with distance and are re-added from theirs.
+    for (const name of ['walk','rails','print']) if (q[name]) {
+      quay[name].add(tile.key,q[name])
+      emptied(q[name])
+      q[name] = null
+    }
     for (const name of ['fixtures','detail']) q[name].forEach(({geometry,x,z},k) => {
       if (Math.hypot(x-p.x,z-p.z) <= QUAY_NEAR) quay[name].add(tile.key+'#'+k,geometry)
       else quay[name].remove(tile.key+'#'+k)
@@ -1686,16 +1704,33 @@ export async function island(ctx,progress) {
   // A phone's workers start again (see retire above) one at a time, a few
   // seconds apart, once play has begun.
   let regrow = low && !ctx.keep ? regrowth(shop,GROW_AFTER,ctx.builders ?? Infinity,stayed) : null
+  // When the surplus workers were first seen idle (IDLE_RETIRE, above).
+  let idleSince = null
   ctx.island = {index,tiles,shop,get pending() { return shop.pending()+arrived.length+finer.length+(arriving ? 1 : 0) },
     get work() { return frameWork }, get bakes() { return bakes }, get shown() { return shown },
     get bytes() { return {near:nearBytes,far:farBytes,extra:extraBytes,room} }, get held() { return tiles.size }, ahead, velocity,
     // The bytes of answers that wait or are being built, and base tiles' part of them.
     get inbox() { return {bytes:inbox.held,bases:bases.held} },
     get props() { return props.stats() }, get budget() { return tally() },
+    // The merged stores (walls, roofs, road, quay layers): each one's
+    // room against what is live in it, and the totals (perf/merged.js).
+    get merged() {
+      const stores = {}
+      let bytes = 0, liveBytes = 0
+      for (const [name,store] of [...Object.entries(one),...Object.entries(quay)]) {
+        const s = store.stats()
+        stores[name] = s; bytes += s.bytes; liveBytes += s.liveBytes
+      }
+      return {bytes,liveBytes,stores}
+    },
     plan:() => plan(player)}
   ctx.tick((t,dt,cam,p) => {
     if (!p) return
     if (regrow?.(performance.now(),ctx.act)) regrow = null
+    if (!low && !ctx.keep && shop.size > 1 && shop.idle) {
+      idleSince ??= performance.now()
+      if (performance.now()-idleSince >= IDLE_RETIRE) { shop.retire(1); idleSince = null }
+    } else idleSince = null
     const began = performance.now()
     player.copy(p)
     // The player's motion, smoothed, and where it leads.

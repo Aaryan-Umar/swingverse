@@ -34,6 +34,38 @@
       }
     },
     {
+      "key": "ambientcg-carpet016",
+      "source": "ambientcg",
+      "id": "Carpet016",
+      "name": "Carpet 016",
+      "authors": [],
+      "page": "https://ambientcg.com/view?id=Carpet016",
+      "licence": "CC0-1.0",
+      "resolution": "1K-JPG",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "ambientcg-carpet016/color.webp",
+          "sha256": "d7e2914a967488cc251edec2da154d0854509c414abd3c492777a9f77624f0c6",
+          "bytes": 35878,
+          "from": "Carpet016_1K-JPG_Color.jpg"
+        },
+        "normal": {
+          "path": "ambientcg-carpet016/normal.webp",
+          "sha256": "dc1d936ab5f5e9511bdc9b06df84dc71fac6ced8b15606ca7cda175ab234b3be",
+          "bytes": 123304,
+          "from": "Carpet016_1K-JPG_NormalGL.jpg"
+        },
+        "roughness": {
+          "path": "ambientcg-carpet016/roughness.webp",
+          "sha256": "25f3b659adff25ed7e3cd13d17ea51514911bc3d743ca5e242a3b9be0dfc54ce",
+          "bytes": 80032,
+          "from": "Carpet016_1K-JPG_Roughness.jpg"
+        }
+      }
+    },
+    {
       "key": "ambientcg-pavingstones036",
       "source": "ambientcg",
       "id": "PavingStones036",
@@ -101,6 +133,41 @@
       }
     },
     {
+      "key": "polyhaven-concrete-wall-008",
+      "source": "polyhaven",
+      "id": "concrete_wall_008",
+      "name": "Concrete Wall 008",
+      "authors": [
+        "Dario Barresi",
+        "Charlotte Baglioni"
+      ],
+      "page": "https://polyhaven.com/a/concrete_wall_008",
+      "licence": "CC0-1.0",
+      "resolution": "1k",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "polyhaven-concrete-wall-008/color.webp",
+          "sha256": "e8e33188e61cf4f397b57ecbe4f3407f4cea257f13d2b9ba9eceb2bce0887b14",
+          "bytes": 14410,
+          "from": "concrete_wall_008_diff_1k.jpg"
+        },
+        "normal": {
+          "path": "polyhaven-concrete-wall-008/normal.webp",
+          "sha256": "22e7178fad376f2647360c593a1096568aafe3619074c8bb4d54b26e2306ea5a",
+          "bytes": 6258,
+          "from": "concrete_wall_008_nor_gl_1k.jpg"
+        },
+        "roughness": {
+          "path": "polyhaven-concrete-wall-008/roughness.webp",
+          "sha256": "cd348b5c89620aabaf4ad380af5f301df30a731b2cfc9e0c68b2b26bc82b5f3f",
+          "bytes": 1518,
+          "from": "concrete_wall_008_rough_1k.jpg"
+        }
+      }
+    },
+    {
       "key": "polyhaven-dark-brick-wall",
       "source": "polyhaven",
       "id": "dark_brick_wall",
@@ -132,6 +199,303 @@
           "sha256": "eb52525832db575719d8d2a6b854814611f94b0a4b694f23655821cd66355a0f",
           "bytes": 7878,
           "from": "dark_brick_wall_rough_1k.jpg"
+        }
+      }
+    },
+    {
+      "key": "polyhaven-interior-tiles",
+      "source": "polyhaven",
+      "id": "interior_tiles",
+      "name": "Interior Tiles",
+      "authors": [
+        "Charlotte Baglioni"
+      ],
+      "page": "https://polyhaven.com/a/interior_tiles",
+      "licence": "CC0-1.0",
+      "resolution": "1k",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "polyhaven-interior-tiles/color.webp",
+          "sha256": "924c9a34912c81464662ecbe73d3024662dae8610db1e81804ea0f30bcfff855",
+          "bytes": 19272,
+          "from": "interior_tiles_diff_1k.jpg"
+        },
+        "normal": {
+          "path": "polyhaven-interior-tiles/normal.webp",
+          "sha256": "db98559a26c8ce1f58edb3db0a63975644edaa7d31e89a7ceb13dc3bca530185",
+          "bytes": 9672,
+          "from": "interior_tiles_nor_gl_1k.jpg"
+        },
+        "roughness": {
+          "path": "polyhaven-interior-tiles/roughness.webp",
+          "sha256": "e02b1f58e33cd54029fbef2085470ddf2ac9cb1cf667adcdfe79c482676e31ce",
+          "bytes": 20308,
+          "from": "interior_tiles_rough_1k.jpg"
+        }
+      }
+    },
+    {
+      "key": "polyhaven-marble-tiles",
+      "source": "polyhaven",
+      "id": "marble_tiles",
+      "name": "Marble Tiles",
+      "authors": [
+        "Charlotte Baglioni"
+      ],
+      "page": "https://polyhaven.com/a/marble_tiles",
+      "licence": "CC0-1.0",
+      "resolution": "1k",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "polyhaven-marble-tiles/color.webp",
+          "sha256": "95c581f6044683f733693da9480c508a3d9fcdf6299b4882717ae1f1157d9090",
+          "bytes": 87410,
+          "from": "marble_tiles_diff_1k.jpg"
+        },
+        "normal": {
+          "path": "polyhaven-marble-tiles/normal.webp",
+          "sha256": "491d47dae4803fb286f915c72692ebf153167998ef6e2dd18adca13ee856e327",
+          "bytes": 22160,
+          "from": "marble_tiles_nor_gl_1k.jpg"
+        },
+        "roughness": {
+          "path": "polyhaven-marble-tiles/roughness.webp",
+          "sha256": "627ff1e769eebd74d6e6be9f214e383326dae58bee5f6af5acc4e6b4594475da",
+          "bytes": 93692,
+          "from": "marble_tiles_rough_1k.jpg"
+        }
+      }
+    },
+    {
+      "key": "polyhaven-terrazzo-tiles",
+      "source": "polyhaven",
+      "id": "terrazzo_tiles",
+      "name": "Terrazzo Tiles",
+      "authors": [
+        "Amal Kumar"
+      ],
+      "page": "https://polyhaven.com/a/terrazzo_tiles",
+      "licence": "CC0-1.0",
+      "resolution": "1k",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "polyhaven-terrazzo-tiles/color.webp",
+          "sha256": "b653e9459d6eb4bd1a711089387f361c618d975aa622a034abc62d000abb8a19",
+          "bytes": 82716,
+          "from": "terrazzo_tiles_diff_1k.jpg"
+        },
+        "normal": {
+          "path": "polyhaven-terrazzo-tiles/normal.webp",
+          "sha256": "7cea293a4eb5ce345c63f93ad3d31f38cd06572de3e3cb09b0bccb28e3959893",
+          "bytes": 620,
+          "from": "terrazzo_tiles_nor_gl_1k.jpg"
+        },
+        "roughness": {
+          "path": "polyhaven-terrazzo-tiles/roughness.webp",
+          "sha256": "25e840e7e578716da116420f1b16afd64695165f69d4b9465f03f2b9d71b9244",
+          "bytes": 12938,
+          "from": "terrazzo_tiles_rough_1k.jpg"
+        }
+      }
+    },
+    {
+      "key": "polyhaven-wooden-floor-02",
+      "source": "polyhaven",
+      "id": "wooden_floor_02",
+      "name": "Wooden Floor 02",
+      "authors": [
+        "Charlotte Baglioni",
+        "Rico Cilliers"
+      ],
+      "page": "https://polyhaven.com/a/wooden_floor_02",
+      "licence": "CC0-1.0",
+      "resolution": "1k",
+      "keptSize": 512,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "polyhaven-wooden-floor-02/color.webp",
+          "sha256": "84727ecb4253113e1807fdb667af44b418bd5cca2bd0b10c4cbd92d3541720c8",
+          "bytes": 33142,
+          "from": "wooden_floor_02_diff_1k.jpg"
+        },
+        "normal": {
+          "path": "polyhaven-wooden-floor-02/normal.webp",
+          "sha256": "a39aa27565ac6cc9d6c91eb3d7f232ecb8dd1e21d804a10741666e93a317c86d",
+          "bytes": 2952,
+          "from": "wooden_floor_02_nor_gl_1k.jpg"
+        },
+        "roughness": {
+          "path": "polyhaven-wooden-floor-02/roughness.webp",
+          "sha256": "d28332342536ed6caa8bc00fc931141232096d4a7a55ba2578decfd9b855d8e1",
+          "bytes": 22678,
+          "from": "wooden_floor_02_rough_1k.jpg"
+        }
+      }
+    },
+    {
+      "key": "megascans-smooth-concrete",
+      "source": "quixel-megascans-fab",
+      "id": "Smooth_Concrete_pjEfK0_2K",
+      "name": "Megascans Smooth Concrete",
+      "authors": [],
+      "page": "https://www.fab.com/",
+      "licence": "Fab Standard Licence (free download 2026-12-23)",
+      "resolution": "2K/4K source",
+      "keptSize": 1024,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "megascans-smooth-concrete/color.webp",
+          "sha256": "877d573bb674058de6a5a9216e7b91950da61e2bbcaf39c49c316b2f9f6099fa",
+          "bytes": 251262,
+          "from": "Smooth_Concrete_pjEfK0_2K_BaseColor.jpg"
+        },
+        "normal": {
+          "path": "megascans-smooth-concrete/normal.webp",
+          "sha256": "ac233776827b6b43d46312d64b6e9ccbb2a106853808fcee971c024270fb170c",
+          "bytes": 65658,
+          "from": "Smooth_Concrete_pjEfK0_2K_Normal.jpg"
+        },
+        "roughness": {
+          "path": "megascans-smooth-concrete/roughness.webp",
+          "sha256": "f653f7090ce36ea3a8dc172cbb0dde320d1d4c1c08e808aaf21a19d4975d7bfa",
+          "bytes": 291090,
+          "from": "Smooth_Concrete_pjEfK0_2K_Roughness.jpg"
+        }
+      }
+    },
+    {
+      "key": "megascans-asphalt",
+      "source": "quixel-megascans-fab",
+      "id": "Asphalt_tjmnbdmcw_2K",
+      "name": "Megascans Asphalt",
+      "authors": [],
+      "page": "https://www.fab.com/",
+      "licence": "Fab Standard Licence (free download 2026-12-23)",
+      "resolution": "2K/4K source",
+      "keptSize": 1024,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "megascans-asphalt/color.webp",
+          "sha256": "09ab249ac81ea8b39ea4543b2d909429d0707394057f2748d1f181de30e2a1d4",
+          "bytes": 312762,
+          "from": "Asphalt_tjmnbdmcw_2K_BaseColor.jpg"
+        },
+        "normal": {
+          "path": "megascans-asphalt/normal.webp",
+          "sha256": "8eca1550bbaf35dc4a6bbb93a7dba9ee457ac69dac2080e9697199ae9f670263",
+          "bytes": 566594,
+          "from": "Asphalt_tjmnbdmcw_2K_Normal.jpg"
+        },
+        "roughness": {
+          "path": "megascans-asphalt/roughness.webp",
+          "sha256": "64ae29abc66fd22dcedb3b57ec5fa6289b9bbe373b7159501ee5190fd07ba712",
+          "bytes": 41956,
+          "from": "Asphalt_tjmnbdmcw_2K_Roughness.jpg"
+        }
+      }
+    },
+    {
+      "key": "megascans-red-brick",
+      "source": "quixel-megascans-fab",
+      "id": "Red_Brick_Wall_tgzpcj3bw_2K",
+      "name": "Megascans Red Brick",
+      "authors": [],
+      "page": "https://www.fab.com/",
+      "licence": "Fab Standard Licence (free download 2026-12-23)",
+      "resolution": "2K/4K source",
+      "keptSize": 1024,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "megascans-red-brick/color.webp",
+          "sha256": "42bd826ded0919850e9a622fa8845a415209d497e7c7a489557e0e284f6c6721",
+          "bytes": 263470,
+          "from": "Red_Brick_Wall_tgzpcj3bw_2K_BaseColor.jpg"
+        },
+        "normal": {
+          "path": "megascans-red-brick/normal.webp",
+          "sha256": "80ef54b733eac9fe24754fe68a4e3e6151eef4438eff17dac40720e18415172b",
+          "bytes": 236226,
+          "from": "Red_Brick_Wall_tgzpcj3bw_2K_Normal.jpg"
+        },
+        "roughness": {
+          "path": "megascans-red-brick/roughness.webp",
+          "sha256": "e3f74639af055c2ebaadb1611793a50f521022ec4873874fc21e410c8cfa5850",
+          "bytes": 105194,
+          "from": "Red_Brick_Wall_tgzpcj3bw_2K_Roughness.jpg"
+        }
+      }
+    },
+    {
+      "key": "megascans-corrugated-metal",
+      "source": "quixel-megascans-fab",
+      "id": "Corrugated_Metal_Sheet_vlxldfs_4K",
+      "name": "Megascans Corrugated Metal",
+      "authors": [],
+      "page": "https://www.fab.com/",
+      "licence": "Fab Standard Licence (free download 2026-12-23)",
+      "resolution": "2K/4K source",
+      "keptSize": 1024,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "megascans-corrugated-metal/color.webp",
+          "sha256": "bc48b139ba02ec06e312736d3918c648771498b0491a04b973de3b520e1a0fea",
+          "bytes": 9624,
+          "from": "Corrugated_Metal_Sheet_vlxldfs_4K_BaseColor.jpg"
+        },
+        "normal": {
+          "path": "megascans-corrugated-metal/normal.webp",
+          "sha256": "d608533098a491b8bdbf44952beb4c5c96cbec10e3ca9d06fd597e1d098a9567",
+          "bytes": 6162,
+          "from": "Corrugated_Metal_Sheet_vlxldfs_4K_Normal.jpg"
+        },
+        "roughness": {
+          "path": "megascans-corrugated-metal/roughness.webp",
+          "sha256": "f953e1868bdf00f5cc54d9671608d21f4c438197bb3b2cff0b722700fce72c97",
+          "bytes": 17510,
+          "from": "Corrugated_Metal_Sheet_vlxldfs_4K_Roughness.jpg"
+        }
+      }
+    },
+    {
+      "key": "megascans-subway-tiles",
+      "source": "quixel-megascans-fab",
+      "id": "Subway_Tiles_sgtb0fn_2K",
+      "name": "Megascans Subway Tiles",
+      "authors": [],
+      "page": "https://www.fab.com/",
+      "licence": "Fab Standard Licence (free download 2026-12-23)",
+      "resolution": "2K/4K source",
+      "keptSize": 1024,
+      "retrieved": "2026-12-23",
+      "files": {
+        "color": {
+          "path": "megascans-subway-tiles/color.webp",
+          "sha256": "ab1e1c575e33b922a4dda045bf55c0a5d5723db4a7f954da4996d031091f556f",
+          "bytes": 358490,
+          "from": "Subway_Tiles_sgtb0fn_2K_BaseColor.jpg"
+        },
+        "normal": {
+          "path": "megascans-subway-tiles/normal.webp",
+          "sha256": "f901accec186753c57cfcc8300bcdfe597120de6d664df91b6b3e275e4c73aa0",
+          "bytes": 166640,
+          "from": "Subway_Tiles_sgtb0fn_2K_Normal.jpg"
+        },
+        "roughness": {
+          "path": "megascans-subway-tiles/roughness.webp",
+          "sha256": "c84b5ecbb9b105034563a9cd9acfaeba3be1f047114a4b50d7ff21bfeeeb6dee",
+          "bytes": 154364,
+          "from": "Subway_Tiles_sgtb0fn_2K_Roughness.jpg"
         }
       }
     }

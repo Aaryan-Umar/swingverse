@@ -66,6 +66,17 @@ export const FIGURE = {
   maxDetailedTris: 10800, maxLowTris: 5200
 }
 
+// Hit-flash emissive intensity for a flash value (combat decays it
+// 1 -> 0 at its own rate; this only maps value+reaction force to
+// brightness, so flash timing/balance are untouched). Nonlinear so
+// the first frames pop at FP distance and the tail dies cleanly;
+// heavier moves (force > 1) flash brighter, web-shot taps dimmer.
+export function hitFlashIntensity(flash = 0, force = 1) {
+  const f = Math.min(1, Math.max(0, flash))
+  const k = Math.min(1.35, Math.max(.65, force))
+  return .62 * Math.pow(f, 1.35) * k
+}
+
 const skinTones = [0x4a2c17, 0x5c3a21, 0x7a4a28, 0x8d5524, 0xa0663a,
   0xb87a4a, 0xc68642, 0xd9a066, 0xe0ac69, 0xf1c27d, 0xffdbac]
 const hairColours = [0x14100e, 0x211712, 0x2a1a12, 0x3b2314, 0x54331c,
@@ -96,9 +107,27 @@ export function seededRolls(seed, count = 40) {
   })
 }
 
+// Shirt and accent share the top's palette, so an independent pick
+// landed within 0.25 (RGB distance, 0-1 per channel) of the top for
+// ~30% of a 20,000-seed sample: at the shader's 0.22-0.32 pattern
+// mix that erases stripes/check, and an open jacket showed a shirt
+// the same colour as the jacket. Pick instead from the palette
+// entries that clear that distance from the top (every top leaves
+// at least 10 of the 23), using the same roll, so no new colours,
+// cache keys or textures are introduced.
+const colourDistance = (a, b) => Math.hypot(
+  ((a >> 16) & 255) - ((b >> 16) & 255),
+  ((a >> 8) & 255) - ((b >> 8) & 255), (a & 255) - (b & 255)) / 255
+function contrasting(roll, against) {
+  const choices = topColours.filter(c => colourDistance(c, against) >= .25)
+  const list = choices.length ? choices : topColours
+  return list[Math.floor(roll * list.length) % list.length]
+}
+
 export function figureSpec(rolls) {
   const r = i => rolls[i % rolls.length]
   const pickFrom = (list, i) => list[Math.floor(r(i) * list.length) % list.length]
+  const top = pickFrom(topColours, 5)
   const dress = r(8) < .18
   const child = r(19) < .06
   const older = !child && r(20) < .12
@@ -121,7 +150,7 @@ export function figureSpec(rolls) {
     hair: older ? pickFrom([0xb8b0a4, 0xd6d3d1, 0x9a6b3f, 0x8c8c84], 3)
       : pickFrom(hairColours, 3),
     hairStyle,
-    top: pickFrom(topColours, 5),
+    top,
     bottom: pickFrom(bottomColours, 6),
     shoes: pickFrom(shoeColours, 7),
     sole: r(32) < .55 ? 0xe8e4da : 0x2a2622,
@@ -129,7 +158,7 @@ export function figureSpec(rolls) {
     bag: r(9) < .28,
     stoop: older ? .12 : r(10) < .05 ? .08 : 0,
     jacket: r(11) < .45,
-    shirt: pickFrom(topColours, 12),
+    shirt: contrasting(r(12), top),
     shorts: !dress && r(13) < .2,
     sleeves: r(14) < .55,
     glasses: r(15) < (older ? .3 : .16),
@@ -147,7 +176,7 @@ export function figureSpec(rolls) {
     pattern: r(29) < .52 ? 0 : r(29) < .70 ? 1 : r(29) < .84 ? 2 : 3,
     eyes: pickFrom(eyeColours, 30),
     face: Math.floor(r(31) * 4) % 4, // brow/lip/freckle/makeup variant
-    accent: pickFrom(topColours, 34)
+    accent: contrasting(r(34), top)
   }
 }
 
@@ -232,15 +261,30 @@ function hairGeometry(kind, scale = 1, noise = 0) {
 
 // ---- face + clothing texture -----------------------------------------
 // Atlas: left half is the head (spherical UV, face centre u=.25),
-// right half is grayscale cloth shading multiplied by vertex colour.
+// right half is grayscale cloth shading multiplied by vertex colour,
+// and the lower-left (below the head's texels) is cloth too: garment
+// UVs wrap into it (see the spill repaint in faceTexture).
 // Feature heights are the neutral body's (eyes 1.585, lips 1.498 m);
 // the baked UV sticks to vertices, so variants keep their features.
+// LRU, cap 25: a hit re-inserts at the tail, so eviction takes the
+// least recently *used* face, not the oldest inserted. FIFO evicted
+// (and disposed) faces the visible crowd was still hitting, forcing
+// a full canvas repaint (~15k draw ops) plus GPU re-upload on the
+// next spawn of that key. Simulated on 20k-spec streams, LRU vs
+// FIFO misses: hot-set reuse 6665 vs 8668 (-23%), sliding locality
+// 12102 vs 12177, no-reuse stream identical (cap/keyspace bound).
+const FACE_CACHE_CAP = 25
 const faceCache = new Map()
 function faceTexture(spec) {
   if (typeof document === 'undefined') return null
-  const key = [spec.skin, spec.eyes, spec.hair, spec.beard, spec.stubble,
+  // Facial hair is one 3-state axis in the key: beard+stubble draws
+  // exactly like beard alone, so keying both booleans wasted cache
+  // slots (cap unchanged) on duplicate 1024 hero atlases.
+  const key = [spec.skin, spec.eyes, spec.hair,
+    spec.beard ? 2 : spec.stubble ? 1 : 0,
     spec.age, spec.face, spec.hero?1:0, spec.menace?1:0, spec.scar?1:0].join('/')
-  if (faceCache.has(key)) return faceCache.get(key)
+  const hit = faceCache.get(key)
+  if (hit) { faceCache.delete(key); faceCache.set(key, hit); return hit }
   const cv = document.createElement('canvas')
   // Hero figures (combat thugs, seen close in FP/TP) keep the full
   // authored 1024 atlas; the crowd stores 512. Same drawing code.
@@ -271,12 +315,17 @@ function faceTexture(spec) {
   // Head half.
   g.fillStyle = skin; g.fillRect(0, 0, 512, 1024)
   // Skin is not one flat tone: large soft warm/cool mottling and a
-  // fine pore speckle (deterministic, same for every face variant).
+  // fine pore speckle. The variant (spec.face) shifts the warm/cool
+  // balance and strength so cached faces do not all share one skin
+  // print up close; still deterministic per cache key.
+  const mottleWarm = [.62,.48,.70,.55][spec.face]
+  const mottleAmt = [.040,.032,.048,.036][spec.face]
   for (let i = 0; i < 90; i++) {
     const x = rnd() * 512, y = rnd() * 560, r = 18 + rnd() * 60
     const mg = g.createRadialGradient(x, y, 2, x, y, r)
-    const warm = rnd() < .6
-    mg.addColorStop(0, warm ? 'rgba(150,80,50,.04)' : 'rgba(90,70,90,.035)')
+    const warm = rnd() < mottleWarm
+    mg.addColorStop(0, warm ? `rgba(150,80,50,${mottleAmt})`
+      : `rgba(90,70,90,${mottleAmt*.85})`)
     mg.addColorStop(1, 'rgba(0,0,0,0)')
     g.fillStyle = mg; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill()
   }
@@ -284,7 +333,60 @@ function faceTexture(spec) {
     g.fillStyle = `rgba(60,32,20,${rnd() * .05})`
     g.fillRect(rnd() * 512, rnd() * 520, 1.4, 1.4)
   }
+  // Garment UVs are cylindrical about u=.75 (scripts/npc-bake.py:
+  // .75 + ang/2pi*.92), so the back/side of every garment wraps to
+  // u .29-.5, into the head half of this atlas. Measured on the hi
+  // LOD, 16.4% of cloth area (triangle centroid u<.5) was multiplied
+  // by the skin tone painted there: the back of a dark-skinned NPC's
+  // trousers rendered near-black brown whatever colour they wore
+  // (linear multiply 0.08/0.03/0.01 vs the front's ~0.91). Hips and
+  // legs are 62% of that spill and land at v<.57, below every skin
+  // texel (head/neck v>=.60), so repaint that unused lower-left
+  // atlas as cloth, with the same weave and seam shading as the
+  // right half: side seam darkening into u=.5 to match the gradient
+  // just right of it, back seam at u=.29 (x=297) to match u=1.
+  // Torso/sleeve spill (v .52-.96) shares texels with the side/back
+  // of the head and cannot be repainted here; it needs a UV rebake
+  // wrapping cloth u into .5-1. Own seed, so the face's rnd stream
+  // (beard strands, freckles) is unchanged.
+  {
+    let spillSeed = 7654321
+    const srnd = () => (spillSeed = (spillSeed * 16807) % 2147483647) / 2147483647
+    g.fillStyle = '#f4f4f4'; g.fillRect(272, 440, 240, 584)
+    for (let i = 0; i < 3800; i++) {
+      g.fillStyle = `rgba(0,0,0,${srnd() * .055})`
+      g.fillRect(272 + srnd() * 240, 440 + srnd() * 584, 2, 1)
+    }
+    g.fillStyle = 'rgba(0,0,0,.045)'
+    for (let x = 272; x < 512; x += 4) g.fillRect(x, 440, 1, 584)
+    g.fillStyle = 'rgba(255,255,255,.05)'
+    for (let y = 440; y < 1024; y += 4) g.fillRect(272, y, 240, 1)
+    for (const [x, w, x0, x1, a0, a1] of [[272, 88, 297, 360, .20, 0],
+        [449, 63, 449, 512, 0, .20]]) {
+      const grad = g.createLinearGradient(x0, 0, x1, 0)
+      grad.addColorStop(0, `rgba(0,0,0,${a0})`)
+      grad.addColorStop(1, `rgba(0,0,0,${a1})`)
+      g.fillStyle = grad; g.fillRect(x, 440, w, 584)
+    }
+  }
   const cx = 256, eyeY = 193, browY = 158, noseY = 248, lipY = 299
+  // Face-variant proportions (spec.face, already in the cache key, so
+  // this widens the 4 variants into 4 recognisably different faces --
+  // eye spacing/size, nose width, lip width/fullness, jaw weight --
+  // for zero extra cache entries or texture memory).
+  const fv = spec.face % 4
+  const eyeDX = [54, 50, 58, 52][fv], eyeW = [19, 17.5, 20, 18.5][fv]
+  const noseW = [1, .84, 1.16, .93][fv]
+  const lipW = [26, 22, 29, 24][fv], lipFull = [1, .82, 1.18, .95][fv]
+  const jawShade = [.20, .26, .16, .13][fv]
+  // No real face is bilaterally symmetric, and a perfectly mirrored
+  // painted face is a doll cue at conversation distance: one brow a
+  // touch higher, one aperture a touch narrower, one mouth corner a
+  // touch up, by variant (sign flips so the four do not share a
+  // "high side"). The gaze sits a pixel or two off centre for the
+  // same reason -- centred irises stare through the player.
+  const asym = [1,-1,1,-1][fv]
+  const gazeX = [-1.8,1.4,.6,-1][fv], gazeY = .9
   g.save(); g.translate(cx, 0); g.scale(.52, 1); g.translate(-cx, 0)
   const shade = (x, y, rx, ry, a) => {
     const grad = g.createRadialGradient(x, y, 2, x, y, rx)
@@ -300,7 +402,19 @@ function faceTexture(spec) {
     shade(cx + s * 202, eyeY + 14, 34, 52, .30) // ears
     if (spec.face === 3) shade(cx + s * 78, eyeY + 58, 40, 30, .13) // blush
   }
-  shade(cx, lipY + 62, 96, 52, .20)
+  shade(cx, lipY + 62, 96, 52, jawShade)
+  // T-zone sheen (forehead, cheekbones) and the soft shadow the eye
+  // socket throws under each eye: the two cues that stop a painted
+  // face reading flat at conversation distance. Hero sweat sheen
+  // below stacks on top of this, it does not replace it.
+  for (const [x,y,r,a] of [[cx,browY-40,92,.055],[cx-80,eyeY+40,40,.045],
+      [cx+80,eyeY+40,40,.045],[cx,lipY+44,30,.04]]) {
+    const sg = g.createRadialGradient(x,y,2,x,y,r)
+    sg.addColorStop(0,`rgba(255,240,224,${a})`)
+    sg.addColorStop(1,'rgba(255,240,224,0)')
+    g.fillStyle = sg; g.beginPath(); g.arc(x,y,r,0,7); g.fill()
+  }
+  for (const s of [-1,1]) shade(cx+s*eyeDX, eyeY+20, 30, 13, .13)
   const grad = g.createLinearGradient(0, lipY + 42, 0, lipY + 118)
   grad.addColorStop(0, 'rgba(60,32,20,.34)'); grad.addColorStop(1, 'rgba(60,32,20,0)')
   g.fillStyle = grad; g.fillRect(90, lipY + 42, 332, 76)
@@ -308,70 +422,128 @@ function faceTexture(spec) {
   if (spec.beard || spec.stubble) {
     const hc = new T.Color(spec.hair).lerp(new T.Color(0x2e1c12), .45)
     g.fillStyle = '#' + hc.getHexString()
-    g.globalAlpha = spec.beard ? .88 : .30
+    // Four beard shapes by face variant (full / goatee / chinstrap /
+    // moustache+chin patch); stubble follows the same outline at low
+    // alpha. Same cache key -- spec.face already distinguishes them.
+    const bw = [108, 56, 108, 44][fv]           // half-width at the jaw
+    const topY = [eyeY + 34, lipY - 26, eyeY + 34, lipY - 20][fv]
+    const chinY = [102, 96, 100, 88][fv]
+    g.globalAlpha = spec.beard ? .88 : [.30, .24, .34, .26][fv]
     g.beginPath()
-    g.moveTo(cx - 108, eyeY + 34)
-    g.quadraticCurveTo(cx - 112, lipY + 66, cx - 46, lipY + 88)
-    g.quadraticCurveTo(cx, lipY + 102, cx + 46, lipY + 88)
-    g.quadraticCurveTo(cx + 112, lipY + 66, cx + 108, eyeY + 34)
-    g.quadraticCurveTo(cx + 74, lipY - 6, cx + 40, lipY - 14)
+    g.moveTo(cx - bw, topY)
+    g.quadraticCurveTo(cx - bw - 4, lipY + 66, cx - bw * .43, lipY + chinY - 14)
+    g.quadraticCurveTo(cx, lipY + chinY, cx + bw * .43, lipY + chinY - 14)
+    g.quadraticCurveTo(cx + bw + 4, lipY + 66, cx + bw, topY)
+    g.quadraticCurveTo(cx + bw * .68, lipY - 6, cx + 40, lipY - 14)
     g.quadraticCurveTo(cx, lipY - 24, cx - 40, lipY - 14)
-    g.quadraticCurveTo(cx - 74, lipY - 6, cx - 108, eyeY + 34)
-    g.fill()
+    g.quadraticCurveTo(cx - bw * .68, lipY - 6, cx - bw, topY)
+    if (fv === 2) { // chinstrap: hollow the cheeks back out
+      g.moveTo(cx + 82, lipY + 18)
+      g.ellipse(cx, lipY + 18, 82, 58, 0, 0, 7)
+      g.fill('evenodd')
+    } else g.fill()
+    if (fv === 1 || fv === 3) { // moustache bar over the lip
+      g.beginPath()
+      g.ellipse(cx, lipY - 16, fv === 1 ? 34 : 40, 8, 0, 0, 7)
+      g.fill()
+    }
     g.globalAlpha = spec.beard ? .5 : .2
     g.strokeStyle = '#' + hc.getHexString(); g.lineWidth = 2
     for (let i = 0; i < 260; i++) {
-      const x = cx + (rnd() - .5) * 190, y = lipY - 16 + rnd() * 104
+      const x = cx + (rnd() - .5) * bw * 1.76, y = lipY - 16 + rnd() * 104
       g.beginPath(); g.moveTo(x, y); g.lineTo(x + (rnd() - .5) * 5, y + 7 + rnd() * 7); g.stroke()
     }
     g.globalAlpha = 1
   }
   // Eyes: almond white, iris part-covered by the upper lid, lash line.
   for (const s of [-1, 1]) {
-    const ex = cx + s * 54
-    shade(ex, eyeY - 16, 36, 22, .20) // socket
-    g.fillStyle = '#e6dccb'
-    g.beginPath(); g.ellipse(ex, eyeY, 19, 7.0, 0, 0, 7); g.fill()
+    const ex = cx + s * eyeDX
+    const aperture = 7.0 - (s === asym ? .55 : 0) // narrower eye
+    shade(ex, eyeY - 16, 36, 22, .17) // socket
+    // Sclera is shaded, not paper-white: warm and darker toward the
+    // corners, shadowed under the upper lid, brighter at the
+    // waterline. A flat white almond is the loudest doll cue.
+    const sclera = g.createLinearGradient(ex-19, eyeY-7, ex+19, eyeY+7)
+    sclera.addColorStop(0,'#bfa78e'); sclera.addColorStop(.35,'#ddd0ba')
+    sclera.addColorStop(.65,'#e4d8c2'); sclera.addColorStop(1,'#bda189')
+    g.fillStyle = sclera
+    g.beginPath(); g.ellipse(ex, eyeY, eyeW, aperture, 0, 0, 7); g.fill()
+    g.save()
+    g.beginPath(); g.ellipse(ex, eyeY, eyeW, aperture, 0, 0, 7); g.clip()
+    const lidShadow = g.createLinearGradient(0, eyeY-8, 0, eyeY+3)
+    lidShadow.addColorStop(0,'rgba(70,40,28,.38)')
+    lidShadow.addColorStop(1,'rgba(70,40,28,0)')
+    g.fillStyle = lidShadow; g.fillRect(ex-20, eyeY-8, 40, 11)
+    g.fillStyle = 'rgba(255,252,244,.35)' // waterline catchlight
+    g.fillRect(ex-18, eyeY+4.6, 36, 1.8)
+    g.restore()
+    const ix = ex + gazeX, iy = eyeY + 1.2 + gazeY
     g.fillStyle = css(spec.eyes)
-    g.beginPath(); g.arc(ex, eyeY + 1.2, 10.6, 0, 7); g.fill()
+    g.beginPath(); g.arc(ix, iy, 8.2, 0, 7); g.fill()
+    // Iris shading: darker under the lid, lighter at the bottom
+    // where light bounces up into it.
+    g.save()
+    g.beginPath(); g.arc(ix, iy, 8.2, 0, 7); g.clip()
+    const irisShade = g.createLinearGradient(0, eyeY-9, 0, eyeY+12)
+    irisShade.addColorStop(0,'rgba(10,6,4,.42)')
+    irisShade.addColorStop(.55,'rgba(10,6,4,0)')
+    irisShade.addColorStop(1,'rgba(255,226,180,.20)')
+    g.fillStyle = irisShade; g.fillRect(ix-9, iy-9, 18, 19)
+    g.restore()
     // Limbal ring + radial flecks: an iris, not a flat disc.
     g.strokeStyle = 'rgba(18,12,8,.75)'; g.lineWidth = 2.4
-    g.beginPath(); g.arc(ex, eyeY + 1.2, 9.8, 0, 7); g.stroke()
+    g.beginPath(); g.arc(ix, iy, 7.5, 0, 7); g.stroke()
     g.strokeStyle = 'rgba(255,240,210,.28)'; g.lineWidth = 1.3
     for (let k = 0; k < 14; k++) {
       const a = k / 14 * Math.PI * 2 + s
       g.beginPath()
-      g.moveTo(ex + Math.cos(a) * 4.6, eyeY + 1.2 + Math.sin(a) * 4.6)
-      g.lineTo(ex + Math.cos(a) * 9.2, eyeY + 1.2 + Math.sin(a) * 9.2)
+      g.moveTo(ix + Math.cos(a) * 3.6, iy + Math.sin(a) * 3.6)
+      g.lineTo(ix + Math.cos(a) * 7.1, iy + Math.sin(a) * 7.1)
       g.stroke()
     }
     g.fillStyle = '#0c0906'
-    g.beginPath(); g.arc(ex, eyeY + 1.2, 4.3, 0, 7); g.fill()
-    g.fillStyle = 'rgba(255,255,255,.9)'
-    g.beginPath(); g.arc(ex + 3, eyeY - 2.6, 1.9, 0, 7); g.fill()
+    g.beginPath(); g.arc(ix, iy, 3.4, 0, 7); g.fill()
+    // Two highlights: the key light and a fainter bounce opposite.
+    // One centred dot reads as a sticker; the pair reads as a wet,
+    // curved cornea.
+    g.fillStyle = 'rgba(255,255,255,.92)'
+    g.beginPath(); g.arc(ix + 2.4, iy - 3.4, 1.6, 0, 7); g.fill()
+    g.fillStyle = 'rgba(210,228,255,.38)'
+    g.beginPath(); g.arc(ix - 2.8, iy + 3.2, 1.0, 0, 7); g.fill()
     g.fillStyle = 'rgba(190,120,110,.55)' // inner corner
-    g.beginPath(); g.ellipse(ex - s * 17, eyeY + 1, 3.4, 2.2, 0, 0, 7); g.fill()
-    g.fillStyle = skin // upper lid covers the top of the iris
-    g.beginPath(); g.ellipse(ex, eyeY - 10.5, 21, 8.5, 0, 0, 7); g.fill()
+    g.beginPath(); g.ellipse(ex - s * (eyeW - 2), eyeY + 1, 3.4, 2.2, 0, 0, 7); g.fill()
+    g.fillStyle = skin // upper lid covers the top of the iris; menace
+    // lowers it further (a glare, not wide doll eyes), by variant
+    const lidDrop = spec.menace ? [2.6, 3.6, 1.8, 3.0][fv] : 0
+    g.beginPath(); g.ellipse(ex, eyeY - 10.5 + lidDrop, eyeW + 2, 8.5, 0, 0, 7); g.fill()
     // Eyelid crease above the lash line.
     g.strokeStyle = 'rgba(90,52,36,.38)'; g.lineWidth = 2.2
-    g.beginPath(); g.ellipse(ex, eyeY - 4, 19.5, 10.5, 0, Math.PI * 1.12, Math.PI * 1.88); g.stroke()
+    g.beginPath(); g.ellipse(ex, eyeY - 4, eyeW + .5, 10.5, 0, Math.PI * 1.12, Math.PI * 1.88); g.stroke()
     if (spec.face === 3) { // eyeshadow
       g.fillStyle = 'rgba(90,60,80,.28)'
       g.beginPath(); g.ellipse(ex, eyeY - 13, 25, 9, 0, Math.PI, 7); g.fill()
     }
     g.strokeStyle = 'rgba(24,14,10,.72)'; g.lineWidth = 3.1; g.lineCap = 'round'
-    g.beginPath(); g.ellipse(ex, eyeY - .5, 19.5, 8.6, 0, Math.PI * 1.04, Math.PI * 1.96); g.stroke()
+    g.beginPath(); g.ellipse(ex, eyeY - .5, eyeW + .5, 8.6, 0, Math.PI * 1.04, Math.PI * 1.96); g.stroke()
     g.strokeStyle = 'rgba(90,52,36,.4)'; g.lineWidth = 2.4
-    g.beginPath(); g.ellipse(ex, eyeY + 1, 22, 10.5, 0, Math.PI * .12, Math.PI * .88); g.stroke()
+    g.beginPath(); g.ellipse(ex, eyeY + 1, eyeW + 3, 10.5, 0, Math.PI * .12, Math.PI * .88); g.stroke()
     // Brow: tapered, following the brow ridge.
     const thick = [6, 8, 4.8, 7][spec.face]
+    // Brow-bone highlight under the brow and a soft shadow in the
+    // glabella, so the brow sits on a ridge instead of floating.
+    const bone = g.createRadialGradient(ex, browY+13, 2, ex, browY+13, 34)
+    bone.addColorStop(0,'rgba(255,240,224,.10)')
+    bone.addColorStop(1,'rgba(255,240,224,0)')
+    g.fillStyle = bone; g.beginPath(); g.arc(ex, browY+13, 34, 0, 7); g.fill()
+    shade(cx + s*16, browY+6, 15, 20, .12)
     g.strokeStyle = spec.age === 'older' ? 'rgba(120,114,106,.85)' : css(spec.hair)
-    g.globalAlpha = .74
     for (let k = 0; k < 26; k++) {
       const t = k / 25, bx = ex + s * (-26 + t * 54)
       const by = browY + 4 - Math.sin(t * Math.PI) * thick
-        + (spec.menace ? (1-t) * 13 : 0) // inner brow drops: a glare
+        + (s === asym ? -2.2 : .8) // one brow rides higher
+        + (spec.menace ? (1-t) * [13, 17, 9, 14][fv] : 0) // inner brow drops: a glare, steepness by variant
+      // Denser/darker toward the inner third, feathering to the tail.
+      g.globalAlpha = .52 + .38*Math.sin(Math.min(1,t*1.25)*Math.PI*.72)
       g.lineWidth = 3.8 - Math.abs(t - .45) * 3
       g.beginPath(); g.moveTo(bx, by + 3.4)
       g.lineTo(bx + s * 3.5, by - 2.2); g.stroke()
@@ -391,22 +563,48 @@ function faceTexture(spec) {
   g.strokeStyle = 'rgba(88,48,32,.20)'; g.lineWidth = 11; g.lineCap = 'round'
   for (const s of [-1, 1]) {
     g.beginPath()
-    g.moveTo(cx + s * 13, eyeY + 22)
-    g.quadraticCurveTo(cx + s * 17, noseY - 8, cx + s * 21, noseY + 12)
+    g.moveTo(cx + s * 13 * noseW, eyeY + 22)
+    g.quadraticCurveTo(cx + s * 17 * noseW, noseY - 8, cx + s * 21 * noseW, noseY + 12)
     g.stroke()
   }
   g.fillStyle = 'rgba(58,30,22,.45)'
   for (const s of [-1, 1]) {
-    g.beginPath(); g.ellipse(cx + s * 16, noseY + 19, 7.5, 4.6, s * .3, 0, 7); g.fill()
+    g.beginPath(); g.ellipse(cx + s * 16 * noseW, noseY + 19,
+      (s === asym ? 6.6 : 7.5) * noseW, 4.6, s * .3, 0, 7); g.fill()
+    // Alar groove where the nostril wing meets the cheek.
+    g.strokeStyle = 'rgba(88,48,32,.26)'; g.lineWidth = 3.4
+    g.beginPath()
+    g.moveTo(cx + s*25*noseW, noseY+4)
+    g.quadraticCurveTo(cx + s*29*noseW, noseY+16, cx + s*22*noseW, noseY+25)
+    g.stroke()
   }
   shade(cx, noseY + 26, 30, 12, .22)
-  // Lips.
+  // Bridge highlight down the centre and a small tip specular: the
+  // nose is the most forward feature and must catch light first.
+  const bridge = g.createLinearGradient(cx-9, 0, cx+9, 0)
+  bridge.addColorStop(0,'rgba(255,240,224,0)')
+  bridge.addColorStop(.5,'rgba(255,240,224,.13)')
+  bridge.addColorStop(1,'rgba(255,240,224,0)')
+  g.fillStyle = bridge; g.fillRect(cx-9, eyeY+14, 18, noseY-eyeY+2)
+  const tip = g.createRadialGradient(cx, noseY+10, 1, cx, noseY+10, 13)
+  tip.addColorStop(0,'rgba(255,244,230,.20)')
+  tip.addColorStop(1,'rgba(255,244,230,0)')
+  g.fillStyle = tip; g.beginPath(); g.arc(cx, noseY+10, 13, 0, 7); g.fill()
+  // Lips: upper darker and flatter, lower fuller with sheen, a
+  // philtrum shadow above and shadow tucked into the corners, so
+  // the mouth is modelled rather than two stacked ellipses.
+  shade(cx, lipY-17, 13, 12, .14) // philtrum
   const lip = spec.face === 3 ? '#98555c' : '#8a564c'
   g.fillStyle = lip
-  g.beginPath(); g.ellipse(cx, lipY - 3.5, 26, 7.5, 0, Math.PI, 7); g.fill()
-  g.beginPath(); g.ellipse(cx, lipY + 4.5, 23, 8, 0, 0, Math.PI); g.fill()
-  g.fillStyle = 'rgba(255,220,205,.12)' // lower-lip sheen
+  g.beginPath(); g.ellipse(cx, lipY - 3.5, lipW, 7.5 * lipFull, 0, Math.PI, 7); g.fill()
+  g.fillStyle = 'rgba(52,24,22,.28)' // upper lip turns away from light
+  g.beginPath(); g.ellipse(cx, lipY - 4.5, lipW - 2, 6 * lipFull, 0, Math.PI, 7); g.fill()
+  g.fillStyle = lip
+  g.beginPath(); g.ellipse(cx, lipY + 4.5, lipW - 3, 8 * lipFull, 0, 0, Math.PI); g.fill()
+  g.fillStyle = 'rgba(255,220,205,.20)' // lower-lip sheen
   g.beginPath(); g.ellipse(cx, lipY + 7, 13, 3.4, 0, 0, 7); g.fill()
+  for (const s of [-1,1]) shade(cx+s*(lipW+1), lipY+1, 8, 6, .22) // corners
+  shade(cx, lipY+21, 24, 8, .13) // chin crease
   g.strokeStyle = 'rgba(90,44,40,.28)'; g.lineWidth = 1.4
   for (let k = -4; k <= 4; k++) { // vertical lip lines
     g.beginPath(); g.moveTo(cx + k * 5, lipY - 5)
@@ -414,9 +612,28 @@ function faceTexture(spec) {
   }
   g.strokeStyle = 'rgba(66,30,26,.78)'; g.lineWidth = 3.2
   g.beginPath()
-  g.moveTo(cx - 26, lipY)
-  g.quadraticCurveTo(cx, lipY + (spec.face === 1 ? 6 : 3), cx + 26, lipY)
+  if (spec.menace) { // set mouth: flat line, corners dragged down
+    g.moveTo(cx - lipW, lipY + 3)
+    g.quadraticCurveTo(cx, lipY - 1, cx + lipW, lipY + 3)
+  } else {
+    g.moveTo(cx - lipW, lipY + (asym < 0 ? -1.6 : 0))
+    g.quadraticCurveTo(cx, lipY + (spec.face === 1 ? 6 : 3),
+      cx + lipW, lipY + (asym > 0 ? -1.6 : 0))
+  }
   g.stroke()
+  // One identifying mark per variant, so faces are tellable apart at
+  // conversation distance: cheek mole / chin cleft / (2 has freckles)
+  // / temple mole. Drawn over beard-free skin only where it shows.
+  if (fv === 0) {
+    g.fillStyle = 'rgba(52,30,20,.65)'
+    g.beginPath(); g.arc(cx + 62, eyeY + 66, 3.2, 0, 7); g.fill()
+  } else if (fv === 1 && !spec.beard) {
+    g.strokeStyle = 'rgba(80,46,30,.4)'; g.lineWidth = 2.6
+    g.beginPath(); g.moveTo(cx, lipY + 34); g.lineTo(cx, lipY + 52); g.stroke()
+  } else if (fv === 3) {
+    g.fillStyle = 'rgba(52,30,20,.6)'
+    g.beginPath(); g.arc(cx - 84, browY - 6, 2.8, 0, 7); g.fill()
+  }
   if (spec.face === 2) { // freckles across nose and cheeks
     g.fillStyle = 'rgba(110,62,36,.30)'
     for (let i = 0; i < 80; i++) {
@@ -447,17 +664,23 @@ function faceTexture(spec) {
       g.fillStyle=sg; g.beginPath(); g.arc(x,y,r,0,7); g.fill()
     }
     if (spec.scar) {
+      // Four scar placements by variant: brow slash / cheek diagonal /
+      // jaw nick / nose-bridge line. Pale line + darker offset edge.
       const side = spec.face % 2 ? 1 : -1
-      g.strokeStyle='rgba(216,168,150,.85)'; g.lineWidth=4.5; g.lineCap='round'
-      g.beginPath()
-      g.moveTo(cx+side*38,browY-26)
-      g.quadraticCurveTo(cx+side*52,eyeY+6,cx+side*66,eyeY+52)
-      g.stroke()
-      g.strokeStyle='rgba(120,64,52,.5)'; g.lineWidth=1.8
-      g.beginPath()
-      g.moveTo(cx+side*42,browY-24)
-      g.quadraticCurveTo(cx+side*56,eyeY+6,cx+side*70,eyeY+50)
-      g.stroke()
+      const pts = [
+        [[38,browY-26],[52,eyeY+6],[66,eyeY+52]],
+        [[70,eyeY+30],[88,eyeY+58],[96,lipY-6]],
+        [[30,lipY+30],[44,lipY+48],[52,lipY+72]],
+        [[7,browY+16],[4,eyeY+30],[9,noseY-2]]][fv]
+      for (const [style,w,off] of [['rgba(216,168,150,.85)',4.5,0],
+          ['rgba(120,64,52,.5)',1.8,4]]) {
+        g.strokeStyle=style; g.lineWidth=w; g.lineCap='round'
+        g.beginPath()
+        g.moveTo(cx+side*(pts[0][0]+off),pts[0][1])
+        g.quadraticCurveTo(cx+side*(pts[1][0]+off),pts[1][1],
+          cx+side*(pts[2][0]+off),pts[2][1])
+        g.stroke()
+      }
     }
     if (spec.menace) { // jaw clench shadow under the lip corners
       g.strokeStyle='rgba(70,38,24,.35)'; g.lineWidth=3
@@ -471,7 +694,10 @@ function faceTexture(spec) {
   const tex = new T.CanvasTexture(cv)
   tex.colorSpace = T.SRGBColorSpace
   tex.anisotropy = spec.hero ? 8 : 4
-  if (faceCache.size>24){const old=faceCache.keys().next().value;faceCache.get(old)?.dispose?.();faceCache.delete(old)}
+  while (faceCache.size >= FACE_CACHE_CAP) {
+    const old = faceCache.keys().next().value
+    faceCache.get(old)?.dispose?.(); faceCache.delete(old)
+  }
   faceCache.set(key, tex)
   return tex
 }
@@ -542,7 +768,11 @@ function bodyMaterial(spec, normY) {
       spec.tie ? 1 : 0, spec.shorts ? 1 : 0)},
     uStyle2: {value: new T.Vector4(spec.dress ? 1 : 0, spec.sleeves ? 1 : 0,
       spec.pattern, 1)},
-    uHero: {value: spec.hero ? 1 : 0}
+    uHero: {value: spec.hero ? 1 : 0},
+    // Combat kind + outfit variant (combat.js thugTraits): shader-only
+    // clothing identity, no texture/geometry cost. -1 = civilian.
+    uKind: {value: {brawler:0,bat:1,gunner:2,shield:3,brute:4}[spec.kindLook] ?? -1},
+    uLookVar: {value: spec.lookVar ?? 0}
   }
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms)
@@ -553,7 +783,7 @@ function bodyMaterial(spec, normY) {
     shader.fragmentShader =
       'varying float vRegion;\nvarying vec3 vLocal;\nvarying vec2 vNpcUv;\n' +
       'uniform vec3 uShirt;\nuniform vec3 uSkin;\nuniform vec3 uAccent;\n' +
-      'uniform float uNormY;\nuniform vec4 uStyle;\nuniform vec4 uStyle2;\nuniform float uHero;\n' +
+      'uniform float uNormY;\nuniform vec4 uStyle;\nuniform vec4 uStyle2;\nuniform float uHero;\nuniform float uKind;\nuniform float uLookVar;\n' +
       shader.fragmentShader.replace('#include <color_fragment>', `
         #include <color_fragment>
         {
@@ -615,12 +845,80 @@ function bodyMaterial(spec, normY) {
             }
             diffuseColor.rgb *= 1.0 - 0.16 * (1.0 - smoothstep(0.995, 1.03, ny)); // hem
             if (uHero > 0.5) {
-              // Chest pocket flaps + worn fade + grime at the hem:
-              // clothes that have been lived (and fought) in.
-              float pocket = (1.0 - smoothstep(0.0, 0.008,
-                  abs(abs(du - 0.055) - 0.028)))
-                * step(1.24, ny) * step(ny, 1.34) * front;
-              diffuseColor.rgb *= 1.0 - pocket * 0.35;
+              // Kind clothing identity at FP distance, painted in the
+              // shader (uKind/uLookVar uniforms; one program, no new
+              // textures or geometry). Front panel coords: du 0 at the
+              // sternum, ~0.09 at the chest edge, 0.5 at the back.
+              float back = 1.0 - smoothstep(0.09, 0.17, abs(du - 0.5));
+              float chest = (1.0 - smoothstep(0.082, 0.092, du))
+                * step(1.06, ny) * step(ny, 1.42);
+              float chestBack = (1.0 - smoothstep(0.082, 0.092, abs(du - 0.5)))
+                * step(1.06, ny) * step(ny, 1.42);
+              if (uKind > -0.5 && uKind < 0.5) { // brawler: diagonal sash stripe
+                float sash = (1.0 - smoothstep(0.0, 0.020,
+                    abs(ny - 1.24 - (vNpcUv.x - 0.75) * (uLookVar < 0.5 ? 1.5 : -1.5))))
+                  * front * step(1.04, ny) * step(ny, 1.44);
+                diffuseColor.rgb = mix(diffuseColor.rgb, uAccent, sash * 0.55);
+                if (uLookVar > 1.5) {       // variant: chest pocket flaps
+                  float pocket = (1.0 - smoothstep(0.0, 0.008,
+                      abs(abs(du - 0.055) - 0.028)))
+                    * step(1.24, ny) * step(ny, 1.34) * front;
+                  diffuseColor.rgb *= 1.0 - pocket * 0.35;
+                }
+              } else if (uKind < 1.5) {     // bat: jersey placket + chest bars
+                float placket = (1.0 - smoothstep(0.0, 0.006, abs(du - 0.016)))
+                  * front * step(1.02, ny) * step(ny, 1.44);
+                diffuseColor.rgb = mix(diffuseColor.rgb, uAccent, placket * 0.7);
+                float bars = (step(1.27, ny) * step(ny, 1.315)
+                  + step(1.335, ny) * step(ny, 1.365) * 0.75)
+                  * (1.0 - smoothstep(0.038, 0.050, du)) * front;
+                diffuseColor.rgb = mix(diffuseColor.rgb, uAccent,
+                  clamp(bars, 0.0, 1.0) * (uLookVar < 0.5 ? 0.65 : 0.4));
+                float backBar = step(1.30, ny) * step(ny, 1.40) * back
+                  * (1.0 - smoothstep(0.045, 0.058, abs(du - 0.5)));
+                diffuseColor.rgb = mix(diffuseColor.rgb, uAccent, backBar * 0.5);
+              } else if (uKind < 2.5) {     // gunner: tactical vest + MOLLE rows
+                diffuseColor.rgb = mix(diffuseColor.rgb,
+                  diffuseColor.rgb * 0.42 + vec3(0.008), chest * 0.88);
+                diffuseColor.rgb = mix(diffuseColor.rgb,
+                  diffuseColor.rgb * 0.5 + vec3(0.008), chestBack * 0.8);
+                float molle = step(0.55, fract(ny * 13.0)) * chest
+                  * step(1.10, ny) * step(ny, 1.38);
+                diffuseColor.rgb *= 1.0 - molle * 0.30;
+                float pouch = (1.0 - smoothstep(0.0, 0.008,
+                    abs(abs(du - 0.048) - 0.030)))
+                  * step(1.07, ny) * step(ny, 1.19) * front;
+                diffuseColor.rgb *= 1.0 - pouch * 0.4;
+                // (Not 'patch': a reserved word in GLSL ES 3.0, and
+                // ANGLE rejects the whole body shader for it.)
+                float chestPatch = step(1.335, ny) * step(ny, 1.385) * front
+                  * (1.0 - smoothstep(0.0, 0.008, abs(du - 0.052) - 0.020));
+                diffuseColor.rgb = mix(diffuseColor.rgb, uAccent, chestPatch * 0.75);
+              } else if (uKind < 3.5) {     // shield: padded plate, front+back
+                float plate = max(chest, chestBack);
+                diffuseColor.rgb = mix(diffuseColor.rgb,
+                  diffuseColor.rgb * 1.35 + vec3(0.020), plate * 0.75);
+                float ribs = step(0.5, fract(ny * 16.0)) * plate;
+                diffuseColor.rgb *= 1.0 - ribs * 0.13;
+                float stripe = step(1.10, ny) * step(ny, 1.155)
+                  * max(front, back);
+                diffuseColor.rgb = mix(diffuseColor.rgb, uAccent, stripe * 0.65);
+              } else if (uKind < 4.5) {     // brute: tank sides + chest bars
+                float side = smoothstep(0.055, 0.10, du)
+                  * (1.0 - smoothstep(0.16, 0.24, du))
+                  * step(1.08, ny) * step(ny, 1.44);
+                diffuseColor.rgb *= 1.0 - side * 0.38;
+                float bars = (step(1.24, ny) * step(ny, 1.285)
+                  + step(1.31, ny) * step(ny, 1.34) * 0.7)
+                  * (1.0 - smoothstep(0.042, 0.056, du)) * front;
+                diffuseColor.rgb = mix(diffuseColor.rgb, uAccent,
+                  clamp(bars, 0.0, 1.0) * 0.6);
+                float tear = step(ny, 1.045 + 0.02 * sin(vNpcUv.x * 220.0))
+                  * step(1.0, ny) * front;
+                diffuseColor.rgb *= 1.0 - tear * 0.30; // ragged hem
+              }
+              // Worn fade + grime at the hem for every kind: clothes
+              // that have been lived (and fought) in.
               float worn = front * smoothstep(0.10, 0.02, du)
                 * smoothstep(1.02, 1.30, ny) * step(ny, 1.42);
               diffuseColor.rgb = mix(diffuseColor.rgb,
@@ -673,6 +971,20 @@ function bodyMaterial(spec, normY) {
                 abs(du - 0.215))) * stitch;
               diffuseColor.rgb = mix(diffuseColor.rgb,
                 vec3(0.55, 0.36, 0.16), thread * 0.4);
+              if (uHero > 0.5 && reg < 4.5) {
+                // Cargo pocket outline (gunner/shield) or a side
+                // stripe down the leg (bat/brawler variant).
+                if (uKind > 1.5 && uKind < 3.5) {
+                  float cargo = (1.0 - smoothstep(0.0, 0.008,
+                      abs(abs(du - 0.075) - 0.032)))
+                    * step(0.58, ny) * step(ny, 0.74);
+                  diffuseColor.rgb *= 1.0 - cargo * 0.32;
+                } else if (uKind > -0.5 && uKind < 1.5 && uLookVar > 0.5) {
+                  float legStripe = 1.0 - smoothstep(0.0, 0.010, abs(du - 0.20));
+                  diffuseColor.rgb = mix(diffuseColor.rgb, uAccent,
+                    legStripe * step(0.18, ny) * step(ny, 0.92) * 0.5);
+                }
+              }
               if (reg < 4.5 && uStyle.w > 0.5 && ny < 0.70)
                 diffuseColor.rgb = uSkin;            // shorts hem -> legs
               if (reg > 4.5 && ny < 0.155)
@@ -683,11 +995,18 @@ function bodyMaterial(spec, normY) {
             if (reg > 6.5 && uStyle2.y > 0.5 && ny < 0.985)
               diffuseColor.rgb *= 0.86 + 0.04 * sin(ny * 420.0); // ribbed cuff
             if (uHero > 0.5 && reg < 6.5) {
-              // Twin sleeve stripes in the accent colour.
-              float stripe = step(1.16, ny) * step(ny, 1.20)
-                + step(1.225, ny) * step(ny, 1.26);
-              diffuseColor.rgb = mix(diffuseColor.rgb, uAccent,
-                clamp(stripe, 0.0, 1.0) * 0.55);
+              if (uKind > -0.5 && uKind < 1.5) { // brawler/bat: twin sleeve stripes
+                float stripe = step(1.16, ny) * step(ny, 1.20)
+                  + step(1.225, ny) * step(ny, 1.26);
+                diffuseColor.rgb = mix(diffuseColor.rgb, uAccent,
+                  clamp(stripe, 0.0, 1.0) * 0.55);
+              } else if (uKind < 3.5) {   // gunner/shield: dark elbow band
+                float band = step(1.10, ny) * step(ny, 1.22);
+                diffuseColor.rgb *= 1.0 - band * 0.42;
+              } else if (uKind > 3.5) {   // brute: one thick armband
+                float band = step(1.24, ny) * step(ny, 1.33);
+                diffuseColor.rgb = mix(diffuseColor.rgb, uAccent, band * 0.65);
+              }
             }
           } else if (reg > 7.5 && reg < 8.5) {      // shoe
             if (ny < 0.038) diffuseColor.rgb = mix(diffuseColor.rgb,
@@ -707,16 +1026,23 @@ function bodyMaterial(spec, normY) {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <roughnessmap_fragment>', `
         #include <roughnessmap_fragment>
-        roughnessFactor = vRegion < 0.5 ? mix(0.62, 0.42, uHero)
+        float skinRough = mix(0.62, 0.42, uHero);
+        // The face itself is oilier than hands/neck: a lower
+        // roughness above the collar so the head catches a soft
+        // highlight instead of shading like matte cloth.
+        skinRough = mix(skinRough, min(skinRough, 0.50),
+          smoothstep(1.42, 1.52, vLocal.y * uNormY));
+        roughnessFactor = vRegion < 0.5 ? skinRough
           : vRegion > 7.5 ? 0.52 : 0.84;`)
   }
-  mat.customProgramCacheKey = () => 'npc-cloth-v3'
+  mat.customProgramCacheKey = () => 'npc-cloth-v5'
   return mat
 }
 
 // ---- merged accessory geometry ----------------------------------------
 const accessoryMat = new T.MeshStandardMaterial({vertexColors: true,
   roughness: .68, envMap: envTexture(), envMapIntensity: .42})
+accessoryMat.emissiveIntensity = 0 // black emissive; clean flash state
 function mergeParts(parts) {
   // parts: [{geo, pos, rot, scale, color}] in bind-pose coordinates.
   let vCount = 0, iCount = 0
@@ -774,7 +1100,10 @@ function headAccessories(spec) {
     parts.push(part(cyl, .20, .034, .21, spec.accent, 0, 1.674, .004))
   } else if (s === 'cap') {
     parts.push(part(hiSphere, .20, .155, .215, spec.top, 0, 1.648, -.008))
-    parts.push(part(hiSphere, .155, .016, .115, spec.top, 0, 1.638, .126, [.22, 0, 0]))
+    // Bat thugs wear it backwards: brim behind, face fully readable.
+    const brimZ = spec.capBack ? -.126 : .126
+    parts.push(part(hiSphere, .155, .016, .115, spec.top, 0, 1.638, brimZ,
+      [spec.capBack ? -.22 : .22, 0, 0]))
     parts.push(part(sphere, .032, .018, .032, spec.accent, 0, 1.722, -.008))
   }
   if (spec.hivis) { // hard hat over hair
@@ -796,6 +1125,39 @@ function headAccessories(spec) {
   }
   if (spec.hero && spec.gear === 3) { // gold earring, one side
     parts.push(part(torus, .020, .024, .006, 0xc9a227, .096, 1.552, .01))
+  }
+  // Kind head gear (merged into the same accessory mesh: no extra
+  // draw calls, silhouette/face reads at FP conversation distance).
+  if (spec.hero && spec.kindLook === 'shield') {
+    // Riot helmet: dome + accent band + dark visor brim + chin straps.
+    // Hair table for shield is bald/buzz/crop so nothing pokes through.
+    parts.push(part(hiSphere, .222, .185, .232, spec.top, 0, 1.672, -.006))
+    parts.push(part(cyl, .226, .026, .236, spec.accent, 0, 1.640, -.006))
+    parts.push(part(box, .175, .018, .075, 0x141a22, 0, 1.632, .118, [.18, 0, 0]))
+    for (const side of [-1, 1])
+      parts.push(part(box, .014, .085, .02, 0x1c1c20, side * .098, 1.575, .03))
+  } else if (spec.hero && spec.kindLook === 'gunner') {
+    // Earpiece + mic boom to the mouth corner; shades on one variant.
+    parts.push(part(sphere, .030, .036, .030, 0x14161a, .098, 1.580, .008))
+    parts.push(part(box, .008, .008, .105, 0x14161a, .082, 1.548, .055, [.35, .5, 0]))
+    parts.push(part(sphere, .018, .018, .018, 0x2a2e34, .052, 1.522, .098))
+    if (spec.lookVar === 0) {
+      for (const side of [-1, 1]) {
+        parts.push(part(box, .062, .042, .012, 0x0d1014, side * .036, 1.588, .102))
+        parts.push(part(box, .006, .006, .10, 0x0d1014, side * .078, 1.598, .045))
+      }
+      parts.push(part(box, .024, .008, .010, 0x0d1014, 0, 1.594, .106))
+    }
+  } else if (spec.hero && spec.kindLook === 'brawler' &&
+      spec.lookVar === 1 && spec.gear !== 1 && s !== 'cap' && s !== 'hat') {
+    // Bandana band + knot tails at the back.
+    parts.push(part(cyl, .208, .048, .218, spec.accent, 0, 1.656, -.004))
+    parts.push(part(box, .030, .085, .012, spec.accent, .045, 1.600, -.108, [.25, 0, .18]))
+    parts.push(part(box, .030, .070, .012, spec.accent, .075, 1.608, -.100, [.25, 0, -.22]))
+  } else if (spec.hero && spec.kindLook === 'brute' &&
+      spec.gear !== 1 && s !== 'cap' && s !== 'hat') {
+    // Sweatband: one accent band across the brow line.
+    parts.push(part(cyl, .210, .040, .220, spec.accent, 0, 1.650, -.004))
   }
   if (spec.headphones && !spec.headscarf && !spec.hood) {
     parts.push(part(torus, .19, .245, .045, 0x17191d, 0, 1.612, 0))
@@ -832,6 +1194,21 @@ function torsoAccessories(spec) {
     parts.push(part(box, .055, .52, .016, 0x1c1c20, .02, 1.24, .135, [0, 0, .62]))
     parts.push(part(box, .07, .05, .02, 0x8c8c84, -.09, 1.13, .145, [0, 0, .62]))
   }
+  if (spec.hero && spec.kindLook === 'shield') {
+    // Shoulder pads: the wide silhouette survives side/back views
+    // where the shield itself is edge-on or hidden.
+    for (const side of [-1, 1])
+      parts.push(part(sphere, .150, .105, .150, spec.top,
+        side * .205, 1.445, 0, [0, 0, side * -.18]))
+  } else if (spec.hero && spec.kindLook === 'gunner') {
+    // Hip holster on the gun side.
+    parts.push(part(box, .055, .17, .085, 0x1c1c20, -.205, .985, .015, [0, 0, .10]))
+    parts.push(part(box, .058, .035, .088, spec.accent, -.205, 1.065, .015, [0, 0, .10]))
+  } else if (spec.hero && spec.kindLook === 'brute') {
+    // Weight-belt buckle over the shader belt line.
+    parts.push(part(box, .085, .055, .022, 0xc9a227, 0, 1.002, .138))
+    parts.push(part(box, .045, .028, .024, 0x1c1c20, 0, 1.002, .140))
+  }
   if (spec.hood) // hood resting behind the neck when not up over hair
     parts.push(part(sphere, .19, .15, .09, spec.top, 0, 1.42, -.11))
   return parts
@@ -844,6 +1221,23 @@ function handAccessories(spec, side) {
     parts.push(part(cyl, .082, .11, .082, spec.accent, x, 1.005, .055,
       [0, 0, side * .12]))
     parts.push(part(cyl, .084, .03, .084, 0xd8d5cc, x, .962, .06,
+      [0, 0, side * .12]))
+  }
+  if (spec.hero && spec.kindLook === 'bat' && side > 0 && spec.lookVar >= 1) {
+    // Elbow pad on the lead arm.
+    parts.push(part(cyl, .098, .105, .098, spec.accent, side * .242, 1.125, .038,
+      [0, 0, side * .12]))
+  }
+  if (spec.hero && spec.kindLook === 'gunner' && side < 0) {
+    // Shooting glove cuff on the gun hand.
+    parts.push(part(cyl, .084, .075, .084, 0x1c1c20, x, .982, .058,
+      [0, 0, side * .12]))
+  }
+  if (spec.hero && spec.kindLook === 'shield' && side < 0) {
+    // Forearm guard on the free arm (the other is behind the shield).
+    parts.push(part(cyl, .096, .16, .096, spec.top, side * .246, 1.055, .045,
+      [0, 0, side * .12]))
+    parts.push(part(cyl, .098, .028, .098, spec.accent, side * .246, 1.115, .040,
       [0, 0, side * .12]))
   }
   if (spec.coffee && side < 0) {
@@ -870,9 +1264,15 @@ const BONE_PARENTS = {hips: null, torso: 'hips', head: 'torso',
   thighL: 'hips', calfL: 'thighL', footL: 'calfL'}
 
 // Skirt cloth pattern matching the shader's top pattern (stripes/check).
+// Pattern 3 is a chest graphic painted in the body shader; a skirt
+// has no chest, so it gets no map. It used to fall through and cache
+// a blank white 128x128 canvas per accent -- all 23 palette accents
+// in a 20k-spec sample (16.5% of dresses), ~64KB GPU + canvas each,
+// multiplying the skirt colour by white: pure waste, no visual.
 const patternCache = new Map()
 function patternTexture(spec) {
-  if (typeof document === 'undefined' || !spec.pattern) return null
+  if (typeof document === 'undefined' ||
+      (spec.pattern !== 1 && spec.pattern !== 2)) return null
   const key = `${spec.pattern}/${spec.accent}`
   if (patternCache.has(key)) return patternCache.get(key)
   const cv = document.createElement('canvas')
@@ -984,6 +1384,10 @@ export function makeFigure({detailed = true, seed = 1, rolls, spec: given} = {})
   mesh.bind(new T.Skeleton(NPC_BODY.bones.map(b => bones[b])))
 
   const group = new T.Group()
+  // A figure is animated as a whole, and its phone/flash/hair meshes
+  // share module-level geometries that mergeParts reads on the CPU for
+  // the next figure: never a static source for array release.
+  group.userData.dynamic = true
   group.add(mesh)
   group.add(contactShadow())
   const detailParts = []
@@ -1011,20 +1415,28 @@ export function makeFigure({detailed = true, seed = 1, rolls, spec: given} = {})
     color: spec.hair, roughness: .60, side: T.DoubleSide,
     envMap: envTexture(), envMapIntensity: .55})
   if (hairTexture()) hairMat.map = hairTexture()
+  // Materials setHitFlash may light: body + hair (+ hero accessory
+  // clone below). All per-figure; the shared civilian accessoryMat
+  // is never in this list, so a thug flash cannot light the crowd.
+  const flashMats = [mesh.material, hairMat]
   const addHair = (kind, scale = 1.055, noise = 0, mat = hairMat) =>
     attach(new T.Mesh(hairGeometry(kind, scale, noise), mat), 'head', false)
   if (spec.headscarf) {
     const mat = new T.MeshStandardMaterial({color: spec.accent, roughness: .82,
       side: T.DoubleSide, envMap: envTexture(), envMapIntensity: .3})
     if (hairTexture()) mat.map = hairTexture()
+    flashMats.push(mat)
     addHair('bob', 1.05, 0, mat)
   } else if (spec.hairStyle === 'long') addHair('long')
   else if (spec.hairStyle === 'bob') addHair('bob')
   else if (spec.hairStyle === 'curly') addHair('crop', 1.13, .016)
-  else if (spec.hairStyle === 'buzz')
-    addHair('crop', 1.01, 0, new T.MeshStandardMaterial({
+  else if (spec.hairStyle === 'buzz') {
+    const buzzMat = new T.MeshStandardMaterial({
       color: new T.Color(spec.hair).lerp(new T.Color(spec.skin), .3),
-      roughness: .92, side: T.DoubleSide}))
+      roughness: .92, side: T.DoubleSide})
+    flashMats.push(buzzMat)
+    addHair('crop', 1.01, 0, buzzMat)
+  }
   else if (spec.hairStyle === 'bun' || spec.hairStyle === 'ponytail') {
     addHair('crop')
     const extra = spec.hairStyle === 'bun'
@@ -1049,16 +1461,21 @@ export function makeFigure({detailed = true, seed = 1, rolls, spec: given} = {})
     attach(new T.Mesh(hairGeometry('skirt'), skirtMat), 'hips', false, [1.13, 1.32], Math.PI)
   }
   if (detailed) {
+    // Heroes get their own accessory material clone so hit-flash can
+    // light helmet/gear/wraps without touching the shared crowd
+    // material. Same program, no texture: one material per thug.
+    const accMat = spec.hero ? accessoryMat.clone() : accessoryMat
+    if (spec.hero) flashMats.push(accMat)
     const headParts = headAccessories(spec)
     if (headParts.length)
-      attach(new T.Mesh(mergeParts(headParts), accessoryMat), 'head')
+      attach(new T.Mesh(mergeParts(headParts), accMat), 'head')
     const torsoParts = torsoAccessories(spec)
     if (torsoParts.length)
-      attach(new T.Mesh(mergeParts(torsoParts), accessoryMat), 'torso')
+      attach(new T.Mesh(mergeParts(torsoParts), accMat), 'torso')
     for (const side of [-1, 1]) {
       const handParts = handAccessories(spec, side)
       if (handParts.length)
-        attach(new T.Mesh(mergeParts(handParts), accessoryMat),
+        attach(new T.Mesh(mergeParts(handParts), accMat),
           side < 0 ? 'forearmR' : 'forearmL')
     }
   }
@@ -1082,6 +1499,9 @@ export function makeFigure({detailed = true, seed = 1, rolls, spec: given} = {})
   group.scale.set(heightScale * spec.build, heightScale, heightScale * spec.build)
   if (spec.age === 'child') bones.head.scale.setScalar(1.13)
 
+  // Emissive starts black at intensity 1 in three.js; zero it so
+  // "not flashing" is a clean, testable state for setHitFlash.
+  for (const m of flashMats) m.emissiveIntensity = 0
   const fig = {
     group, mesh, bones, torso: bones.torso, hips: bones.hips,
     legs: [{hip: bones.thighR, knee: bones.calfR, ankle: bones.footR},
@@ -1093,6 +1513,18 @@ export function makeFigure({detailed = true, seed = 1, rolls, spec: given} = {})
     setDetail(show) {
       for (const m of detailParts) m.visible = show
       if (detailed) mesh.geometry = buildGeometry(show ? 'hi' : 'low')
+    },
+    // Emissive hit-flash over body/hair/gear (combat drives the
+    // decay; force = reactionFor force). Warm white so it reads
+    // against navy shield plate, red brute and dark gunner alike.
+    // Returns the intensity applied (tests / prop flash sync).
+    setHitFlash(flash = 0, force = 1) {
+      const k = hitFlashIntensity(flash, force)
+      for (const m of flashMats) {
+        m.emissive.setRGB(1, .93, .84)
+        m.emissiveIntensity = k
+      }
+      return k
     }
   }
   poseFigure(fig, 'idle', seed * 1.7)
@@ -1104,7 +1536,9 @@ export function makeFigure({detailed = true, seed = 1, rolls, spec: given} = {})
 // play the baked CC0 clips (player/supavoxel-clips.js, lazy-loaded)
 // instead of the procedural poses below, so pedestrians, commuters
 // and combat enemies compare against the same library as the player.
-// Default (Mixamo/Stride, or Dev Mode off) is untouched procedural.
+// Every other setting -- the default 'hybrid' mix included, and
+// Dev Mode off -- leaves NPCs on untouched procedural poses; the
+// hybrid mix is a player-only source.
 const NPC_CLIP_BONES = {hips:'hip',torso:'spine_02',head:'head',
   upperArmL:'upperarm_l',forearmL:'lowerarm_l',
   upperArmR:'upperarm_r',forearmR:'lowerarm_r',
@@ -1189,6 +1623,36 @@ export function applyNpcClip(fig,clipName,time,weight=1,mod) {
   b.hips.position.z = c.hip[f0*3+2]/1000*weight*.4
   return true
 }
+// Hit-reaction settle envelope: the pose snaps most of the way on
+// the hit frame, peaks a beat later, then decays toward a held
+// stagger floor with a small damped wobble (head/torso secondary
+// motion). Heavier reactions (react.force, from combat.js
+// reactionFor) settle slower, so a jab is already recovering while
+// a hook/counter is still unfolding. react.hold (grabbed enemy)
+// pulses instead of decaying: held bodies keep struggling.
+// Exported for tests.
+export function hitSettle(age = 0, react = null) {
+  const t = Math.max(0, age), force = react?.force ?? 1
+  if (react?.hold) return .82 + .18 * Math.sin(t * 1.3)
+  const rate = react?.settle ?? 3.6 / (.55 + force)
+  const snap = .74 + .26 * (1 - Math.exp(-t * 26))
+  const decay = .24 + .76 * Math.exp(-Math.max(0, t - .06) * rate)
+  const wobble = 1 + Math.sin(t * 15) * Math.exp(-t * 5) *
+    .07 * Math.min(1.4, force)
+  return snap * decay * wobble
+}
+// Getup progress remap by damage taken (hurt 0..1): fresh thugs
+// spring up early and settle into guard, badly hurt ones stay down
+// through the first half, wobble, then scramble to their feet.
+// Endpoints are exact (0 and 1) -- the getup *duration* and the
+// punish window never change, only how the body spends it.
+export function getupEase(u = 0, hurt = 0) {
+  const x = Math.min(1, Math.max(0, u))
+  const h = Math.min(1, Math.max(0, hurt))
+  const e = Math.pow(x, .72 + 1.15 * h) -
+    Math.sin(x * Math.PI) * .06 * h * (1 - x)
+  return Math.min(1, Math.max(0, e))
+}
 let svMod = null, svLoading = false
 function npcClipFor(fig,mode,phase,amount) {
   if (fig._svVariant === undefined)
@@ -1225,7 +1689,7 @@ function npcClipFor(fig,mode,phase,amount) {
     default: return null // photo etc. stay procedural
   }
 }
-function tryNpcClip(fig,mode,phase,amount) {
+function tryNpcClip(fig,mode,phase,amount,react=null) {
   if (!expansionSettings.devMode || expansionSettings.animLab !== 'supavoxel')
     return false
   if (!svMod) {
@@ -1238,7 +1702,26 @@ function tryNpcClip(fig,mode,phase,amount) {
   }
   const pick = npcClipFor(fig,mode,phase,amount)
   if (!pick) return false
-  const [name,t,weight,scaled] = pick
+  let [name,t,weight,scaled] = pick
+  // Per-move reaction variety survives the clip swap: heavier hits
+  // play the hit/knockback clip faster and at fuller weight, hurt
+  // getups spend their progress late, webbed struggle rate follows
+  // how bound/hurt the thug is (seed offsets the loop per enemy).
+  if (react) {
+    const force = react.force ?? 1
+    if (mode === 'hit' || mode === 'flinch' || mode === 'hitHeavy' ||
+        mode === 'knockdown') {
+      t *= .75 + .5 * Math.min(1.4, force)
+      weight = Math.min(.98, weight * (.62 + .38 * Math.min(1.3, force)))
+    } else if (mode === 'getup') {
+      t = getupEase(phase, react.hurt ?? 0)
+    } else if (mode === 'webbed') {
+      const bind = Math.min(1.8, Math.max(.6, react.bind ?? 1))
+      t = phase * (1.2 - .3 * bind) * (1 - .3 * (react.hurt ?? 0)) +
+        (react.seed ?? 0)
+      weight = Math.min(.97, weight * (.8 + .18 * bind))
+    }
+  }
   const clip = svMod.SUPAVOXEL_CLIPS[name]
   if (!clip) return false
   const time = scaled ? t*clip.dur : t
@@ -1251,11 +1734,19 @@ function tryNpcClip(fig,mode,phase,amount) {
 // flinch, talk, phone, guard. phase in radians (advance walk phase by
 // speed * dt * ~3.6 for a natural stride; reactions use elapsed time);
 // amount blends walk/idle amplitude or reaction intensity 0..1.
+// react (combat only) is the per-move reaction descriptor from
+// combat.js reactionFor: {force,twist,snap,fold,step,flail,swing,
+// dir} for hit/flinch/hitHeavy/knockdown/down, plus {hurt} for
+// getup and {seed,bind,hurt,age} for webbed. Without it the
+// reaction poses keep their old single-pose behaviour (civilians).
 // Deterministic — no hidden state. Head/torso overrides by callers
 // should be applied after this call.
-export function poseFigure(fig, mode, phase = 0, amount = 1, dir = 1) {
-  // dir: hit-reaction twist direction (combat passes hitSide).
-  if (tryNpcClip(fig,mode,phase,amount)) return fig
+export function poseFigure(fig, mode, phase = 0, amount = 1, dir = 1,
+    react = null) {
+  // dir: hit-reaction twist direction (combat passes hitSide);
+  // react.dir (hitSide x the move's swing sign) wins when present,
+  // so a jab and a cross twist the thug opposite ways.
+  if (tryNpcClip(fig,mode,phase,amount,react)) return fig
   const b = fig.bones, s = Math.sin(phase), c = Math.cos(phase)
   const stoop = fig.spec.stoop
   // Reset to a neutral standing pose, then apply the mode.
@@ -1283,6 +1774,67 @@ export function poseFigure(fig, mode, phase = 0, amount = 1, dir = 1) {
     b.upperArmL.rotation.x = s * .44 * amp
     b.forearmR.rotation.x = -.32 - Math.max(0, -s) * .34 * amp
     b.forearmL.rotation.x = -.32 - Math.max(0, s) * .34 * amp
+  }
+  // Per-move hit reaction, shared by hit / hitHeavy / combat
+  // flinch. base scales the whole pose (flinch < hit < hitHeavy);
+  // the descriptor axes separate the moves: twist (torso/head yaw,
+  // hook >> jab), snap (head pitch back, launcher/counter),
+  // fold (torso pitch: negative arches back, positive crumples
+  // forward -- ground pound / web-strike), step (stagger-step leg
+  // split + hip shift), flail (asymmetric arm windmill). phase is
+  // hitAge seconds; hitSettle owns the snap-in/decay curve.
+  const rDir = react?.dir ?? dir * (react?.swing ?? 1)
+  const reactPose = (base, guard = false) => {
+    const r = {force:1,twist:1,snap:1,fold:-1,step:1,flail:1,...react}
+    const t = Math.max(0, phase)
+    const env = hitSettle(t, react)
+    // Cap the stack (finisher + hurt + webbed) before joints fold
+    // past anatomical: variety saturates, it does not wrap round.
+    r.flail=Math.min(r.flail,1.3); r.snap=Math.min(r.snap,1.4)
+    const k = Math.min(1.45, amount * base * r.force * env)
+    // Secondary oscillation: head and arms keep moving after the
+    // main snap, decaying faster than the torso settle.
+    const wob = Math.sin(t * 13.5) * Math.exp(-t * 4.2) *
+      Math.min(1.3, r.force)
+    b.hips.position.y = fig.baseHipsY - .085 * k * (.55 + .45 * r.step)
+      - .05 * k * Math.max(0, r.fold)
+    b.hips.position.x = .055 * k * r.step * rDir
+    b.torso.rotation.set(
+      stoop + .36 * k * r.fold + wob * .045,
+      .44 * k * r.twist * rDir,
+      .19 * k * rDir * (.45 + .55 * Math.min(1.4, r.twist)))
+    b.head.rotation.set(
+      -.52 * k * r.snap + wob * .09,
+      -.42 * k * r.twist * rDir + wob * .06 * rDir,
+      .23 * k * rDir * (.5 + .5 * Math.min(1.4, r.twist)))
+    // The arm on the blow side windmills wide; the far arm clutches
+    // in toward the chest -- asymmetry is what sells the direction.
+    const lead = rDir > 0 ? 1.18 : .72, far = rDir > 0 ? .72 : 1.18
+    if (guard) { // flinch: guard stays up, one arm knocked wide
+      b.upperArmR.rotation.set(-1.15 * base - .55 * k * r.flail * lead,
+        0, -.85 * base - .5 * k * r.flail * lead)
+      b.upperArmL.rotation.set(-1.3 * base - .4 * k * r.flail * far,
+        0, .8 * base + .5 * k * r.flail * far)
+      b.forearmR.rotation.x = -1.75 * base + .7 * k * r.flail * lead
+      b.forearmL.rotation.x = -1.9 * base + .7 * k * r.flail * far
+    } else {
+      b.upperArmR.rotation.set(
+        (.95 * lead + wob * .35) * k * r.flail, 0,
+        -1.2 * k * r.flail * lead)
+      b.upperArmL.rotation.set(
+        (.8 * far - wob * .3) * k * r.flail, 0,
+        1.35 * k * r.flail * far)
+      b.forearmR.rotation.x = (-.55 + wob * .4) * k * r.flail * lead
+      b.forearmL.rotation.x = (-.85 - wob * .35) * k * r.flail * far
+    }
+    // Stagger step: legs split fore/aft by step, knees buckle,
+    // trailing foot drags -- a jab shuffles, a hook stumbles.
+    b.thighR.rotation.x = .42 * k * r.step
+    b.thighL.rotation.x = -.34 * k * r.step
+    b.calfR.rotation.x = .55 * k * (.5 + .5 * r.step)
+    b.calfL.rotation.x = .7 * k * (.5 + .5 * r.step)
+    b.footR.rotation.x = -.3 * k * r.step
+    b.footL.rotation.x = .22 * k * r.step
   }
   if (mode === 'walk') {
     if (fig.spec.dress) amount *= .58 // shorter stride in a skirt
@@ -1341,7 +1893,10 @@ export function poseFigure(fig, mode, phase = 0, amount = 1, dir = 1) {
     b.forearmR.rotation.x = -.52; b.forearmL.rotation.x = -.52
     b.torso.rotation.x = stoop - .05
     b.head.rotation.x = -.34
-  } else if (mode === 'dodge' || mode === 'flinch') {
+  } else if (mode === 'dodge' || (mode === 'flinch' && !react)) {
+    // Civilian startle (no descriptor): the old held guard pose.
+    // Combat flinch carries a descriptor and takes the reactPose
+    // branch below, so armoured/blocked hits still read per move.
     const k = mode === 'dodge' ? 1 : .72
     b.hips.position.y = fig.baseHipsY - .13 * k * amount
     b.thighR.rotation.x = -.42 * k; b.thighL.rotation.x = .34 * k
@@ -1389,16 +1944,10 @@ export function poseFigure(fig, mode, phase = 0, amount = 1, dir = 1) {
     b.upperArmR.rotation.set(-1.48,0,-.08);b.forearmR.rotation.x=-.06
     b.upperArmL.rotation.set(-1.32,0,.42);b.forearmL.rotation.x=-.55
     b.head.rotation.set(.04,-.12,0);b.hips.position.y=fig.baseHipsY-.03-k*.01
-  } else if (mode === 'hit') { // stagger back, arms flail, head snaps
-    const k=amount
-    b.hips.position.y=fig.baseHipsY-.08*k
-    b.hips.position.x=.05*k*dir
-    b.torso.rotation.set(stoop-.34*k,.42*k*dir,.18*k*dir)
-    b.head.rotation.set(-.5*k,-.4*k*dir,.22*k*dir)
-    b.upperArmR.rotation.set(.9*k,0,-1.15*k);b.forearmR.rotation.x=-.5*k
-    b.upperArmL.rotation.set(.65*k,0,1.3*k);b.forearmL.rotation.x=-.8*k
-    b.thighR.rotation.x=.38*k;b.thighL.rotation.x=-.3*k
-    b.calfR.rotation.x=.5*k;b.calfL.rotation.x=.65*k
+  } else if (mode === 'hit') { // stagger: per-move reactPose on hitAge
+    reactPose(1)
+  } else if (mode === 'flinch') { // armoured/blocked: guard up, knocked wide
+    reactPose(.9,true)
   } else if (mode === 'hookPunch') { // phase 0..1: wide coil, swing through
     const k=Math.min(1,Math.max(0,phase))
     const coil=Math.min(1,k/.58), snap=Math.max(0,(k-.58)/.42)
@@ -1463,54 +2012,105 @@ export function poseFigure(fig, mode, phase = 0, amount = 1, dir = 1) {
     b.upperArmR.rotation.set(-s*1.05,0,-.5);b.forearmR.rotation.x=-1.5
     b.upperArmL.rotation.set(s*1.05,0,.5);b.forearmL.rotation.x=-1.5
     b.head.rotation.set(-.32,0,0)
-  } else if (mode === 'hitHeavy') { // launched/stagger: bigger flail than hit
-    const k=amount
-    b.hips.position.y=fig.baseHipsY-.12*k
-    b.hips.position.x=.07*k*dir
-    b.torso.rotation.set(stoop-.55*k,.6*k*dir,.3*k*dir)
-    b.head.rotation.set(-.7*k,-.55*k*dir,.3*k*dir)
-    b.upperArmR.rotation.set(1.25*k,0,-1.6*k);b.forearmR.rotation.x=-.35*k
-    b.upperArmL.rotation.set(.95*k,0,1.75*k);b.forearmL.rotation.x=-.55*k
-    b.thighR.rotation.x=.55*k;b.thighL.rotation.x=-.45*k
-    b.calfR.rotation.x=.75*k;b.calfL.rotation.x=.9*k
+  } else if (mode === 'hitHeavy') { // launched/thrown/grabbed: bigger flail
+    reactPose(1.35)
   } else if (mode === 'knockdown') { // flat on the street, rolling to a stop
-    const settle=Math.min(1,phase*2.6)
+    // Heavier blows slam flat faster and sprawl wider, rolling
+    // toward the blow side; a trip/hook spill is slower, tighter.
+    const force=react?.force??1, flail=react?.flail??1
+    const settle=Math.min(1,phase*(2+1.1*Math.min(1.4,force)))
+    const sprawl=Math.min(1.35,.65+.45*Math.min(1.4,force)*flail)
     b.hips.position.y=fig.baseHipsY*(1-settle)+.15*settle
-    b.torso.rotation.set(stoop+1.38*settle,.25*settle,.38*settle)
-    b.head.rotation.set(-.3*settle,.3*settle,0)
-    b.upperArmR.rotation.set(-.9*settle,0,-1.5*settle)
-    b.upperArmL.rotation.set(.55*settle,0,1.3*settle)
-    b.forearmR.rotation.x=-.25;b.forearmL.rotation.x=-1.1
-    b.thighR.rotation.x=-.3*settle;b.thighL.rotation.x=.24*settle
-    b.calfR.rotation.x=.5*settle;b.calfL.rotation.x=.18*settle
+    b.hips.position.x=.06*settle*rDir*Math.min(1.3,force)
+    b.torso.rotation.set(stoop+1.38*settle,
+      .3*settle*rDir*(react?.twist??.8),.4*settle*rDir)
+    b.head.rotation.set(-.32*settle*(react?.snap??1),.32*settle*rDir,
+      .12*settle*rDir)
+    b.upperArmR.rotation.set(-.9*settle*sprawl,0,-1.5*settle*sprawl)
+    b.upperArmL.rotation.set(.55*settle*sprawl,0,1.3*settle*sprawl)
+    b.forearmR.rotation.x=-.25*sprawl;b.forearmL.rotation.x=-1.1*sprawl
+    b.thighR.rotation.x=-.34*settle*(react?.step??1)
+    b.thighL.rotation.x=.27*settle*(react?.step??1)
+    b.calfR.rotation.x=.55*settle;b.calfL.rotation.x=.2*settle
   } else if (mode === 'getup') { // phase 0..1: prone -> hands/knees -> guard
-    const k=Math.min(1,Math.max(0,phase)), e=k*k*(3-2*k)
-    b.hips.position.y=.15+(fig.baseHipsY-.06-.15)*e
-    b.torso.rotation.set(stoop+1.3*(1-e)+.14*e,.2*(1-e),.3*(1-e))
-    b.head.rotation.set(-.3*(1-e)+.1*e,.25*(1-e),0)
-    b.upperArmR.rotation.set(-1.3*(1-e)-.72*e,0,-.9*(1-e)-.34*e)
-    b.forearmR.rotation.x=-.3-1.55*e
-    b.upperArmL.rotation.set(-1.1*(1-e)-.95*e,0,.8*(1-e)+.3*e)
-    b.forearmL.rotation.x=-.4-1.55*e
-    b.thighR.rotation.x=-.7*(1-e)-.28*e;b.thighL.rotation.x=.5*(1-e)+.22*e
-    b.calfR.rotation.x=1.15*(1-e)+.42*e;b.calfL.rotation.x=.9*(1-e)+.36*e
+    // getupEase spends the (unchanged) duration by damage taken:
+    // hurt thugs lag, wobble and push up one-armed on the blow
+    // side, then scramble; fresh ones spring up and settle.
+    const hurt=Math.min(1,Math.max(0,react?.hurt??0))
+    const u=getupEase(phase,hurt), e=u*u*(3-2*u)
+    const wob=Math.sin(Math.min(1,Math.max(0,phase))*11+(react?.seed??0))*
+      hurt*(1-u)*.09
+    const push=rDir>0?1:.55, other=rDir>0?.55:1 // blow-side arm pushes
+    b.hips.position.y=.15+(fig.baseHipsY-.06-.15)*e-
+      hurt*.05*Math.sin(u*Math.PI)
+    b.hips.position.x=rDir*hurt*.055*Math.sin(u*Math.PI)+wob*.4
+    b.torso.rotation.set(stoop+1.3*(1-e)+.14*e+hurt*.16*(1-e)*e*4*.25,
+      .24*(1-e)*rDir,.34*(1-e)*rDir+wob)
+    b.head.rotation.set(-.3*(1-e)+.1*e+hurt*.22*(1-e),
+      .28*(1-e)*rDir+wob*1.4,hurt*.1*(1-e)*rDir)
+    b.upperArmR.rotation.set(-1.3*(1-e)*push-.72*e,0,
+      -.9*(1-e)*push-.34*e)
+    b.forearmR.rotation.x=-.3-1.55*e-hurt*.35*(1-e)*push
+    b.upperArmL.rotation.set(-1.1*(1-e)*other-.95*e,0,
+      .8*(1-e)*other+.3*e)
+    b.forearmL.rotation.x=-.4-1.55*e-hurt*.35*(1-e)*other
+    // Stagger step on the way up, worse the more hurt they are.
+    const step=Math.sin(u*Math.PI)*(.25+.75*hurt)
+    b.thighR.rotation.x=-.7*(1-e)-.28*e+.3*step*rDir
+    b.thighL.rotation.x=.5*(1-e)+.22*e-.24*step*rDir
+    b.calfR.rotation.x=1.15*(1-e)+.42*e+.3*step
+    b.calfL.rotation.x=.9*(1-e)+.36*e+.22*step
   } else if (mode === 'webbed') { // bound, struggling against the webbing
-    const struggle=Math.sin(phase*3.1)*.09
-    b.torso.rotation.set(stoop+.22,struggle,.06)
-    b.upperArmR.rotation.set(.35,0,-.16);b.upperArmL.rotation.set(.35,0,.16)
-    b.forearmR.rotation.x=-.25;b.forearmL.rotation.x=-.25
-    b.head.rotation.set(.28,struggle*2,0)
-    b.thighR.rotation.x=.08;b.thighL.rotation.x=-.08
+    // Layered, seeded struggle -- not one phase loop: effort pulses
+    // (heave, sag, heave) over a slower twist, alternating forearm
+    // strain and leg shuffle, plus a bind tremor. More webbing
+    // (bind) shrinks the thrash but raises the tremor; damage
+    // (hurt) weakens and slows the effort; the web-shot's own tug
+    // (age = hitAge) jerks them forward on entry, then decays.
+    const seed=react?.seed??0
+    const bind=Math.min(1.8,Math.max(.6,react?.bind??1))
+    const hurt=Math.min(1,Math.max(0,react?.hurt??0))
+    const amp=Math.min(1,Math.max(.32,(1.18-.3*bind)*(1-.38*hurt)))
+    const rate=1-.3*hurt
+    const pulse=Math.pow(Math.max(0,Math.sin(phase*.85*rate+seed)),3)
+    const twist=(Math.sin(phase*1.3*rate+seed)*.17+
+      Math.sin(phase*2.63*rate+seed*2.1)*.055)*amp
+    const tremor=Math.sin(phase*6.1+seed*3)*.028*bind
+    const tug=Math.exp(-Math.max(0,react?.age??9)*4.5)
+    b.hips.position.y=fig.baseHipsY-.035-.075*pulse*amp
+    b.hips.position.x=Math.sin(phase*1.05*rate+seed)*.04*amp
+    b.torso.rotation.set(
+      stoop+.2+.24*pulse*amp+.3*tug*(react?.fold??.55),
+      twist+.22*tug*rDir,
+      .07*Math.sin(phase*.9*rate+seed+1.2)*amp+tremor)
+    b.head.rotation.set(.3-.3*pulse*amp-.18*tug,
+      twist*2.1+Math.sin(phase*2.2*rate+seed)*.09*amp,tremor*1.6)
+    b.upperArmR.rotation.set(.35-.42*pulse*amp,0,
+      -.17-.13*Math.sin(phase*1.7*rate+seed)*amp+tremor)
+    b.upperArmL.rotation.set(.35-.42*pulse*amp,0,
+      .17+.13*Math.sin(phase*1.7*rate+seed+Math.PI)*amp-tremor)
+    b.forearmR.rotation.x=-.25-.75*Math.max(0,
+      Math.sin(phase*1.8*rate+seed))*amp+tremor*2
+    b.forearmL.rotation.x=-.25-.75*Math.max(0,
+      Math.sin(phase*1.8*rate+seed+Math.PI))*amp-tremor*2
+    const shuffle=Math.sin(phase*1.12*rate+seed+.6)*amp
+    b.thighR.rotation.x=.1*shuffle+.14*pulse*amp
+    b.thighL.rotation.x=-.1*shuffle-.06*pulse*amp
+    b.calfR.rotation.x=.3*Math.max(0,shuffle)+.18*pulse*amp
+    b.calfL.rotation.x=.3*Math.max(0,-shuffle)+.1*pulse*amp
   } else if (mode === 'down') { // knocked out on the ground
-    const settle=Math.min(1,phase*2.2)
+    const force=react?.force??1
+    const settle=Math.min(1,phase*(1.8+1.2*Math.min(1.4,force)))
+    const sprawl=.7+.4*Math.min(1.4,force)
     b.hips.position.y=fig.baseHipsY*(1-settle)+.16*settle
-    b.torso.rotation.x=stoop+1.42*settle
-    b.head.rotation.x=-.35*settle
-    b.upperArmR.rotation.set(-.4*settle,0,-1.25*settle)
-    b.upperArmL.rotation.set(.3*settle,0,1.05*settle)
-    b.forearmR.rotation.x=-.4;b.forearmL.rotation.x=-.9
-    b.thighR.rotation.x=-.12;b.thighL.rotation.x=.16
-    b.calfR.rotation.x=.22;b.calfL.rotation.x=.08
+    b.torso.rotation.set(stoop+1.42*settle,.18*settle*rDir,
+      .3*settle*rDir)
+    b.head.rotation.set(-.35*settle,.3*settle*rDir,.14*settle*rDir)
+    b.upperArmR.rotation.set(-.45*settle*sprawl,0,-1.3*settle*sprawl)
+    b.upperArmL.rotation.set(.32*settle*sprawl,0,1.1*settle*sprawl)
+    b.forearmR.rotation.x=-.4*sprawl;b.forearmL.rotation.x=-.9*sprawl
+    b.thighR.rotation.x=-.14*sprawl;b.thighL.rotation.x=.18*sprawl
+    b.calfR.rotation.x=.24;b.calfL.rotation.x=.09
   } else if (mode === 'guard') { // stopped, hands half-raised
     b.upperArmR.rotation.x = -.85; b.upperArmL.rotation.x = -.85
     b.upperArmR.rotation.z = -.18; b.upperArmL.rotation.z = .18

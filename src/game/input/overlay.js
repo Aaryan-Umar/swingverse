@@ -5,8 +5,10 @@ import { fill } from './stub.js'
 import { markup as menuCard, key, SETTINGS, spoken, offered } from './menu.js'
 import { keeper } from './keep.js'
 
-const touch = (role, label, short='') => `
-  <button data-hold="${role}" type="button" aria-label="${label}">
+// A toggle button (Walk) carries aria-pressed, which press() below
+// keeps in step with its lit state; the rest are plain holds.
+const touch = (role, label, short='', toggle=false) => `
+  <button data-hold="${role}" type="button" aria-label="${label}"${toggle ? ' aria-pressed="false"' : ''}>
     ${ring}${icon(role)}${short ? `<span class="pad-label" aria-hidden="true">${short}</span>` : ''}
   </button>`
 
@@ -22,21 +24,27 @@ function markup(options) {
           <span>${key('Q')} Dive</span>
           <span class="roomy">${key('J')} Attack · ${key('K')} Web · ${key('L')} Heavy</span>
           <span class="roomy">${key('F')}/${key('B')} Flip in the air</span>
+          <span>${key('V')} First / third · ${key('N')} Map</span>
           <span class="menu-key">${key('Esc')} Menu</span>
         </div>
         <div class="gamepad">
           <span>${key('Left stick')} Move</span>
           <span>${key('A')} Jump</span>
           <span>${key('RT')} Hold to swing</span>
+          <span>${key('LT')} Sprint</span>
           <span>${key('X')} Attack · ${key('RB')} Web</span>
+          <span class="roomy">${key('View')} First / third person</span>
           <span>${key('Y')} Map</span>
           <span class="menu-key">${key('Menu')} Menu</span>
         </div>
       </div>
       <div class="pad">
         <div class="stick" aria-hidden="true">${ring}<i></i></div>
-        ${touch('jump','Jump')}${touch('dive','Dive')}${touch('attack','Attack','Attack')}${touch('grip','Hold and drag to swing')}
+        ${touch('jump','Jump','Jump')}${touch('dive','Dive','Dive')}${touch('attack','Attack','Attack')}${touch('grip','Hold and drag to swing','Swing')}
         ${touch('dodge','Dodge','Dodge')}${touch('webShot','Web-shot','Web')}
+        ${touch('emote','Emote: wave, point, selfie, thumbs up in turn; while dancing, next dance','Emote')}${touch('dance','Dance on or off','Dance')}
+        ${touch('flipFront','Front flip: queue it on a swing, flip now in the air; on the ground, face the checkpoint','Front flip')}${touch('flipBack','Back flip: queue it on a swing, flip now in the air; on the ground, hood up or down','Back flip')}
+        ${touch('crouch','Crouch: hold, tap to latch; while running, tap to slide','Crouch')}${touch('walk','Walk: tap to toggle slow walking on or off','Walk',true)}
       </div>
       <output></output>
     </div>
@@ -79,11 +87,13 @@ export function overlay(on, state, invoke, canPulse=false) {
     corner.insertBefore(node, corner.querySelector('.pause'))
   }
   const output = get('output'), base = get('.stick'), knob = get('.stick i')
-  const swing = get('[data-hold="grip"] svg:last-child')
+  // The swing mark itself, not the ring behind it or the Swing label
+  // after it: aim() slides it with the thumb.
+  const swing = get('[data-hold="grip"] svg:not(.rim)')
   const settings = get('.settings'), full = get('.settings [data-do="fullscreen"]')
   const switches = SETTINGS.map(entry=>[entry,get('.settings [data-do="'+entry.do+'"]')])
   let mode = initial
-  let lastSound = state.sound, lastMusic = state.music, hidden = state.hide, fade, summit = false, shown = false
+  let lastSound = state.sound, lastMusic = state.music, hidden = state.hide, fade, queued, summit = false, shown = false
   const notice = () => {
     output.textContent = state.boundary ? 'City limit · Turn back' : ''
   }
@@ -225,6 +235,10 @@ export function overlay(on, state, invoke, canPulse=false) {
   function update() {
     get('.play').hidden = state.hide || state.paused
     corner.hidden = state.hide
+    // The health/XP plates live outside this root (expansion/), so the
+    // hidden state is named on it for controls.css to step them back
+    // with the rest of the HUD, as it does while paused.
+    root.classList.toggle('hud-hidden',!!state.hide)
     if (summit !== state.summit) {
       summit = state.summit
       if (summit && !shown && !state.hide && !state.paused) {
@@ -264,6 +278,13 @@ export function overlay(on, state, invoke, canPulse=false) {
       fade = null
     }
     if (!fade) notice()
+    // A note queued in the menu (say below) shows on the way back
+    // into play, where the row that named the setting is gone.
+    if (queued && !state.paused && !state.hide && !state.boundary) {
+      const {text,time} = queued
+      queued = null
+      say(text,time)
+    }
     if (lastSound !== sound || score !== lastMusic) {
       const said = lastSound !== sound ? 'Sound '+(sound ? 'on' : 'off') : 'Music '+(lastMusic ? 'on' : 'off')
       lastSound = sound
@@ -271,10 +292,18 @@ export function overlay(on, state, invoke, canPulse=false) {
     }
   }
   // A short note at the foot of the screen, in place of the controls strip,
-  // such as Sound on. Never over the menu or the city limit. It returns a
-  // function that takes this note back early, if it still shows.
+  // such as Sound on. Never over the menu or the city limit: a note made
+  // in the menu -- a setting whose effect only shows back in play, such
+  // as FP cam, Anim lab or the expressive lenses -- is kept (the latest
+  // only) and shown on resume (update above), not dropped. It returns a
+  // function that takes this note back early, if it still shows or waits.
   function say(text, time=1300) {
-    if (state.paused || state.hide || state.boundary) return () => {}
+    if (state.paused) {
+      const own = queued = {text,time}
+      return () => { if (queued === own) queued = null }
+    }
+    if (state.hide || state.boundary) return () => {}
+    queued = null
     cue.hidden = true
     output.textContent = text
     clearTimeout(fade)
@@ -288,7 +317,9 @@ export function overlay(on, state, invoke, canPulse=false) {
   }
   function activity(device) {
     if (mode !== device) {
-      if (mode === 'touch' && pad.querySelector('.down,.moving')) return
+      // A lit Walk toggle is not a thumb down: it must not keep the
+      // pad on show once another device takes over.
+      if (mode === 'touch' && pad.querySelector('.down:not([data-hold="walk"]),.moving')) return
       root.classList.replace(mode,device)
       mode = device
       arrange()
@@ -310,6 +341,10 @@ export function overlay(on, state, invoke, canPulse=false) {
     const own = !panel.hidden && extras[showing]?.navigate
     if (own && own(step) !== false) return
     if (Math.abs(step) === 3) return
+    // Step 4 is X, the map's clear-pin and the customizer's preview
+    // turn (both handled above); on a page with no X job it does
+    // nothing, rather than walking focus down a row as a big step 2.
+    if (Math.abs(step) === 4) return
     // The buttons on show, in reading order, on the card or the offered
     // panel: none that is hidden or meant for another kind of player, and
     // a link marked for the pad (renderboy.js).
@@ -375,7 +410,10 @@ export function overlay(on, state, invoke, canPulse=false) {
     swing.style.transform = 'translate('+x*16+'px,'+y*16+'px)'
   }
   function press(role, pressed) {
-    get('[data-hold="'+role+'"]').classList.toggle('down',pressed)
+    const button = get('[data-hold="'+role+'"]')
+    button.classList.toggle('down',pressed)
+    if (button.hasAttribute('aria-pressed'))
+      button.setAttribute('aria-pressed',String(!!pressed))
   }
   function dispose() {
     clearTimeout(fade)

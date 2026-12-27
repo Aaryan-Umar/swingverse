@@ -33,6 +33,35 @@ function cycle(t,d) {
 }
 const near = (d, radius) => radius / Math.hypot(radius, d)
 const clamp = x => Math.min(1, Math.max(0, x))
+
+// --- FP realism audio (2026-12-26 deferred list) ---------------------
+// Pure helpers, unit-tested in test/fp-realism.test.mjs. All layers
+// reuse clips already in the sheet -- no new binary assets.
+// Rope creak: the tension bed pitched by line load, low and slow
+// slack, tighter and higher as the line takes weight.
+export const creakRate = tension => .42+.95*clamp(tension)
+export const creakGain = tension => .085*clamp(tension)**2
+// Heartbeat under low health (health 0..1, absent = full): rate and
+// level rise as health falls; silent above the threshold.
+export function heartbeat(health){
+  if(!Number.isFinite(health)||health>=.35) return null
+  const severity=clamp(1-health/.35)
+  return {bpm:58+64*severity,gain:.05+.11*severity}
+}
+// Ambience duck: underground (subway, tunnels) the street bed drops
+// away; the train bed (already placed) takes its place. Depth is
+// the signal the cue sheet already has; street level = 1.
+export const ambienceDuck = y => y<-3?.32:y<-.5?.32+.68*clamp((y+3)/2.5):1
+// Footstep surface at a point: steel grates/platforms underground
+// and at the known grate spots, gravelly scuff on rooftops, tar on
+// the street. Wet streets (state.wet, when wired) soften and slap.
+export function surfaceAt(x,y,z){
+  if(y<-3) return 'steel'
+  if((z<2&&z>-9&&x<1&&x>-3.5)||(x>16&&x<22&&Math.min(Math.abs(z-12),Math.abs(z+18))<1.6))
+    return 'steel'
+  if(y>6) return 'roof'
+  return 'tar'
+}
 const vents = [[5,17],[-9,14],[-10,-16],[7,-12],[25,20],[34,-25]]
 // Semitones above the pencil's Eb. Trace the opening guitar figure.
 // Listen to a few of the vehicles in the 30-second light cycle. Place
@@ -239,15 +268,29 @@ function roseRoom(time,x,y,z,place) {
 export function createScene() {
   let previous = -Infinity, step = 0, steps = [], hits = []
   let lastMode, lastHand, lastAge, lastMark, cast = 0, lift = 0, drums = 0
-  let lastAct, lastVy = 0, swoop = -Infinity, scrape = 0
+  let lastAct, lastVy = 0, swoop = -Infinity, scrape = 0, lastPullAge = Infinity
   let flutter = -Infinity
   let sleeve = 0, travel = 0
   let entry = -Infinity, lastStroke = -Infinity
+  let prevYaw = null, lastRustle = -Infinity, nextBeat = -Infinity
   const ships=[]
   const disturbed = new Map()
   return function cue({ t,scoreTime,x,y=0,z,yaw=0,foot=0,speed=0,wind=.5,
     mode='ground',age=0,impact=0,vy=0,hand=0,tension=0,mark=0,borough=false,
-    crossing=false,stroke=0,immersion=0,splash=0,splashAge=Infinity,act=null,peak=0,placed=true }, submit) {
+    crossing=false,stroke=0,immersion=0,splash=0,splashAge=Infinity,act=null,peak=0,placed=true,fp=0,train=0,
+    pullQuality=0,pullAge=Infinity,
+    // Optional hooks (play.js listen()): health 0..1 for the
+    // heartbeat, wet 0..1 rain-wet streets for footstep slap.
+    health=1,wet=0 }, submit) {
+    // First person hears the body close: wind, rope tension and the
+    // web cast sit at the ear instead of across the boom's distance.
+    // Continuous layers (wind, tension) take the full boost; cast
+    // transients take less -- snap/spool/whip peak at -3dB in the
+    // sheet and land within 44ms of each other, so at 1.5x their
+    // louder channel alone could sum past full scale before the
+    // wind and score are counted. The master limiter downstream
+    // (sound.js) is a backstop for that sum, not headroom to spend.
+    const nearEar=1+.5*clamp(fp), nearCast=1+.3*clamp(fp)
     const cos = Math.cos(yaw), sin = Math.sin(yaw)
     const swim = mode==='swim'
     const submerged = crossing ? clamp((immersion-.81)*1.66) : 0
@@ -269,6 +312,7 @@ export function createScene() {
       sleeve = travel = 0
       lastMode = lastHand = lastAge = lastAct = undefined
       lastVy = scrape = 0; swoop = -Infinity
+      prevYaw = null; lastRustle = nextBeat = -Infinity
       disturbed.clear()
       entry = flutter = lastStroke = -Infinity
     }
@@ -279,12 +323,15 @@ export function createScene() {
     const high = clamp((y-33)/274)
     const offshore=crossing&&placed?clamp(Math.min(-135-z,z+662)/93):0
     const bridge=placed?near((x+z+252)*.707,21):0
-    const city = air*near(19+y,36)*(1-offshore*(.87-.67*bridge))
+    // Underground the street ambience ducks away (ambienceDuck);
+    // indoors at street level has no signal in the cue sheet yet.
+    const duck = ambienceDuck(y)
+    const city = air*near(19+y,36)*(1-offshore*(.87-.67*bridge))*duck
     pan('sideA','cityA',t,.177*city,-.71+.15*sin,1,true)
     pan('sideB','cityB',t,.159*city,.68+.15*sin,1,true)
     // On the towers, a second gust moves across the opposite ear as
     // the camera turns. Street canyons have less influence up here.
-    const gust=(.079 + wind*.062 + Math.min(4,speed)*.009)*air
+    const gust=(.079 + wind*.062 + Math.min(4,speed)*.009)*air*duck
     pan('gust','wind',t,gust*(1-high)+high*(.114+.087*wind),.53*cos,1,true)
     if (high>0) pan('aloft','wind',t*.826+6.28,(.073+.109*wind)*high,-.72*cos+.23*sin,.826,true)
     for (const [i,[sx,sz]] of vents.entries()) {
@@ -335,15 +382,21 @@ export function createScene() {
     // Small variations follow actual animation contacts. Keep a footfall
     // at the point of contact while the listener moves away from it.
     if (foot && !swim && speed>.14 && t!==previous) {
-      const metal = (z<2 && z>-9 && x<1 && x>-3.5) ||
-        (x>16 && x<22 && Math.min(Math.abs(z-12),Math.abs(z+18))<1.6)
+      // Surface by place (surfaceAt): steel underground/grates,
+      // gravel scuff over tar on rooftops, tar on the street;
+      // rain-wet streets slap softer and lower (wet hook).
+      const surface = surfaceAt(x,y,z)
       const run = clamp((speed-1.6)/7)**.65
       const n = ++step
-      const rate = .96 + run*.15 + .059*Math.sin(n*2.94) - foot*.027
-      const sample = (metal?'steel':'tar')+(1+((n*3+Math.floor(n/5))%7))
+      const rate = (.96 + run*.15 + .059*Math.sin(n*2.94) - foot*.027)
+        *(surface==='roof'?.88:1)*(1-.1*clamp(wet))
+      const sample = (surface==='steel'?'steel':'tar')+(1+((n*3+Math.floor(n/5))%7))
       const level = (.235+run*.052)*(.95+.09*Math.cos(n*3.9))
+        *(surface==='steel'?1.12:surface==='roof'?.82:1)
       const hit = (clip,delay,gain) => steps.push({clip,time:t+delay,side:-foot,x,z,rate,gain})
       hit(sample,0,level)
+      if (surface==='roof') hit('scuff'+(1+n%3),.012,level*.4)
+      if (wet>.15) hit('scuff'+(1+(n+1)%3),.03,level*.3*clamp(wet))
       if (n%3 || run>.55) hit('cloth'+(1+n%4),.062,level*.26)
       if (n%7===2) hit('scuff'+(1+n%3),.076,level*.32)
     }
@@ -389,15 +442,15 @@ export function createScene() {
     }
     lastMark=mark
     if (start && age<.25 && t!==previous) {
-      if (lastMode==='swing') shot('release',0,.31,-.24*lastHand,1+.057*Math.sin(cast*4.2))
+      if (lastMode==='swing') shot('release',0,.31*nearCast,-.24*lastHand,1+.057*Math.sin(cast*4.2))
       const pull = clamp(speed/35)
       switch (mode) {
         case 'swing': {
           const pitch = 1+.084*Math.sin(++cast*2.41)
-          shot('snap',0,.44+.13*plunge,-.14*hand,pitch)
-          shot('spool',.023,.25+.091*plunge,-.27*hand,pitch+.04)
-          shot('whip',.044,.28+.096*plunge,-.47*hand,pitch-.07)
-          if (plunge>.1) shot('whip',.101,.29*plunge,.24*hand,pitch*.61)
+          shot('snap',0,(.44+.13*plunge)*nearCast,-.14*hand,pitch)
+          shot('spool',.023,(.25+.091*plunge)*nearCast,-.27*hand,pitch+.04)
+          shot('whip',.044,(.28+.096*plunge)*nearCast,-.47*hand,pitch-.07)
+          if (plunge>.1) shot('whip',.101,.29*plunge*nearCast,.24*hand,pitch*.61)
           if (lastMode==='ground') shot('jump',.037,.23)
           break
         }
@@ -441,26 +494,26 @@ export function createScene() {
         // A short line thrown flat and hauled in at once: tighter and
         // higher than a swing's cast, with the reel running under it.
         const pitch=1.31+.06*Math.sin(++cast*2.41)
-        shot('snap',0,.4+.1*plunge,-.2*hand,pitch)
-        shot('whip',.02,.3,.3*hand,pitch+.2)
-        shot('spool',.03,.33,-.1*hand,1.22)
+        shot('snap',0,(.4+.1*plunge)*nearCast,-.2*hand,pitch)
+        shot('whip',.02,.3*nearCast,.3*hand,pitch+.2)
+        shot('spool',.03,.33*nearCast,-.1*hand,1.22)
       } else if (act==='zip') {
         // A dash with no line: the air torn past her and the jacket
         // snapping flat behind.
         const pitch=1.06+.06*Math.sin(++cast*2.41)
-        shot('whip',0,.3+.1*fast,.3*hand,pitch)
+        shot('whip',0,(.3+.1*fast)*nearCast,.3*hand,pitch)
         shot('cloth2',.02,.22,-.3*hand,1.28)
         shot('cloth4',.09,.14,.36*hand,1.12)
       } else if (act==='corner') {
         // The line comes round the brick with her weight on it.
-        shot('whip',0,.3+.1*fast,-.5*hand,.58)
+        shot('whip',0,(.3+.1*fast)*nearCast,-.5*hand,.58)
         shot('scuff'+(1+cast%3),.05,.12,-.6*hand,1.4)
         shot('cloth'+(1+cast%4),.08,.2,.3*hand,.9)
       } else if (act==='launch') {
         // Both shoes off the ledge and the jacket snapping straight.
-        shot('release',0,.26,0,.8)
+        shot('release',0,.26*nearCast,0,.8)
         shot('cloth2',.03,.24,-.3,1.3)
-        shot('whip',.05,.2+.1*fast,.2,.7)
+        shot('whip',.05,(.2+.1*fast)*nearCast,.2,.7)
       } else {
         const gain=.13+.11*fast
         shot('cloth2',.03,gain,-.44,1.22*turn)
@@ -487,6 +540,23 @@ export function createScene() {
       shot('whip',0,.1+.15*depth,.3*hand,.47-.07*depth)
       shot('cloth'+(1+cast%4),.04,.09+.1*depth,-.4*hand,.78)
     }
+    // The timed pull was silent: a tap at the low point reels line in
+    // and drives the legs through, but its only tells were a pose yank
+    // and at most 2.4 degrees of field, so a weak pull and a perfect
+    // one felt the same. The reel answers now, louder and tighter
+    // (higher rate) the better the timing, with the air torn after it.
+    // A fresh pull is the one tick pullAge falls back to 0 (strand.js
+    // sets it; a tap under .12 quality is not spent and never resets
+    // it), so the age comparison fires once per catch and a repeated
+    // cue at the same t cannot refire it. The near-zero bound keeps a
+    // stale age first seen mid-swing (sound starting, a resume) from
+    // reading as a fall from the initial Infinity.
+    if (swing && pullAge<.05 && pullAge<lastPullAge && pullQuality>=.12 && t!==previous) {
+      const q=clamp(pullQuality)
+      shot('spool',0,(.14+.28*q)*nearCast,-.27*hand,1.02+.38*q)
+      shot('whip',.032,(.05+.17*q)*nearCast,-.4*hand,.78+.34*q)
+    }
+    lastPullAge=pullAge
     lastVy=vy
     lastMode=mode; lastHand=hand; lastAge=age
     hits = hits.filter(e=>{
@@ -501,14 +571,60 @@ export function createScene() {
     const dive = clamp(-vy/92)
     const tug = swing?clamp(tension):0
     const load = tug*near(vy,24)*plunge
-    const flow = .261*fast+.173*plunge
+    const flow = (.261*fast+.173*plunge)*nearEar
     pan('windL','rush',t,flow,-.69,.76+.26*fast+.34*plunge-.29*load,true)
-    pan('windR','rush',t+3.515,flow+.079*dive,.65,.81+.31*fast+.49*plunge-.35*load,true)
+    pan('windR','rush',t+3.515,flow+.079*dive*nearEar,.65,.81+.31*fast+.49*plunge-.35*load,true)
     if (plunge>0) {
-      pan('pressure','rush',t+5.28,.205*plunge+.35*load,.17*hand,.66-.18*load,true)
-      pan('shear','rush',t+1.76,.237*plunge*dive,-.37*sin,1.33+.66*plunge,true)
+      pan('pressure','rush',t+5.28,(.205*plunge+.35*load)*nearEar,.17*hand,.66-.18*load,true)
+      pan('shear','rush',t+1.76,.237*plunge*dive*nearEar,-.37*sin,1.33+.66*plunge,true)
     }
-    pan('pull','tension',t,.146*tug+.126*load,-.28*hand,.85+.35*tug+.33*load,true)
+    pan('pull','tension',t,(.146*tug+.126*load)*nearEar,-.28*hand,.85+.35*tug+.33*load,true)
+    // Rope creak under load: a second, lower tension bed whose
+    // pitch climbs with the line's tension (creakRate), at the web
+    // hand's ear. Only while the line is really working.
+    if (swing && tug>.22)
+      pan('creak','tension',t*1.37+2.9,creakGain(tug)*nearEar,
+        -.34*hand,creakRate(tug),true)
+    // Fabric rustle on a fast turn of the body/head: the suit and
+    // jacket shift. Yaw rate from the cue sheet's own yaw, throttled
+    // so a spin rustles in strokes, not a loop.
+    if (prevYaw!==null && delta>0 && delta<.55 && t!==previous) {
+      const yawRate=Math.abs(Math.atan2(Math.sin(yaw-prevYaw),Math.cos(yaw-prevYaw)))/delta
+      if (yawRate>1.6 && t-lastRustle>.34 && !swim) {
+        lastRustle=t
+        shot('cloth'+(1+cast%4),0,
+          (.05+.09*clamp((yawRate-1.6)/4))*nearEar,
+          yaw>prevYaw?-.3:.3,1.05+.12*clamp(yawRate/6))
+      }
+    }
+    prevYaw=yaw
+    // Heartbeat at low health (health hook): a soft double thump
+    // at the ear, quicker and louder as health falls. Reuses the
+    // landing body clip pitched far down -- no new samples.
+    const heart=heartbeat(health)
+    if (heart && t>=nextBeat && t!==previous) {
+      nextBeat=t+60/heart.bpm
+      shot('land2',0,heart.gain*nearEar,0,.42)
+      shot('land2',.17,heart.gain*.62*nearEar,0,.38)
+    }
+    // Riding the subway (expansion/train-feel.js): tunnel air pushed
+    // past the car, tied to the train's speed through `train` (0 at
+    // a dwell, 1 at line speed). The rider is pinned to the car, so
+    // the body's own wind above stays silent -- mode is ground and
+    // speedInAir is 0 -- and this is the only speed cue aboard. A
+    // broad wind bed under a stereo rush hiss, both pitched up with
+    // pace; levels sit well under the swing's rush, since the car
+    // walls are between the ear and the tunnel. Submitted only
+    // while it can be heard, at a level already near silence when
+    // it stops, so the voice ending is not a cut.
+    const aboard=clamp(train)
+    if (aboard>.002) {
+      const hiss=.17*Math.pow(aboard,1.5)*nearEar
+      pan('trainRushL','rush',t+1.31,hiss,-.62,.68+.42*aboard,true)
+      pan('trainRushR','rush',t+4.87,hiss*.94,.6,.72+.44*aboard,true)
+      pan('trainWind','wind',t*.9+2.13,
+        .13*aboard*aboard*(1+.25*clamp(fp)),-.15,.82+.38*aboard,true)
+    }
     const target = clamp(fast*1.42+.15*tug)
     lift += (target-lift)*(1-Math.exp(-Math.max(0,delta)/(target>lift?.58:2.74)))
     previous = t

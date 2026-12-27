@@ -196,7 +196,7 @@ test('Black Symbiote and Ghost-Spider join the customizer, existing suits retain
   assert.match(props,/function addNyc/,'LOD chunk failure cannot crash props')
 })
 
-test('expressive lenses are Dev-gated with the shipped look as the default',()=>{
+test('expressive lenses have their own persisted toggle, default off',()=>{
   const layers=readFileSync(new URL('../src/player/layers.js',import.meta.url),'utf8')
   const player=readFileSync(new URL('../src/player/index.js',import.meta.url),'utf8')
   const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8')
@@ -204,5 +204,7 @@ test('expressive lenses are Dev-gated with the shipped look as the default',()=>
   assert.match(layers,/1\.\+.*expressiveLenses/,'amplification only when gated on')
   assert.match(player,/expressiveLenses:u\(0\)/,'default off')
   assert.match(player,/setExpressiveLenses\(on\)/)
-  assert.match(main,/setExpressiveLenses\?\.\(expansionSettings\.devMode\)/)
+  assert.match(main,/setExpressiveLenses\?\.\(expansionSettings\.expressiveLenses\)/)
+  assert.doesNotMatch(main,/setExpressiveLenses\?\.\(expansionSettings\.devMode\)/,
+    'independent of Dev Mode')
 })

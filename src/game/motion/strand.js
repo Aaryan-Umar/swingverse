@@ -161,7 +161,6 @@ export function strand(geo,body,p,v,action) {
     const loaded = smoothstep(action.age,.102,.285)*smoothstep(Math.max(action.tension,peak),.08,.54)*
       smoothstep(speed,13,31)*smoothstep(across,8,19)
     const weight = loaded*smoothstep(angle,-.22,.195)
-    action.releaseGrade = angle < -.05 ? 'dive' : angle < .28 ? 'speed' : 'height'
     const timing = smoothstep(angle,.02,manual ? .2 : .34)*(1-.45*smoothstep(angle,.8,1.2))
     const quality = loaded*timing*(manual ? 1 : .55)
     const rush = smoothstep(speed,57,97)
@@ -183,6 +182,11 @@ export function strand(geo,body,p,v,action) {
     if (ridden > .3 || loaded > 0) {
       action.releaseQuality = quality
       action.releaseAge = 0
+      // The grade is recorded with the quality it belongs to, never on
+      // its own: a tap that never loaded the line must not relabel the
+      // last real release, and the HUD chip (hud.js) reads the pair.
+      action.releaseGrade = angle < -.05 ? 'dive' : angle < .28 ? 'speed' : 'height'
+      action.releaseManual = manual
       // A line left to let go by itself keeps a chain alive but only
       // builds it half way. The rest is earned by hand.
       const gain = (quality-.42)*.46

@@ -21,6 +21,21 @@ export const formatBytes = bytes => {
 export const formatCount = n =>
   Number.isFinite(n) ? Math.round(n).toLocaleString('en-US') : '—'
 
+// The quality mode plus whatever the governor has actually shed to
+// reach the frame rate above it: the level below full, the render
+// scale under nominal, the CPU-effort step. Bare "auto" hid all of
+// it, so FPS could not be judged against what was given up for it
+// (the pause Graphics tile already names the shed; this matches it).
+// At full quality it reads exactly as before -- just the mode.
+export function qualityLabel(d = {}) {
+  const parts = [d.quality ?? '—']
+  if (['trim','lean','bare'].includes(d.qualityLevel)) parts.push(d.qualityLevel)
+  if (Number.isFinite(d.qualityScale) && d.qualityScale < .995)
+    parts.push(Math.max(1, Math.round(Math.min(1, d.qualityScale) * 100)) + '%')
+  if (d.qualityEffort > 0) parts.push('effort' + d.qualityEffort)
+  return parts.join('·')
+}
+
 // Frame-time summary over the ring's live entries: average, p95, worst,
 // mean FPS and the 1%-low FPS (the slowest hundredth of frames), which
 // is the number that matches how stutter feels.
@@ -43,7 +58,9 @@ export function summarizeFrames(times, count) {
 // sample(): the slow-changing facts, read at text-refresh time only —
 // {calls, triangles, programs, geometries, textures, gpu:{buffers,
 // textures, renderbuffers, total}, heap:{used,total,limit}|null,
-// people, cars, enemies, heli, width, height, dpr, quality, city,
+// merged:{bytes,liveBytes}|null (island merged stores, room vs live),
+// people, cars, enemies, heli, width, height, dpr, quality,
+// qualityLevel, qualityScale, qualityEffort, city,
 // position:{x,y,z}, speed, mode, hitches, freezes, worstHitch}
 export function createDevStats({sample, doc = globalThis.document} = {}) {
   const times = new Float64Array(RING)
@@ -93,8 +110,9 @@ export function createDevStats({sample, doc = globalThis.document} = {}) {
       `geometries ${formatCount(d.geometries)} · textures ${formatCount(d.textures)}`,
       d.gpu ? `GPU ${formatBytes(d.gpu.total)} (tex ${formatBytes(d.gpu.textures)} · buf ${formatBytes(d.gpu.buffers)} · rb ${formatBytes(d.gpu.renderbuffers)})` : null,
       d.heap ? `JS heap ${formatBytes(d.heap.used)} / ${formatBytes(d.heap.total)} (limit ${formatBytes(d.heap.limit)})` : 'JS heap — (Chrome only)',
+      d.merged ? `merged stores ${formatBytes(d.merged.liveBytes)} live / ${formatBytes(d.merged.bytes)} room` : null,
       `people ${formatCount(d.people)} · cars ${formatCount(d.cars)} · enemies ${formatCount(d.enemies)} · heli ${d.heli ? 'yes' : 'no'}`,
-      `${formatCount(d.width)}×${formatCount(d.height)} @${(d.dpr ?? 1).toFixed(2)}x · ${d.quality ?? '—'} · ${d.city ?? '—'}`,
+      `${formatCount(d.width)}×${formatCount(d.height)} @${(d.dpr ?? 1).toFixed(2)}x · ${qualityLabel(d)} · ${d.city ?? '—'}`,
       d.position ? `pos ${d.position.x.toFixed(0)}, ${d.position.y.toFixed(0)}, ${d.position.z.toFixed(0)} · ${d.speed?.toFixed(1) ?? '—'} m/s · ${d.mode ?? '—'}` : null,
       `hitches ${formatCount(d.hitches)} · freezes ${formatCount(d.freezes)} · worst ${formatCount(d.worstHitch)} ms`
     ]

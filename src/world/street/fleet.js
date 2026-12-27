@@ -57,6 +57,7 @@ const dimensions = {
 // ends a little sooner, just where the roof rolls into the windscreen.
 const envelope={...dimensions,bus:[2.42,3.13,11]}
 export const halfLength=type=>envelope[type][2]/2
+export const halfWidth=type=>envelope[type][0]/2
 // Hood height, cabin width and length, and the roof's offset from the
 // axles' midpoint. Parked vehicles can be climbed from the sidewalk.
 const cabins = {
@@ -318,6 +319,50 @@ export function drive(paths) {
     out.q = q
     out.distance = start+pace*travel-car.offset
     out.speed = pace*Math.max(0,Math.min(1,.25*q,.25*(duration-q)))
+    // A circuit path's slow zones (island/traffic/routes.js): ease
+    // into a lag of the zone's lost metres across the bend, so the
+    // car takes it below cruising pace, and back out of the lag on
+    // the straight after. The lag is a function of the car's own
+    // distance along the circuit, so every car in a queue slows for
+    // the bend itself, a waiting car does not roll, and the leader
+    // and tail distances the queue-ahead cap reads are the slowed
+    // ones. Paths without zones (the city's grid) are untouched.
+    const slow = state.slow
+    if (slow?.length) {
+      const length = state.length
+      let s = out.distance%length
+      if (s < 0) s += length
+      let lo = 0, hi = slow.length/4
+      while (lo < hi) {
+        const mid = (lo+hi) >> 1
+        if (slow[4*mid] <= s) lo = mid+1; else hi = mid
+      }
+      // The zones the car is in, if any: those started at or before
+      // it and not yet recovered from, plus the circuit's last
+      // zones running past the seam. Back-to-back bends overlap a
+      // recovery, so their lags sum.
+      let factor = 1
+      for (let pass = 0; pass < 2; pass++) {
+        const x = pass ? s+length : s
+        if (pass && slow[slow.length-2] <= x) break
+        for (let zone = pass ? slow.length/4-1 : lo-1;
+             zone >= 0 && slow[4*zone] > x-220; zone--) {
+          const s0 = slow[4*zone], s1 = slow[4*zone+1]
+          const r1 = slow[4*zone+2], lost = slow[4*zone+3]
+          if (x < s0 || x >= r1) continue
+          const u = x < s1 ? (x-s0)/(s1-s0) : (x-s1)/(r1-s1)
+          const ease = u*u*(3-2*u), slope = 6*u*(1-u)
+          if (x < s1) {
+            out.distance -= lost*ease
+            factor -= lost*slope/(s1-s0)
+          } else {
+            out.distance -= lost*(1-ease)
+            factor += lost*slope/(r1-s1)
+          }
+        }
+      }
+      out.speed *= factor
+    }
     return out
   }
   // A queue's state at a time: which stretch it is on, how far into
@@ -344,9 +389,10 @@ export function drive(paths) {
     const pace = Math.max(5.05,cruise-Math.max(0,gap-3.14)*.49)
     const duration = dist/pace+4
     state = ctx.states[ctx.si++] ??= {j:0,seconds:0,pace:0,duration:0,start:0,
-      leaderDistance:0,tailDistance:0,tailSpeed:0}
+      leaderDistance:0,tailDistance:0,tailSpeed:0,slow:null,length:0}
     state.j = j; state.seconds = seconds; state.pace = pace
     state.duration = duration; state.start = stops[j][0]
+    state.slow = path.slow ?? null; state.length = path.length ?? 0
     state.leaderDistance = atInto(state,line[0],carAt).distance
     atInto(state,line.at(-1),carAt)
     state.tailDistance = carAt.distance; state.tailSpeed = carAt.speed
@@ -383,10 +429,16 @@ export function drive(paths) {
         halfLength(ahead.line.at(-1).type)+2.6
       // Only while the ahead tail is still ahead, or just overlapped:
       // a queue that fell back a whole stretch at a phase boundary
-      // must not drag this one back with it.
+      // must not drag this one back with it. The cap stays armed
+      // three metres past the leader: a follower's free base can
+      // stand that far ahead of the leader's where the leader is
+      // eased into a slow zone's lag and the follower is not yet,
+      // and disarming at the leader released such a follower in a
+      // jump. Armed, the cap itself still only bites below a car's
+      // own base, so the extra reach holds nobody back.
       if (tail-state.leaderDistance < 55 &&
           tail-state.leaderDistance > -14 &&
-          tail-spacing < state.leaderDistance) {
+          tail-spacing < state.leaderDistance+3) {
         cap.base = tail-spacing+group.line[0].offset
         cap.speed = other.tailSpeed
       }
@@ -435,9 +487,35 @@ export function drive(paths) {
           if (motion) {
             const turning=!path.side && (distance>-19&&distance<path.bend+2
               || distance>path.last-path.bend-19&&distance<path.last+2)
+            let signal=turning ? path.turn : 0
+            // A circuit path (the island's) carries its turns as
+            // [distance, signal] pairs round the loop: indicate from
+            // thirty metres out — a queue waiting at the bar all
+            // signals, as queues do — until fourteen metres past
+            // the bend's start, so the light is still on through
+            // the junction and goes out as the car straightens.
+            if (path.turns?.length) {
+              const turns=path.turns, count=turns.length/2
+              const d=mod(distance,path.length)
+              let lo=0, hi=count
+              while (lo<hi) {
+                const mid=(lo+hi)>>1
+                if (turns[2*mid]<=d) lo=mid+1; else hi=mid
+              }
+              const ahead=lo<count ? turns[2*lo]-d : turns[0]+path.length-d
+              const behind=lo>0 ? d-turns[2*(lo-1)]
+                : d+path.length-turns[2*(count-1)]
+              // On a short block the next turn is already in range
+              // while this one is still being taken: the nearer
+              // turn owns the signal, so it does not flip mid-bend.
+              if (ahead<=30 && (behind>14 || ahead<behind))
+                signal=turns[2*(lo%count)+1]
+              else if (behind<=14) signal=turns[2*((lo+count-1)%count)+1]
+              else signal=0
+            }
             const braking=q<.38 ? 1-q/.38 : Math.max(0,Math.min(1,(q+4.2-duration)*3.5))
             motion[car.id*2]=capped ? Math.max(braking,.85) : braking
-            motion[car.id*2+1]=turning && mod(time*1.34+delay,.94)<.49 ? path.turn : 0
+            motion[car.id*2+1]=signal && mod(time*1.34+delay,.94)<.49 ? signal : 0
           }
         }
       }

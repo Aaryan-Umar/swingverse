@@ -301,6 +301,139 @@ test('the tiles\' small meshes are drawn as one and close up when tiles leave',a
   assert.deepEqual(drawn().slice(-3).map(v => v[0]),[7,7,7])
 })
 
+test('the merged store grows by half as much again, and says what its room costs',async () => {
+  const {merged} = await import('../src/island/perf/merged.js')
+  const {BufferGeometry,BufferAttribute,MeshBasicMaterial} = await import('three')
+  // 6000 vertices at 15 bytes each, 9000 corners: past the smallest room,
+  // so the growth share alone sets the store's size.
+  const tile = () => {
+    const g = new BufferGeometry()
+    g.setAttribute('position',new BufferAttribute(new Float32Array(3*6000),3))
+    g.setAttribute('color',new BufferAttribute(new Uint8Array(3*6000),3,true))
+    const index = new Uint32Array(9000)
+    for (let k = 0; k < index.length; k++) index[k] = k%6000
+    g.setIndex(new BufferAttribute(index,1))
+    return g
+  }
+  const scene = new Set()
+  const one = merged({material:new MeshBasicMaterial(),name:'walls',add:m => scene.add(m),remove:m => scene.delete(m)})
+  assert.deepEqual(one.stats(),{tiles:0,vertices:0,held:0,room:0,corners:0,indexRoom:0,blank:0,bytes:0,liveBytes:0})
+  one.add('a',tile())
+  // Room for half as many vertices and corners again, no more: the slack
+  // is held in the arrays and again in the buffers on the card.
+  assert.equal(one.stats().room,9000)
+  assert.equal(one.stats().indexRoom,13500)
+  assert.equal(one.stats().bytes,9000*15+13500*4)
+  // Live alone, so a census can price the slack: bytes-liveBytes.
+  assert.equal(one.stats().liveBytes,6000*15+9000*4)
+  // A second tile past the room makes the store again at the same share
+  // of everything live, and every corner still names a live vertex.
+  one.add('b',tile())
+  assert.equal(one.stats().room,18000)
+  assert.equal(one.stats().vertices,12000)
+  const index = one.mesh.geometry.index.array
+  assert.equal(one.mesh.geometry.drawRange.count,18000)
+  assert.ok(index.subarray(0,18000).every(v => v < 12000))
+  assert.equal(Math.max(...index.subarray(9000,18000)),11999,'the second tile stands after the first')
+})
+
+test('the merged store keeps no per-tile corner copy: closing up reads the index itself',async () => {
+  const {merged} = await import('../src/island/perf/merged.js')
+  const {BufferGeometry,BufferAttribute,MeshBasicMaterial} = await import('three')
+  // A tile whose every vertex stands at x=seed: what is drawn says whose
+  // corners they are, in blocks. 1200 vertices, 3600 corners a tile.
+  const tile = seed => {
+    const g = new BufferGeometry()
+    const p = new Float32Array(3*1200)
+    for (let k = 0; k < 1200; k++) p[3*k] = seed
+    g.setAttribute('position',new BufferAttribute(p,3))
+    const index = new Uint32Array(3600)
+    for (let k = 0; k < index.length; k++) index[k] = k%1200
+    g.setIndex(new BufferAttribute(index,1))
+    return g
+  }
+  const scene = new Set()
+  const one = merged({material:new MeshBasicMaterial(),name:'walls',add:m => scene.add(m),remove:m => scene.delete(m)})
+  const blocks = () => {
+    const g = one.mesh.geometry, p = g.attributes.position.array, ix = g.index.array, out = []
+    for (let k = 0; k < g.drawRange.count; k++) {
+      const seed = p[3*ix[k]]
+      if (out.at(-1)?.[0] === seed) out.at(-1)[1]++
+      else out.push([seed,1])
+    }
+    return out
+  }
+  for (let k = 1; k <= 8; k++) one.add('t'+k,tile(k))
+  assert.deepEqual(blocks(),[1,2,3,4,5,6,7,8].map(seed => [seed,3600]))
+  // t2 leaves too little blank to close up; t9 takes its place in the
+  // index, so the order tiles stand in is no longer the order they came.
+  one.remove('t2')
+  assert.equal(one.stats().blank,3600)
+  one.add('t9',tile(9))
+  assert.equal(one.stats().blank,0)
+  // t3 and t4 leaving passes a fifth blank: the index closes up in
+  // place, reading each tile's corners out of the index itself. t9,
+  // standing where t2 stood, must survive being read after t5..t8 came.
+  one.remove('t3')
+  one.remove('t4')
+  assert.equal(one.stats().blank,0)
+  assert.deepEqual(blocks(),[1,9,5,6,7,8].map(seed => [seed,3600]))
+  // A tile too large for the room makes the store again: vertices pack
+  // up, corners move with them in the old index, all still draws.
+  one.remove('t1')
+  one.add('big',tile(10))
+  for (let k = 11; k <= 30; k++) one.add('t'+k,tile(k))
+  const seeds = blocks().filter(([,n]) => n === 3600).map(([seed]) => seed).sort((a,b) => a-b)
+  assert.deepEqual(seeds,[5,6,7,8,9,...Array.from({length:21},(_,k) => 10+k)])
+  assert.equal(one.stats().vertices,one.stats().tiles*1200)
+  assert.ok(one.stats().liveBytes < one.stats().bytes)
+})
+
+test('a quay tile keeps only the sources it is re-added from',async () => {
+  const {merged} = await import('../src/island/perf/merged.js')
+  const {free} = await import('../src/render/free.js')
+  const {readFileSync} = await import('node:fs')
+  const {BufferGeometry,BufferAttribute,MeshBasicMaterial} = await import('three')
+  const quad = x => {
+    const g = new BufferGeometry()
+    g.setAttribute('position',new BufferAttribute(new Float32Array([x,0,0,x+1,0,0,x+1,1,0,x,1,0]),3))
+    g.setIndex(new BufferAttribute(new Uint16Array([0,1,2,0,2,3]),1))
+    return g
+  }
+  const scene = new Set()
+  const one = merged({material:new MeshBasicMaterial(),name:'walk',add:m => scene.add(m),remove:m => scene.delete(m)})
+  // As walk/rails/print are taken: copied into the store, then the tile's
+  // own arrays let go. What is drawn is the store's copy, whole, and the
+  // tile still leaves by its key alone.
+  const once = quad(0)
+  assert.equal(one.add('t',once),true)
+  const live = one.stats().liveBytes
+  for (const a of [once.index,...Object.values(once.attributes)]) free(a.array)
+  assert.equal(once.attributes.position.array.length,0)
+  assert.equal(once.index.array.length,0)
+  assert.equal(one.stats().liveBytes,live)
+  assert.deepEqual([...one.mesh.geometry.attributes.position.array.subarray(0,12)],[0,0,0,1,0,0,1,1,0,0,1,0])
+  assert.deepEqual([...one.mesh.geometry.index.array.subarray(0,6)],[0,1,2,0,2,3])
+  assert.equal(one.mesh.userData.dynamic,false)
+  one.remove('t')
+  assert.equal(one.stats().vertices,0)
+  // As fixtures/detail are taken: the source stays, so a part let go for
+  // distance is drawn again from it when the player comes back.
+  const kept = quad(10)
+  assert.equal(one.add('t#0',kept),true)
+  one.remove('t#0')
+  assert.equal(one.add('t#0',kept),true)
+  assert.deepEqual([...one.mesh.geometry.index.array.subarray(0,6)],[0,1,2,0,2,3])
+  // The island wires it so: walk/rails/print emptied and unreferenced at
+  // their one add (a reshow cannot ask for them again), fixtures/detail
+  // never emptied, and the tile's bytes counted before the letting go.
+  const source = readFileSync(new URL('../src/island/index.js',import.meta.url),'utf8')
+  assert.match(source,/for \(const name of \['walk','rails','print'\]\) if \(q\[name\]\) \{\s*quay\[name\]\.add\(tile\.key,q\[name\]\)\s*emptied\(q\[name\]\)\s*q\[name\] = null\s*\}/)
+  assert.equal(source.match(/emptied\(/g)?.length,2,'the walls/roofs/road and the quay layers taken once, nothing re-added')
+  assert.match(source,/for \(const name of \['walk','rails','print'\]\) quay\[name\]\.remove\(tile\.key\)/,'taken out by key alone when the tile leaves')
+  assert.ok(source.indexOf('tile.bytes += bytesOf(part.geometry)') < source.indexOf('quays(tile,player)'),'counted before the sources are let go')
+})
+
 test('a close layer is sorted into ground squares that together draw every triangle',async () => {
   const {cells,cellFor,CELL,SQUARE} = await import('../src/island/perf/chunks.js')
   const {BufferGeometry,BufferAttribute} = await import('three')

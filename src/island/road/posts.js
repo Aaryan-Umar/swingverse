@@ -9,6 +9,7 @@ import {layOut} from '../../world/street/concrete.js'
 import {walkY,asphalt} from '../../world/street/map.js'
 import {inPlaza} from '../dress/plaza.js'
 import {PAVEMENT} from '../dress/streets.js'
+import {signalPhase} from '../plan.js'
 import {sides} from './page.js'
 
 // The city lamp's reach from its post to the lens, at scale 1.
@@ -101,7 +102,11 @@ function byStreet(plan) {
 // leg joint is no corner.
 function synthFaces(plan,g) {
   const p = g.points, n = p.length, dx = p[n-2]-p[0], dz = p[n-1]-p[1], l = Math.hypot(dx,dz)
-  if (l < 20) return []
+  // Short curved segments (loop drives are 6-19 m chords) still get
+  // faces: the old 20 m floor left them with no pavement slab at
+  // all. Run length and the slab trim below guard the rest; a face
+  // under 16 m carries no lamp of its own (litFace).
+  if (l < 8) return []
   const ux = dx/l, uz = dz/l, out = []
   // Side +1 (the right of a->b, its kerb g.sides[0]) lies along (-uz, ux).
   const fronted = [false,false]
@@ -317,7 +322,10 @@ export function signalHeads(node) {
       // The arm stops over the approaching lanes: on a narrow way the
       // full reach hung the head past the centre line.
       reach:Math.max(2.5,Math.min(w.half >= 8 ? 7.12 : 5.38,side-1)),y:5.59,zone:null,row:-1,
-      offset:node.phase ? node.phase[Math.abs(dz) > Math.abs(dx) ? 1 : 0] : 0})
+      // The island's own signal timing (plan.js signalPhase), the one
+      // its queues set off on, not the city's undamped phase baked
+      // into the plan file as node.phase.
+      offset:signalPhase(node.x,node.z,Math.abs(dz) > Math.abs(dx))})
   }
   return heads
 }

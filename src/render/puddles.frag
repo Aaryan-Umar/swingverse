@@ -1,4 +1,4 @@
-uniform mat4 world;
+// Spliced into finish.frag, which declares world/invProj/film/actorMask.
 uniform sampler2D rain,strokeSheet;
 uniform float time;
 uniform bool rainy;

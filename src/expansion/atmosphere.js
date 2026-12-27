@@ -55,6 +55,87 @@ export function sunAt(phase) {
   return {phase,elevation,sun,night,day,lamp,moon:night}
 }
 
+// How much light the hour gives the real lights and the exposure
+// (pure, unit-tested). `real` is 1 in Real style, 0 in Comic.
+// Sunset is the trap: at elevation 0 the old sun term
+// smooth(-.03,.35,elev) is ~0.02, so Real got a ~0.07 directional,
+// 0.29 hemisphere and 0.93 exposure — a city lit by almost nothing,
+// while Comic's painted ambient carried it. The sun term is now
+// shaped (pow .5) so a low sun still rakes, and Real alone gets a
+// dusk lift to hemisphere and exposure that fades by mid-morning and
+// is gone at midnight, so Real noon and night are unchanged and
+// Comic's sunset keeps its painted hemisphere/exposure. The mirror
+// problem is Comic noon: the full physical sun (2.1) plus hemisphere
+// (1.02) blows standard materials (NPCs, props) out against the
+// controlled painted city, so Comic alone trims sun/hemi as the sun
+// climbs (comicDay, same .06-.50 elevation ramp as sky/wash) —
+// exactly 0 at sunset, so the evening painting is untouched.
+export function comicDayAt(elevation=0) {
+  return smooth(.06,.50,elevation)
+}
+export function lightingAt({elevation=0,day=0,night=0,cloud=0,flash=0}={},real=0) {
+  const dusk = 1-smooth(.02,.42,Math.abs(elevation+.03))
+  const sunAmt = Math.pow(smooth(-.03,.35,elevation),.5)
+  const comicDay = comicDayAt(elevation)*(1-real)
+  return {
+    dusk, sunAmt, comicDay,
+    sunIntensity:(.16*night+2.3*sunAmt*(1-cloud*.62)+flash*2.6)
+      *(1-.16*comicDay),
+    hemiIntensity:(.26+.8*day*(1-cloud*.4)+flash*.95
+      +real*dusk*.40*(1-cloud*.5))*(1-.08*comicDay),
+    exposure:.92+.28*day+flash*.4+real*dusk*.24
+  }
+}
+
+// --- Sun -> moon directional handover (pure) ---------------------------
+// The one directional light used to swap at elevation -.02: position
+// flipped to the opposite azimuth and colour jumped warm orange to
+// blue in a single frame, at an intensity (~0.14) still high enough
+// for standard-material shadows/highlights to visibly pop. Now the
+// handover blends over a twilight band keyed to `night`: moonAmt is
+// 0 until night .18 (sun at the horizon, so the sunset painting is
+// untouched), 1 by night .92 (elevation ~-.15, before full night),
+// smoothstepped between. It is a pure function of state, so sunrise
+// unwinds the exact same path and scrubbing the manual sky settings
+// back and forth cannot stick or snap. Endpoints are the old values
+// exactly: noon/sunset sun, midnight moon (opposite azimuth, .55 up).
+// The direction slerps (not nlerps: the raw lerp vector shrinks
+// near the crossover, which whips the normalised direction through
+// ~30deg/s there; slerp holds a near-constant few deg/s) high
+// overhead where the horizontal components cancel, and intensity
+// dips at the crossover (neither body dominates; the hemisphere
+// carries) to hide what shadow sweep remains.
+// Lightning is exempt from the dip: a flash punches through at any
+// point in the band. Colour lerps in RGB, not HSL — hue .07 -> .63
+// would pass through green at the midpoint.
+const hslToRgb = (h,s,l) => {
+  const c = (1-Math.abs(2*l-1))*s
+  const x = c*(1-Math.abs((h*6)%2-1)), m = l-c/2
+  const seg = [[c,x,0],[x,c,0],[0,c,x],[0,x,c],[x,0,c],[c,0,x]]
+  return seg[Math.floor(h*6)%6].map(v => v+m)
+}
+const MOON_COLOUR = hslToRgb(.63,.45,.72)
+export function directionalAt({sun={x:0,y:1,z:0},elevation=0,night=0,flash=0}={}) {
+  const moonAmt = smooth(.18,.92,clamp01(night))
+  const norm = v => { const l = Math.hypot(v[0],v[1],v[2]) || 1
+    return [v[0]/l,v[1]/l,v[2]/l] }
+  const sunDir = norm([sun.x,sun.y,sun.z])
+  const moonDir = norm([-sun.x,.55,-sun.z])
+  const dot = Math.min(1,Math.max(-1,
+    sunDir[0]*moonDir[0]+sunDir[1]*moonDir[1]+sunDir[2]*moonDir[2]))
+  const angle = Math.acos(dot), sin = Math.sin(angle)
+  const direction = sin < 1e-6
+    ? norm(sunDir.map((v,i) => v+(moonDir[i]-v)*moonAmt))
+    : sunDir.map((v,i) => (Math.sin((1-moonAmt)*angle)*v
+        +Math.sin(moonAmt*angle)*moonDir[i])/sin)
+  const climb = smooth(0,.6,elevation)
+  const sunColour = hslToRgb(.07+.05*climb,.72-.45*climb,.60)
+  const colour = sunColour.map((v,i) => v+(MOON_COLOUR[i]-v)*moonAmt)
+  const dip = 1-.55*4*moonAmt*(1-moonAmt) // .45 at the crossover
+  const intensityScale = dip+(1-dip)*clamp01(flash)
+  return {moonAmt,direction,colour,intensityScale}
+}
+
 function rng(seed) {
   let s = seed>>>0 || 1
   return () => { s = (s*1664525+1013904223)>>>0; return s/4294967296 }
@@ -183,6 +264,21 @@ export function fogParams({fog,rain,snow,cloud,flash=0,elevation=0}) {
   return {density,washDensity,colour,visibility:Math.sqrt(3)/density}
 }
 
+// --- Shelter (pure) ----------------------------------------------------
+// Precipitation is a camera-centred box with depth testing only, so
+// drops inside a landmark room or a subway tunnel rendered in front
+// of the far wall: rain through the ceiling. The caller reports
+// whether the player is sheltered (inside a room / underground) and
+// the factor eases toward it, so crossing a doorway or descending a
+// stair fades precipitation over ~a second instead of popping it,
+// and re-emerging fades it back in. Exponential, no overshoot; a
+// mid-fade reversal just retargets. At ~1 the systems stop drawing
+// entirely, which also saves the draw underground.
+export function shelterStep(current,target,dt) {
+  const t = clamp01(target)
+  return clamp01(current + (t-current)*(1-Math.exp(-Math.max(0,dt)/.45)))
+}
+
 // --- Precipitation presentation (pure) ---------------------------------
 const qualityFraction = name =>
   ({full:1,trim:.72,lean:.45,bare:.25}[name] ?? 1)
@@ -198,7 +294,11 @@ export function rainParams(amount,wind,qualityName='full') {
   const windSpeed = 1.5 + 12.5*w         // horizontal drift, m/s
   const length = speed*(.017 + .013*a)   // streak = speed x exposure
   return {
-    alpha: .14 + .48*a,
+    // Onset ramp: without it the .14 alpha floor meant the first
+    // visible drops (amount crossing the .004 draw gate) already
+    // rendered at full per-drop opacity — a pop at onset/clearing.
+    // Full alpha by amount .15, so established rain is unchanged.
+    alpha: (.14 + .48*a)*smooth(0,.15,a),
     speed, windSpeed, length,
     streakTime: length/speed,
     slant: length*windSpeed/speed,
@@ -214,7 +314,8 @@ export function rainParams(amount,wind,qualityName='full') {
 export function snowParams(amount,wind,qualityName='full') {
   const a = clamp01(amount), w = Math.min(1.2,Math.max(0,wind))
   return {
-    alpha: .34 + .52*a,
+    // Same onset ramp as rain; snow's .34 floor popped harder.
+    alpha: (.34 + .52*a)*smooth(0,.15,a),
     fallSpeed: 1.0 + .8*a,
     size: .034 + .05*a,
     flutter: .62*(1-.55*Math.min(1,w))*(.6+.4*a),
@@ -414,7 +515,7 @@ export function createAtmosphere(ctx,settings,lights) {
   const state = createAtmosphereState()
   const precip = precipitation(ctx)
   let current = state.step(0,settings)
-  let elapsed = 0, lastFrameAt = -1
+  let elapsed = 0, lastFrameAt = -1, shelter = 0
   const prevCam = new T.Vector3(), camVel = new T.Vector3()
   const camFwd = new T.Vector3(), tmpVel = new T.Vector3()
   const flashColour = new T.Color(.72,.82,1.05)
@@ -427,8 +528,15 @@ export function createAtmosphere(ctx,settings,lights) {
     current = state.step(dt,settings)
     return current
   }
-  function frame(camera) {
+  function frame(camera,shelterTarget=0) {
     const a = current, u = ctx.u
+    // Shelter fades on the step clock (elapsed only advances in
+    // step), so repeat renders of one step are idempotent and a
+    // paused tab cannot snap it. dt is clamped for the same reason.
+    const shelterDt = lastFrameAt < 0 ? 0
+      : Math.min(Math.max(elapsed-lastFrameAt,0),.1)
+    shelter = shelterStep(shelter,shelterTarget,shelterDt)
+    a.shelter = shelter
     const real = settings.style === 'real' ? 1 : 0
     if (u.real) u.real.value = real
     if (u.weather) u.weather.value.set(a.rain,a.snow,a.fog,a.wet)
@@ -448,25 +556,26 @@ export function createAtmosphere(ctx,settings,lights) {
     // The comic clone/ghost itself is gated via look.js extra.y (finish
     // pass) — lowering paint here only dims it, it cannot remove it.
     u.paint.value = real ? .8 : 1
+    const lighting = lightingAt(a,real)
     if (lights) {
-      // Below the horizon the directional light becomes moonlight from
-      // above instead of warm uplight from under the city.
-      const moon = a.elevation < -.02
-      if (moon) lights.sunLight.position.set(-a.sun.x,.55,-a.sun.z).normalize().multiplyScalar(600)
-      else lights.sunLight.position.copy(a.sun).multiplyScalar(600)
-      const sunAmt = smooth(-.03,.35,a.elevation)
-      lights.sunLight.intensity = .16*a.night+2.3*sunAmt*(1-a.cloud*.62)+a.flash*2.6
-      if (moon) lights.sunLight.color.setHSL(.63,.45,.72)
-      else lights.sunLight.color.setHSL(.07+.05*smooth(0,.6,a.elevation),
-        .72-.45*smooth(0,.6,a.elevation),.60)
+      // Sun -> moon handover blends over the twilight band (see
+      // directionalAt): no azimuth flip or colour jump at -.02.
+      // Colour is sRGB-referred like the old setHSL; convert so
+      // standard materials match the previous endpoints exactly.
+      const dir = directionalAt(a)
+      lights.sunLight.position.set(dir.direction[0],dir.direction[1],
+        dir.direction[2]).multiplyScalar(600)
+      lights.sunLight.intensity = lighting.sunIntensity*dir.intensityScale
+      lights.sunLight.color.setRGB(dir.colour[0],dir.colour[1],
+        dir.colour[2],T.SRGBColorSpace)
       // Lightning is blue-white, not warm sunlight.
       if (a.flash > .01) lights.sunLight.color.lerp(
         flashColour,Math.min(1,a.flash)*.85)
-      lights.hemi.intensity = .26+.8*a.day*(1-a.cloud*.4)+a.flash*.95
+      lights.hemi.intensity = lighting.hemiIntensity
       lights.hemi.color.setHSL(.62-.06*a.day,.32,.32+.38*a.day)
       if (lights.hemi.groundColor) lights.hemi.groundColor.setHSL(.08,.25,.16+.14*a.day)
     }
-    ctx.renderer.toneMappingExposure = .92+.28*a.day+a.flash*.4
+    ctx.renderer.toneMappingExposure = lighting.exposure
     const fog = fogParams(a)
     // fogParams colour is display-referred (matching sky/wash); scene
     // fog mixes in linear space, so convert or standard materials
@@ -492,7 +601,7 @@ export function createAtmosphere(ctx,settings,lights) {
       /(2*Math.tan(camera.fov*Math.PI/360))
     for (const [system,amount,params] of
         [[precip.rain,a.rain,rp],[precip.snow,a.snow,sp]]) {
-      system.object.visible = amount > .004
+      system.object.visible = amount > .004 && shelter < .98
       system.uniforms.uTime.value = elapsed
       system.uniforms.uCentre.value.copy(camera.position)
       system.uniforms.uWindDir.value.set(a.windDir.x,a.windDir.z)
@@ -501,7 +610,7 @@ export function createAtmosphere(ctx,settings,lights) {
       system.uniforms.uNight.value = a.night
       system.uniforms.uFlash.value = Math.min(1,a.flash)
       system.uniforms.uGlow.value = backlit
-      system.uniforms.uAlpha.value = params.alpha
+      system.uniforms.uAlpha.value = params.alpha*(1-shelter)
       const count = Math.floor(system.count*params.drawFraction/2)*2
       system.object.geometry.setDrawRange(0,count)
     }

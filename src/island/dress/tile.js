@@ -94,10 +94,16 @@ export function dressTile(t,bands,{street = -19.2,low = false,heightAt,suppresse
     if (s.kind !== STREET || vents() > share) continue
     walkSide(s,1,-widthOf(s)/2+(vents()-.5)*3,20,() => 60+vents()*80,(x,z) => out.steam.push(x,street,z,0,.32,4.5+vents()*3,.32,0))
   }
-  furnish(streets,band,footprints,street,stream(4),out,shapes,{heights:buildings.map(b => b.height)})
+  // The benches keep clear of the trees, lamps and signals already
+  // standing by the kerb, and draw from a stream of their own.
+  const avoid = []
+  for (const kind of ['tree','lamp','signal'])
+    for (let k = 0; k < out[kind].count; k++) avoid.push(out[kind].data[8*k],out[kind].data[8*k+2])
+  furnish(streets,band,footprints,street,stream(4),out,shapes,
+    {heights:buildings.map(b => b.height),avoid,benchRnd:stream(16)})
   dressPlaza(bounds,street,stream(8),out,shapes)
   dressSquares(bounds,street,stream(13),out,shapes)
-  dressLots(streets,footprints,street,stream(10),out,shapes,{near,lit:stream(11)})
+  dressLots(streets,footprints,street,stream(10),out,shapes,{near,lit:stream(11),band})
   lightMedian(medianPieces(t),street,stream(12),out,shapes)
   dressHighway(streets,band,street,stream(9),out,shapes)
   dressParks(bounds,street,out,shapes)

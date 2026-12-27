@@ -154,6 +154,7 @@ const loaders = {
   // V2 reference rebuilds: same Q geometry, own atlases.
   ffhv2: qLoaders(), homecomingv2: qLoaders(), classicv2: qLoaders(),
   acrossv2: qLoaders(), ironv2: qLoaders(), symbiotev2: qLoaders(),
+  ffhv3: qLoaders(), homecomingv3: qLoaders(), ironv3: qLoaders(), classicv3: qLoaders(), integrated: qLoaders(), acrossv3: qLoaders(), symbiotev3: qLoaders(),
 }
 function qLoaders() {
   return {
@@ -195,55 +196,98 @@ async function decode({verts, tris, data, bytes: packedBytes}) {
   const kind = take(Uint8Array, verts)
   const index = take(Uint16Array, tris * 3)
   // Expand to one kind per triangle: paint kind is a varying, so a
-  // triangle spanning two regions would interpolate the kind and
-  // sample the wrong atlas chart mid-face (boot/arm streaks).
+  // triangle spanning two regions would interpolate the kind and sample
+  // the wrong atlas chart mid-face (boot/arm streaks). Every other
+  // attribute is a pure function of the source vertex, so corners
+  // sharing a vertex and a triangle kind are identical: keep one
+  // copy of each such pair (a boundary vertex once per kind it
+  // serves) and index the triangles, instead of expanding to three
+  // loose corners per triangle. The per-corner values the shader
+  // sees are unchanged; a shell drops from ~5.0 MiB to under 0.9 MiB
+  // of attribute arrays, on the CPU and the card alike (skinned, so
+  // release() never drops the CPU copy), and the cache below holds
+  // one per person and method tried.
   const corners = tris * 3
-  const position = new Float32Array(corners * 3)
-  const normal = new Float32Array(corners * 3)
-  const pigment = new Float32Array(corners * 4)
-  const brush = new Float32Array(corners * 4)
-  const skinIndex = new Uint16Array(corners * 4)
-  const skinWeight = new Float32Array(corners * 4)
+  const remap = new Map(), source = [], kinds = []
+  const drawn = new Uint32Array(corners)
   for (let t = 0; t < tris; t++) {
     const ids = [index[3 * t], index[3 * t + 1], index[3 * t + 2]]
-    const kinds = ids.map(i => kind[i])
-    const triKind = kinds[0] === kinds[1] || kinds[0] === kinds[2]
-      ? kinds[0] : kinds[1]
-    const c = dye[triKind] ?? dye[SHELLTORSO]
+    const at = ids.map(i => kind[i])
+    const triKind = at[0] === at[1] || at[0] === at[2] ? at[0] : at[1]
     for (let v = 0; v < 3; v++) {
-      const i = ids[v], o = 3 * t + v
-      for (let k = 0; k < 3; k++) {
-        position[3 * o + k] = posMm[3 * i + k] / 1000
-        normal[3 * o + k] = nor8[3 * i + k] / 127
+      const i = ids[v], key = i * 256 + triKind
+      let o = remap.get(key)
+      if (o === undefined) {
+        o = source.length
+        remap.set(key, o)
+        source.push(i)
+        kinds.push(triKind)
       }
-      pigment.set([c[0], c[1], c[2], triKind], 4 * o)
-      // The mask painter reads anatomical millimetres from brush.xy.
-      brush[4 * o] = posMm[3 * i]
-      brush[4 * o + 1] = posMm[3 * i + 1]
-      let sum = 0
-      for (let k = 0; k < 4; k++) {
-        skinIndex[4 * o + k] = joints[4 * i + k]
-        sum += weights8[4 * i + k]
-      }
-      for (let k = 0; k < 4; k++)
-        skinWeight[4 * o + k] = sum ? weights8[4 * i + k] / sum : (k ? 0 : 1)
+      drawn[3 * t + v] = o
     }
+  }
+  const count = source.length
+  const position = new Float32Array(count * 3)
+  const normal = new Float32Array(count * 3)
+  const pigment = new Float32Array(count * 4)
+  // Four attributes are integers at heart, so they keep integer
+  // storage, non-normalized: brush.xy is anatomical millimetres
+  // (Int16 in the packed data, brush.zw zero), skinIndex is a joint
+  // number (Uint8 in the packed data), and uv and occlusion are
+  // zero throughout. Bound non-normalized, the card converts each
+  // integer to the float the shader declares, and every Int16 and
+  // Uint8 value is exact in float32, so the shader sees bit-for-bit
+  // what the Float32/Uint16 arrays held, for 21 fewer bytes a vertex
+  // (92 to 71). The rest have no exact smaller form and stay Float32:
+  // a normalized Int8 normal would decode as nor8/127 only as far as
+  // the driver's rounding of that division (a possible 1 ulp from
+  // the Float32 value), pigment's dye hundredths and kind in one
+  // attribute fit no integer scale, position in millimetres would
+  // change the metres the shared shader and CPU readers expect, and
+  // skinWeight divides by a per-vertex sum of 254-256, not 255.
+  const brush = new Int16Array(count * 4)
+  const skinIndex = new Uint8Array(count * 4)
+  const skinWeight = new Float32Array(count * 4)
+  for (let o = 0; o < count; o++) {
+    const i = source[o], triKind = kinds[o]
+    const c = dye[triKind] ?? dye[SHELLTORSO]
+    for (let k = 0; k < 3; k++) {
+      position[3 * o + k] = posMm[3 * i + k] / 1000
+      normal[3 * o + k] = nor8[3 * i + k] / 127
+    }
+    pigment.set([c[0], c[1], c[2], triKind], 4 * o)
+    // The mask painter reads anatomical millimetres from brush.xy.
+    brush[4 * o] = posMm[3 * i]
+    brush[4 * o + 1] = posMm[3 * i + 1]
+    let sum = 0
+    for (let k = 0; k < 4; k++) {
+      skinIndex[4 * o + k] = joints[4 * i + k]
+      sum += weights8[4 * i + k]
+    }
+    for (let k = 0; k < 4; k++)
+      skinWeight[4 * o + k] = sum ? weights8[4 * i + k] / sum : (k ? 0 : 1)
   }
   const geometry = new T.BufferGeometry()
   geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3))
   geometry.setAttribute('normal', new T.Float32BufferAttribute(normal, 3))
   geometry.setAttribute('pigment', new T.Float32BufferAttribute(pigment, 4))
-  geometry.setAttribute('brush', new T.Float32BufferAttribute(brush, 4))
-  geometry.setAttribute('uv', new T.Float32BufferAttribute(new Float32Array(corners * 2), 2))
-  geometry.setAttribute('occlusion', new T.Float32BufferAttribute(new Float32Array(corners), 1))
-  geometry.setAttribute('skinIndex', new T.Uint16BufferAttribute(skinIndex, 4))
+  geometry.setAttribute('brush', new T.Int16BufferAttribute(brush, 4))
+  geometry.setAttribute('uv', new T.Uint8BufferAttribute(new Uint8Array(count * 2), 2))
+  geometry.setAttribute('occlusion', new T.Uint8BufferAttribute(new Uint8Array(count), 1))
+  geometry.setAttribute('skinIndex', new T.Uint8BufferAttribute(skinIndex, 4))
   geometry.setAttribute('skinWeight', new T.Float32BufferAttribute(skinWeight, 4))
+  geometry.setIndex(new T.BufferAttribute(
+    count <= 65536 ? Uint16Array.from(drawn) : drawn, 1))
+  // Indexed now, but its shadow keeps every triangle (shade.js):
+  // simplification was skipped while it was non-indexed, and the
+  // shadow it casts is not this change's to alter.
+  geometry.userData.suitShell = true
   return geometry
 }
 
 const cache = new Map()
 const Q_METHODS = new Set(['q','homecoming','across','iron','classic','symbiote',
-  'ffhv2','homecomingv2','classicv2','acrossv2','ironv2','symbiotev2'])
+  'ffhv2','homecomingv2','classicv2','acrossv2','ironv2','symbiotev2','ffhv3','homecomingv3','ironv3','classicv3','integrated','acrossv3','symbiotev3'])
 const shellKey = (personId, method) => {
   const table = loaders[method] ?? loaders.ffh
   const id = table[personId] ? personId : (table.spidermiles ? 'spidermiles' : 'rook')

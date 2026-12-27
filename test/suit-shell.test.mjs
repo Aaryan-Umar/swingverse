@@ -18,12 +18,12 @@ function decode(SHELL) {
     return a
   }
   const pos = take(Int16Array, verts * 3)
-  take(Int8Array, verts * 3)
+  const nor = take(Int8Array, verts * 3)
   const joints = take(Uint8Array, verts * 4)
   const weights = take(Uint8Array, verts * 4)
   const kind = take(Uint8Array, verts)
   const index = take(Uint16Array, tris * 3)
-  return {pos, joints, weights, kind, index, verts, tris}
+  return {pos, nor, joints, weights, kind, index, verts, tris}
 }
 
 for (const person of PEOPLE) {
@@ -161,4 +161,127 @@ test('V2 suits: selectable beside current, Q geometry, 2048 atlases', () => {
         assert.equal(data.subarray(0,4).toString(), 'RIFF', 'webp')
       }
   }
+})
+
+test('shell geometry is indexed by (vertex, triangle kind), corners unchanged', async () => {
+  // The expansion this replaced: three loose corners per triangle,
+  // each carrying its triangle's paint kind. The indexed geometry
+  // must hand the shader the identical tuple at every corner, so
+  // nothing drawn can change; only the duplicated copies go.
+  const T = await import('three')
+  const {suitShell} = await import('../src/player/suit-shell.js')
+  const {SHELL} = await import('../src/player/suit-shell-spidermiles.js')
+  const {pos, nor, joints, weights, kind, index, tris} = decode(SHELL)
+  const dye = {[SHELLTORSO]:[0.72,0.07,0.10], [SHELLARM]:[0.08,0.08,0.10],
+    [SHELLLEG]:[0.08,0.08,0.10], [SHELLGLOVE]:[0.10,0.10,0.12],
+    [SHELLBOOT]:[0.68,0.06,0.09], [SHELLMASK]:[0.72,0.07,0.10]}
+  const actor = {material:new T.MeshBasicMaterial(), customDepthMaterial:null,
+    skeleton:new T.Skeleton([])}
+  const mesh = await suitShell('spidermiles', actor, 'ffh')
+  const g = mesh.geometry, at = name => g.getAttribute(name).array
+  assert.ok(g.index?.array instanceof Uint16Array, 'indexed, 16-bit')
+  assert.equal(g.index.count, tris * 3, 'every triangle kept, in order')
+  const pairs = new Set()
+  for (let t = 0; t < tris; t++) {
+    const ids = [index[3*t], index[3*t+1], index[3*t+2]]
+    const ks = ids.map(i => kind[i])
+    const triKind = ks[0] === ks[1] || ks[0] === ks[2] ? ks[0] : ks[1]
+    for (const i of ids) pairs.add(i * 256 + triKind)
+  }
+  assert.equal(at('position').length / 3, pairs.size,
+    'one vertex per (source vertex, triangle kind) pair')
+  assert.ok(pairs.size < tris, `${pairs.size} vertices for ${tris} triangles`)
+  const bytes = Object.values(g.attributes)
+    .reduce((sum, a) => sum + a.array.byteLength, g.index.array.byteLength)
+  // 92 bytes a loose corner before; the same tuples indexed.
+  assert.ok(bytes < tris * 3 * 92 / 4, `${bytes} bytes, was ${tris * 3 * 92}`)
+  let wrong = 0
+  for (let t = 0; t < tris; t++) {
+    const ids = [index[3*t], index[3*t+1], index[3*t+2]]
+    const ks = ids.map(i => kind[i])
+    const triKind = ks[0] === ks[1] || ks[0] === ks[2] ? ks[0] : ks[1]
+    const c = dye[triKind] ?? dye[SHELLTORSO]
+    for (let v = 0; v < 3; v++) {
+      const i = ids[v], o = g.index.array[3*t + v]
+      const f32 = x => new Float32Array([x])[0]
+      const sum = weights[4*i] + weights[4*i+1] + weights[4*i+2] + weights[4*i+3]
+      const want = {
+        position:[pos[3*i]/1000, pos[3*i+1]/1000, pos[3*i+2]/1000].map(f32),
+        normal:[nor[3*i]/127, nor[3*i+1]/127, nor[3*i+2]/127].map(f32),
+        pigment:[...c, triKind].map(f32),
+        brush:[pos[3*i], pos[3*i+1], 0, 0],
+        uv:[0, 0], occlusion:[0],
+        skinIndex:[joints[4*i], joints[4*i+1], joints[4*i+2], joints[4*i+3]],
+        skinWeight:[0,1,2,3].map(k => f32(sum ? weights[4*i+k]/sum : (k ? 0 : 1))),
+      }
+      for (const [name, values] of Object.entries(want)) {
+        const array = at(name), size = values.length
+        for (let k = 0; k < size; k++)
+          if (array[size*o + k] !== values[k]) wrong++
+      }
+    }
+  }
+  assert.equal(wrong, 0, 'every corner tuple identical to the loose expansion')
+  // Indexed, but the shadow simplification that skips it by name
+  // (shade.js) still skips it: the shadow keeps every triangle.
+  assert.equal(g.userData.suitShell, true)
+  const {shadows} = await import('../src/player/shade.js')
+  let jobs = 0
+  const shade = shadows({work:() => { jobs++; return Promise.resolve(null) }})
+  await shade.begin()
+  const shellMesh = {geometry:g, userData:{}}
+  await shade.add(shellMesh)
+  assert.equal(jobs, 0, 'no simplification job for the shell')
+  assert.equal(shellMesh.userData.shadow.index, g.index, 'shadow shares the full index')
+  const plain = new T.BufferGeometry()
+  plain.setAttribute('position', new T.Float32BufferAttribute([0,0,0, 1,0,0, 0,1,0], 3))
+  plain.setIndex([0,1,2])
+  await shade.add({geometry:plain, userData:{}})
+  assert.equal(jobs, 1, 'an ordinary indexed figure still simplifies')
+})
+
+test('shell integer attributes shrink exactly; float attributes stay float', async () => {
+  // brush (millimetres, zero zw), skinIndex (joint number), uv and
+  // occlusion (zero throughout) are integers, stored non-normalized
+  // in the smallest type that holds them. The card converts a
+  // non-normalized integer attribute to the float the shader
+  // declares; every value either type can hold is exact in float32,
+  // checked here over both whole ranges, so the decoded values are
+  // bit-identical to the Float32/Uint16 arrays these replaced (the
+  // corner test above checks the values themselves). The remaining
+  // attributes have no exact smaller form -- a normalized Int8
+  // normal rounds nor8/127 at the driver's discretion, pigment
+  // mixes dye hundredths with the paint kind, position is metres
+  // to the shared shader, skinWeight divides by 254-256 -- so they
+  // stay Float32, and this pins that they were not shrunk lossily.
+  for (let v = -32768; v <= 32767; v++)
+    assert.equal(new Float32Array([v])[0], v, `Int16 ${v} exact in float32`)
+  for (let v = 0; v <= 255; v++)
+    assert.equal(new Float32Array([v])[0], v, `Uint8 ${v} exact in float32`)
+  const T = await import('three')
+  const {suitShell} = await import('../src/player/suit-shell.js')
+  const {SHELL} = await import('../src/player/suit-shell-spidermiles.js')
+  const actor = {material:new T.MeshBasicMaterial(), customDepthMaterial:null,
+    skeleton:new T.Skeleton([])}
+  const mesh = await suitShell('spidermiles', actor, 'ffh')
+  const g = mesh.geometry
+  const want = {
+    position:[Float32Array, 3], normal:[Float32Array, 3],
+    pigment:[Float32Array, 4], brush:[Int16Array, 4],
+    uv:[Uint8Array, 2], occlusion:[Uint8Array, 1],
+    skinIndex:[Uint8Array, 4], skinWeight:[Float32Array, 4],
+  }
+  assert.deepEqual(Object.keys(g.attributes).sort(), Object.keys(want).sort(),
+    'same attribute set the shader binds, nothing dropped')
+  for (const [name, [Type, size]] of Object.entries(want)) {
+    const a = g.getAttribute(name)
+    assert.ok(a.array instanceof Type, `${name} is ${Type.name}`)
+    assert.equal(a.itemSize, size, `${name} itemSize`)
+    assert.equal(a.normalized, false, `${name} non-normalized: no scale rounding`)
+  }
+  const count = g.getAttribute('position').count
+  const bytes = Object.values(g.attributes)
+    .reduce((sum, a) => sum + a.array.byteLength, g.index.array.byteLength)
+  // 71 bytes a vertex (was 92) plus the 16-bit index.
+  assert.equal(bytes, count * 71 + SHELL.tris * 3 * 2, `${bytes} bytes`)
 })

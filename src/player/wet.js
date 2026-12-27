@@ -112,7 +112,11 @@ export function droplets(root,bones,feet,u) {
     if(swim) water=action.water??root.position.y+.72
     if(submerged && !swim) leave=t
     const drying=t-leave
-    damp.set(swim ? water : action?.water??-1e4,swim ? 1 : 1-smooth(.15,5.5,drying))
+    // Rain-wet sheen: weather.w is street wetness; the suit takes
+    // a partial varnish in rain even without a swim.
+    const rainWet=Math.min(.55,(u.weather?.value?.w??0)*.55)
+    damp.set(swim ? water : action?.water??-1e4,
+      swim ? 1 : Math.max(1-smooth(.15,5.5,drying),rainWet))
     spray.active=swim||drying<5.5
     if(swim||drying<.33) for(const [i,pt] of points.entries()){
       const {p,v,before}=pt

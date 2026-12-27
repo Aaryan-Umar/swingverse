@@ -394,7 +394,8 @@ def render(geom, atlas, prefix, frame):
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
         mx = (xx - w / 2) / scale + centre[0]
         my = centre[1] - (yy - h / 2) / scale
-        sd = L.lens_sd(np.abs(mx) - 37, my - 1628, 1.04)
+        sd = (L.lens_sd_across(np.abs(mx) - 37, my - 1628) if 'across' in prefix
+              else L.lens_sd(np.abs(mx) - 37, my - 1628, 1.04))
         head = (np.abs(mx) < 92) & (my > 1545) & (my < 1715)
         img[head & (sd < 6) & (sd >= -.5)] = frame
         img[head & (sd < -.5)] = [.97, .98, 1.0]

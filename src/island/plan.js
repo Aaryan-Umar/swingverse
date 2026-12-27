@@ -55,6 +55,20 @@ export function readPlan(json) {
 
 export const CITY = Object.freeze({name:'',ring:[],cars:1,taxis:-1,parked:1,people:1,phone:1})
 
+// The island's signal timing, seconds into the thirty-second cycle at
+// which a queue on an approach sets off (the fleet's phase(), damped):
+// the two axes fifteen seconds apart, neighbouring junctions staggered
+// by a sine wave so the changes roll down a street. The city's stagger
+// is +-2.8 s; here it is +-0.7 s, because a circuit's phases must fit
+// the fleet solver's twenty-two-second range (traffic/routes.js path)
+// and the room the stagger leaves is spent holding left-turning queues
+// back into their green (below). The signal heads (road/posts.js) and
+// the queues read this one timing, so a head and its traffic agree;
+// plan.junctions[n].phase is the city's undamped timing as baked into
+// the plan file, and is no longer what either of them runs on.
+export const signalPhase = (x,z,alongZ) =>
+  6.2 + .7*Math.sin(.018*x+.028*z) - (alongZ ? 15 : 0)
+
 // The zone a point lies in (the first that holds it), else the city's own.
 // The plan as a phone runs it: each zone's extra moving cars cut to its phone share.
 export function onPhone(plan) {

@@ -199,6 +199,8 @@ export function plan(dir = root) {
       p.map(round),bandAt(index.bands,(x0+x1)/2),l.name,l.lanes])
   }
   bridge(nodes,streets)
+  joinEnds(nodes,streets)
+  pruneStubs(nodes,streets)
   return {version:PLAN_VERSION,
     note:'Built by tools/island/plan.mjs from the tiles; read with src/island/plan.js. x up the avenues, z toward the East River, metres.',
     streets:{fields:['a','b','width','class','lanesAB','lanesBA','oneway','yaw','frontLeft','frontRight','points','band','name','dataLanes'],rows:streets},
@@ -268,6 +270,92 @@ function bridge(nodes,streets) {
       [a.x,a.z,b.x,b.z].map(round),s[11],s[12],s[13]])
     degree[a.node]++; degree[b.node]++
   }
+}
+
+// A street line sometimes ends a few metres short of (or past) the
+// junction its own street already meets at, so the plan holds a false
+// dead end beside a real crossing: traffic U-turns there and no lane
+// turns onto the crossing street. Such an end is joined onto that
+// junction when it lies within JOIN of it and a street of the same name
+// meets there. The name is the guard: a blanket snap at this radius
+// would also merge hundreds of legitimate close junction pairs
+// (divided carriageways, slip roads), and an unnamed neighbour is as
+// often a highway the street truly ends beside (the FDR Drive cases)
+// as a crossing it should join. The street's points are left as drawn;
+// only its end node moves, so the road sheet is unchanged and the
+// junction gains the way for its crosswalks, signals and lanes.
+// Grade-separated carriageways are left to bridge() above, whose
+// joins respect their direction of travel; merging a parkway or
+// bridge-entrance end onto a node can invent an at-grade turn between
+// carriageways and redraw the blocks the ramps bound. The same goes
+// for two avenue dead ends facing each other (the Riverside Drive
+// fragments by the George Washington Bridge): joining them closed a
+// ramp-bounded superblock of seventy-two faces where the plan had
+// none, for no crossing's sake.
+const JOIN = 8, GRADED = /PKWY|BRIDGE|RAMP|EXPWY|ENTRANCE|VIADUCT/
+export function joinEnds(nodes,streets) {
+  const degree = new Int32Array(nodes.length), by = nodes.map(() => [])
+  streets.forEach((s,i) => { degree[s[0]]++; degree[s[1]]++; by[s[0]].push(i); by[s[1]].push(i) })
+  const parent = nodes.map((_,n) => n)
+  const find = n => parent[n] === n ? n : parent[n] = find(parent[n])
+  streets.forEach(s => {
+    if (s[6] === 2 || GRADED.test(s[12])) return
+    for (const end of [0,1]) {
+      const n = s[end]
+      if (degree[n] !== 1) continue
+      let best = null
+      nodes.forEach(([x,z],m) => {
+        if (m === n || !degree[m] || m === s[1-end]) return
+        const d = Math.hypot(x-nodes[n][0],z-nodes[n][1])
+        if (d <= JOIN && (!best || d < best.d)) best = {m,d}
+      })
+      const same = best && by[best.m].map(k => streets[k]).find(k => k[12] === s[12])
+      if (!same) continue
+      if (degree[best.m] === 1 && s[3] === 1 && same[3] === 1) continue
+      if (find(n) === find(best.m) || find(best.m) === find(s[1-end])) continue
+      parent[find(n)] = find(best.m)
+    }
+  })
+  const kept = [], at = new Map()
+  nodes.forEach((node,n) => { if (find(n) === n) { at.set(n,kept.length); kept.push(node) } })
+  if (kept.length === nodes.length) return
+  for (const s of streets) { s[0] = at.get(find(s[0])); s[1] = at.get(find(s[1])) }
+  nodes.length = 0
+  nodes.push(...kept)
+}
+
+// The same centreline cuts leave stubs: a street of a few metres from a
+// real junction to a dead end, the start of a continuation the data cut
+// off. Its lanes run into the stub and U-turn at its end, across the
+// junction's turning traffic. A stub no longer than STUB whose far end
+// meets nothing, at a junction of three ways or more, is dropped; the
+// junction piece already paints the ground it covered. Longer dead
+// ends, and stubs at a bend (two ways), are left: those can be real
+// cul-de-sacs and carriageway pieces. Runs after joinEnds, so a stub
+// whose end joined a same-name junction nearby is a connector by then
+// and no longer a dead end.
+const STUB = 10
+export function pruneStubs(nodes,streets) {
+  const degree = new Int32Array(nodes.length)
+  for (const s of streets) { degree[s[0]]++; degree[s[1]]++ }
+  const length = s => {
+    const p = s[10]
+    let l = 0
+    for (let k = 2; k < p.length; k += 2) l += Math.hypot(p[k]-p[k-2],p[k+1]-p[k-1])
+    return l
+  }
+  const kept = streets.filter(s =>
+    !((degree[s[0]] === 1 && degree[s[1]] >= 3) || (degree[s[1]] === 1 && degree[s[0]] >= 3)) || length(s) > STUB)
+  if (kept.length === streets.length) return
+  streets.length = 0
+  streets.push(...kept)
+  const used = new Uint8Array(nodes.length)
+  for (const s of streets) { used[s[0]] = 1; used[s[1]] = 1 }
+  const at = new Map(), alive = []
+  nodes.forEach((node,n) => { if (used[n]) { at.set(n,alive.length); alive.push(node) } })
+  for (const s of streets) { s[0] = at.get(s[0]); s[1] = at.get(s[1]) }
+  nodes.length = 0
+  nodes.push(...alive)
 }
 
 // The direction a street leaves a junction, and its kerb's half width.

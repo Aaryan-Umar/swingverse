@@ -144,7 +144,13 @@ export function lensSpec(personId,outfit){
   const height = HEIGHTS[personId] ?? 1
   const suit = outfit?.suit
   let spec
-  if(suit?.baked) // Baked/shell mask: angular lensD polygon, frame +6mm.
+  if(['across','acrossv2','acrossv3'].includes(suit?.baked))
+    // Across (Miles): tall rounded oval lensDacross, red rim +6mm.
+    // halfW keeps the baked pair's calibrated ~0.92 of the white
+    // outer extent (37+22); halfH is the oval's anatomical ry.
+    spec = {family:'across',cx:37,cy:1628,rx:21.5,ry:34,halfW:55,halfH:34,lift:7,
+      tilt:.22,trim:'#e60d1f'}
+  else if(suit?.baked) // Baked/shell mask: angular lensD polygon, frame +6mm.
     spec = {family:'baked',cx:37,cy:1628,rx:23,ry:28,halfW:57,halfH:28,lift:7,
       tilt:0,trim:'#0a0a0e'}
   else if(outfit?.id==='black-symbiote')
@@ -178,6 +184,18 @@ function outline(spec,side,grow){
     for(const [x,y] of BAKED_POLY)
       pts.push([side*(spec.cx+x*(spec.rx+grow)/spec.rx),
         -(y*(spec.ry+grow)/spec.ry)])
+  }else if(spec.family==='across'){
+    // lensDacross outline: superellipse (e=2.2) egg, narrower at
+    // the bottom, top leaning out by spec.tilt (layers.js).
+    const rx=spec.rx+grow,ry=spec.ry+grow
+    const c=Math.cos(spec.tilt),s=Math.sin(spec.tilt)
+    for(let i=0;i<36;i++){
+      const a=i/36*Math.PI*2,ca=Math.cos(a),sa=Math.sin(a)
+      const y=ry*Math.sign(sa)*Math.abs(sa)**(2/2.2)
+      const taper=1-.22*smooth((6-y)/38)-.06*smooth((y-14)/20)
+      const x=rx*taper*Math.sign(ca)*Math.abs(ca)**(2/2.2)
+      pts.push([side*(spec.cx+c*x+s*y),-(-s*x+c*y)])
+    }
   }else{
     const rx=spec.rx+grow,ry=spec.ry+grow
     for(let i=0;i<28;i++){

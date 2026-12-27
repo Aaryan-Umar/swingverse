@@ -62,11 +62,22 @@ function discard() {
 const buffers = g => [...Object.values(g.attributes),...g.index ? [g.index] : []]
 // pads: their fields are padded first (render/pad.js).
 export function shed(scene,{keep = () => false,pads = false} = {}) {
-  const meshes = []
-  scene.traverse(o => { if (drawable(o)) meshes.push(o) })
+  const meshes = [], dynamicMeshes = new WeakSet()
+  // userData.dynamic covers the whole animated subtree, as in
+  // freezeStatic/releaseStatic: a figure group is ordinary meshes
+  // around shared primitives the next figure still reads on the CPU.
+  const walk = (o, dynamic) => {
+    dynamic = dynamic || o.userData?.dynamic === true
+    if (drawable(o)) {
+      meshes.push(o)
+      if (dynamic) dynamicMeshes.add(o)
+    }
+    for (const child of o.children ?? []) walk(child, dynamic)
+  }
+  walk(scene, false)
   const free = o => {
     const g = o.geometry
-    if (o.isInstancedMesh || o.isSkinnedMesh || o.userData.dynamic || keep(o) ||
+    if (o.isInstancedMesh || o.isSkinnedMesh || dynamicMeshes.has(o) || keep(o) ||
         g.isInstancedBufferGeometry || Object.keys(g.morphAttributes).length) return false
     return !buffers(g).some(a => !(a === g.index && isKept(a)) && (!a.array || a.usage !== T.StaticDrawUsage || a.version ||
       a.isInterleavedBufferAttribute || a.isInstancedBufferAttribute || Object.hasOwn(a,'onUploadCallback') || isKept(a)))

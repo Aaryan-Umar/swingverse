@@ -43,6 +43,8 @@ const marks = {
   pulse: '<path class="line" d="M8.2 3.4 16 3.2l-.3 17.6-7.4-.2ZM3.6 8.2l-.3 7.6M20.6 8l-.2 7.8"/>',
   still: '<path class="line" d="M8.2 3.4 16 3.2l-.3 17.6-7.4-.2ZM3 2.8l18 18.4"/>',
   code: '<path class="line" d="m8 5-6 7 6 7m8-14 6 7-6 7M14 3l-4 18"/>',
+  // A mask lens: the expressive-lenses switch.
+  lens: '<path d="M12 3C6 3 2.4 7.6 1.6 12 3.4 17 7.2 20.6 12 20.6S20.6 17 22.4 12C21.6 7.6 18 3 12 3Zm0 14.2a5.4 5.4 0 1 1 0-10.8 5.4 5.4 0 0 1 0 10.8Z"/><circle cx="12" cy="12" r="2.4"/>',
   attack: '<path d="M13.5 2.5 4 13.5h6L8.5 21.5 19 9.5h-6.5z"/>',
   // Combat touch buttons: a roll, a web, a thrown crate, a web burst
   // and a trip line between two anchors.
@@ -50,7 +52,18 @@ const marks = {
   webShot: '<path class="line" d="M12 12 3 3m9 9 9-9m-9 9-9 9m9-9 9 9M12 5.5 18.5 12 12 18.5 5.5 12Z"/><circle cx="12" cy="12" r="2.2"/>',
   throwProp: '<path d="M4 10.5 12 4l8 6.5v9L12 21l-8-1.5z"/><path class="line" d="M4 10.5h16M12 4v6.5"/>',
   gadget: '<circle cx="12" cy="12" r="3.4"/><path class="line" d="M12 2v4.5M12 17.5V22M2 12h4.5M17.5 12H22M5 5l3.2 3.2M15.8 15.8 19 19M19 5l-3.2 3.2M8.2 15.8 5 19"/>',
-  tripWeb: '<path class="line" d="M3 18 21 8"/><circle cx="3.5" cy="18" r="2.4"/><circle cx="20.5" cy="8" r="2.4"/><path d="M10 16.5 13.5 9l2 1-3.5 7.5z"/>'
+  tripWeb: '<path class="line" d="M3 18 21 8"/><circle cx="3.5" cy="18" r="2.4"/><circle cx="20.5" cy="8" r="2.4"/><path d="M10 16.5 13.5 9l2 1-3.5 7.5z"/>',
+  // Touch flips: a tucked body (the dot) going round forwards, and
+  // the same backwards. The labels under them say which is which.
+  flipFront: '<path class="line" d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M21.5 2.5 18 7l5.5.6z"/><circle cx="12" cy="12" r="2.1"/>',
+  flipBack: '<path class="line" d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M2.5 2.5 6 7l-5.5.6z"/><circle cx="12" cy="12" r="2.1"/>',
+  // Touch crouch and walk: a figure dropped low over the ground, and
+  // one mid-stride. The labels under them say which is which.
+  crouch: '<circle cx="16.5" cy="5.5" r="2.3"/><path class="line" d="M14.5 8Q9 9 7.5 13.5L13 15.5 13 20M10 11l5 5 1.5 3.5M3 21.5h18"/>',
+  walk: '<circle cx="13.5" cy="4" r="2.2"/><path class="line" d="M13 7 11 12l-3.5 6M11 12l3.5 2.5 1 5.5M12 9.5 8 12M12.5 9.5l3.5 2.5M3 21.5h18"/>',
+  // Touch emote and dance: a face, and a note of music.
+  emote: '<circle class="line" cx="12" cy="12" r="8.5"/><circle cx="9" cy="10" r="1.3"/><circle cx="15" cy="10" r="1.3"/><path class="line" d="M8.5 14.5q3.5 3 7 0"/>',
+  dance: '<path d="M9 18.5V6l10-2v11.5h-2.2V6.4L11.2 7.8v10.7z"/><circle cx="6.8" cy="18.5" r="2.7"/><circle cx="16.8" cy="15.5" r="2.7"/>'
 }
 
 export const icon = name => '<svg aria-hidden="true" viewBox="0 0 24 24">'+marks[name]+'</svg>'

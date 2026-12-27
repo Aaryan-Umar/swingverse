@@ -1,12 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import * as T from 'three'
 import {
-  createHelicopter, helicopterAt, helicopterLocal, rotorHit,
+  createHelicopter, helicopterAt, helicopterLocal, rotorHit, rotorWashForce,
   mainRotorHit, tailRotorHit, bodyHit, helicopterImpact,
-  helicopterAudioMix, pickSwingAnchor,
+  helicopterAudioMix, soundSwitchOff, pickSwingAnchor,
   HELI_BOXES, HELI_FLEET, HELI_ANCHORS, HELI_PADS, HELI_ABSENT,
   HELI_SCALE_XZ, HELI_SCALE_Y, resolveHeliPads,
+  HELI_PAD_RADIUS, HELI_PAD_CLEAR_RADIUS,
   prepareBuildingAvoidance,
   ROTOR_RADIUS, ROTOR_Y, ROTOR_LOCAL_RADIUS, ROTOR_Y_LOCAL, SKID_Y, ANCHOR_RANGE, MAST_Z_LOCAL,
   TAIL_ROTOR_LOCAL, cruiseAltitude, helicopterWorld, rotorSweepHit,
@@ -170,8 +172,12 @@ test('impact damage scales with relative speed; rotors kill', () => {
   assert.ok(slow.damage >= 8 && fast.damage > slow.damage)
   assert.ok(fast.damage <= 60 && !fast.lethal)
   const disc = at(s,3,ROTOR_Y_LOCAL-.75,MAST_Z_LOCAL)
+  // source: the ship's position, for the directional damage arc.
   assert.deepEqual(helicopterImpact(disc,s),
-    {kind:'rotor',damage:100,lethal:true,heliId:'news'})
+    {kind:'rotor',damage:100,lethal:true,heliId:'news',
+     source:{x:s.position.x,z:s.position.z}})
+  assert.deepEqual(slow.source,{x:s.position.x,z:s.position.z},
+    'body impacts carry the source too')
   assert.equal(helicopterImpact(at(s,9,-4,0),s),null)
 })
 
@@ -397,6 +403,29 @@ test('spatial audio mix: distance, absorption, doppler, wash', () => {
   assert.ok(washed.gain > helicopterAudioMix({distance:120}).gain)
   assert.equal(helicopterAudioMix({distance:50,present:false}).gain,0)
   assert.equal(helicopterAudioMix({distance:900}).gain,0)
+  // Sound off silences the rotor however near, washed or fast: the
+  // rigs used to check the switch only when created, so turning
+  // Sound off mid-game left a created rig sounding.
+  assert.equal(helicopterAudioMix({distance:20,wash:1,muted:true}).gain,0)
+  assert.ok(helicopterAudioMix({distance:20,wash:1}).gain>0)
+  // The switch as sound.js keeps it: either key off is off, any
+  // other value (or unreadable storage, where sound.js defaults
+  // on) is on.
+  const read = entries => key => entries[key] ?? null
+  assert.equal(soundSwitchOff(read({})),false)
+  assert.equal(soundSwitchOff(read({'swing-sound':'off'})),true)
+  assert.equal(soundSwitchOff(read({'swing-music':'off'})),true)
+  assert.equal(soundSwitchOff(read({'swing-sound':'on'})),false)
+  assert.equal(soundSwitchOff(()=>{throw new Error('blocked')}),false)
+  // Both rigs re-read it on every update (and before creating a
+  // context), and the single rig's blade chop falls with its gain
+  // instead of swinging the gain param ±.012 at gain 0.
+  const src = readFileSync(new URL('../src/expansion/helicopter.js',import.meta.url),'utf8')
+  assert.equal(src.match(/muted:soundSwitchOff\(\)/g)?.length,1)
+  assert.equal(src.match(/const muted = soundSwitchOff\(\)/g)?.length,1)
+  assert.equal(src.match(/if \(soundSwitchOff\(\)\) return/g)?.length,2)
+  assert.match(src,/lfoGain\.gain\.setTargetAtTime\(Math\.min\(\.012,mix\.gain\)/)
+  assert.doesNotMatch(src,/getItem\('swing-sound'\)/)
   const idle = helicopterAudioMix({distance:80,rotorFactor:.6})
   assert.ok(idle.bladeRate < near.bladeRate)
 })
@@ -698,4 +727,111 @@ test('stopped rotor and parked ship are not lethal', () => {
   assert.ok(spooled.landed && spooled.rotorFactor > .38)
   const disc2 = at(spooled,3,ROTOR_Y_LOCAL-.75,MAST_Z_LOCAL)
   assert.equal(rotorHit(disc2,spooled),true)
+})
+
+test('pad placement rejects roofs with objects in the clear cylinder', async () => {
+  // One clear roof at each pad's desired offset, except news: its
+  // best roof carries rooftop plant inside the pad footprint (a
+  // bulkhead 10 m off centre, only 5 m over the roof — under the
+  // old approach-cone threshold, so it used to poke through the
+  // deck and the landing ship). A clear roof sits 60 m east.
+  const roof = (x,z) => ({x,z,y:65,h:170,w:50,d:50,yaw:0,tag:'building'})
+  const buildings = [
+    roof(-480,120), roof(-420,120), // news: obstructed, then clear
+    roof(560,-140), roof(-365,-265), roof(385,305),
+    {x:-470,z:120,y:152.5,h:5,w:6,d:6,yaw:0,tag:'prop'}, // top 155
+  ]
+  const pads = resolveHeliPads([0,0],272,buildings)
+  assert.equal(pads.news.x,-420,'news pad moved to the clear roof')
+  assert.ok(pads.news.roof)
+  // No pad has anything above deck level inside its clear cylinder.
+  for (const pad of Object.values(pads)) {
+    for (const b of buildings) {
+      const top = b.y+b.h/2
+      if (top <= pad.surfaceY) continue
+      const d = Math.hypot(Math.max(Math.abs(pad.x-b.x)-b.w/2,0),
+        Math.max(Math.abs(pad.z-b.z)-b.d/2,0))
+      assert.ok(d >= HELI_PAD_CLEAR_RADIUS,
+        `${pad.id} clear of obstruction at ${d} m`)
+    }
+  }
+  // Pylon fallback also clears beside-centre objects: with only an
+  // obstructed tower at the news offset, the deck sits above it.
+  const fallback = resolveHeliPads([0,0],272,[
+    roof(-480,120),
+    {x:-466,z:120,y:152.5,h:5,w:6,d:6,yaw:0,tag:'prop'},
+  ])
+  assert.ok(fallback.news.surfaceY >= 156.1,
+    `fallback deck ${fallback.news.surfaceY} above the plant`)
+})
+
+test('landed pose: deck collider is the disc, hook/rings clear the deck', async () => {
+  const heli = await createHelicopter(ctx())
+  await heli.ready
+  // Police ship is spooling up landed on its pad at t=0.
+  heli.update(0)
+  const police = heli.fleet[1]
+  assert.ok(police.state.landed)
+  // Skids rest exactly on the deck surface.
+  assert.ok(Math.abs(police.state.position.y+
+    SKID_Y*police.state.scale-police.state.pad.surfaceY) < .01)
+  // Anchor rings are hidden and the belly hook retracted on the
+  // pad, and a parked ship offers no swing anchor.
+  assert.ok(police.anchorMarkers.every(r => !r.visible))
+  assert.ok(police.bellyHook.position.y > .15,
+    `hook retracted ${police.bellyHook.position.y}`)
+  const below = police.anchor.clone(); below.y -= 60
+  assert.equal(police.swingAnchor(below,new T.Vector3(0,1,0)),null)
+  // Deck colliders match the visible disc, rim included.
+  const decks = heli.shapes(0).filter(sh => sh.tag === 'helipad')
+  assert.equal(decks.length,4)
+  for (const deck of decks) {
+    assert.equal(deck.r,HELI_PAD_RADIUS)
+    assert.equal(deck.w,HELI_PAD_RADIUS*2)
+    assert.ok(Math.abs(deck.y+deck.h/2-
+      heli.pads[deck.heliId === 'ems' && deck.x === heli.pads['ems-b'].x
+        ? 'ems-b' : deck.heliId].surfaceY) < .01)
+  }
+})
+
+test('rotor wash pushes down in the core and out at the disc edge, capped', () => {
+  const heli = {present:true,rotorFactor:1,scale:1,id:'news',
+    position:new T.Vector3(0,100,0)}
+  // Dead centre, 10 m below: strong downwash, no outward direction.
+  const core = rotorWashForce({x:0,y:90,z:0},heli)
+  assert.ok(core.y < -9 && core.y >= -13,`core down ${core.y}`)
+  assert.equal(core.x,0); assert.equal(core.z,0)
+  // At the disc edge the outwash ring peaks, pointing away.
+  const edge = rotorWashForce({x:ROTOR_RADIUS,y:90,z:0},heli)
+  assert.ok(edge.x > 5 && edge.x <= 9,`edge out ${edge.x}`)
+  assert.ok(edge.y < 0 && edge.y > core.y)
+  // Fades with depth and distance; gone at the bounds.
+  const deep = rotorWashForce({x:0,y:55,z:0},heli)
+  assert.ok(deep.y < 0 && deep.y > core.y)
+  assert.equal(rotorWashForce({x:0,y:39,z:0},heli),null)
+  assert.equal(rotorWashForce({x:ROTOR_RADIUS*2,y:90,z:0},heli),null)
+  // Riding height (skids ~2.6 m below centre) and above: no push,
+  // so a rider is never shoved off. Idling/absent ships: none.
+  assert.equal(rotorWashForce({x:1.6,y:97.4,z:0},heli),null)
+  assert.equal(rotorWashForce({x:0,y:104,z:0},heli),null)
+  assert.equal(rotorWashForce({x:0,y:90,z:0},
+    {...heli,rotorFactor:.3}),null)
+  assert.equal(rotorWashForce({x:0,y:90,z:0},
+    {...heli,present:false}),null)
+  // Spooling up scales with rotorFactor^2; caps hold everywhere.
+  const spool = rotorWashForce({x:0,y:90,z:0},{...heli,rotorFactor:.5})
+  assert.ok(Math.abs(spool.y-core.y*.25) < .01)
+  for (let x = -24;x <= 24;x += 3) for (let y = 45;y < 100;y += 5) {
+    const f = rotorWashForce({x,y,z:x/2},heli)
+    if (!f) continue
+    assert.ok(f.y >= -13 && Math.hypot(f.x,f.z) <= 9,
+      `cap at ${x},${y}: ${f.x},${f.y},${f.z}`)
+  }
+  // Fleet state: strongest ship wins, never a sum past the caps.
+  const far = {...heli,id:'police',
+    position:new T.Vector3(0,140,0)}
+  const fleet = {...far,fleet:[far,heli]}
+  const f = rotorWashForce({x:0,y:90,z:0},fleet)
+  assert.equal(f.heliId,'news')
+  assert.ok(f.y >= -13)
 })
