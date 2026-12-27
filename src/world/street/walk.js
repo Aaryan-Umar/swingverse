@@ -690,6 +690,9 @@ const garden ={metal:0x28686a,trim:0xe5b460,pot:0xc96f51,frame:0x537074,poster:2
 const press  ={metal:0x4d3f59,trim:0xd6a773,pot:0xa55340,frame:0x7b3c4e,poster:7}
 const mint   ={metal:0x434652,trim:0xe2ae5a,pot:0xc8b99b,frame:0x4c6e8a,poster:9}
 const college={metal:0x355c52,trim:0xecb85c,pot:0x518179,frame:0xca6539,poster:8}
+// The core blocks predate the district palettes (district() gives them
+// none); their benches keep a plain green and brass of their own.
+const coreBench={metal:0x4a5d4f,trim:0xd8b36a}
 
 function district({outer,borough,k,j}) {
   if(!outer)return null
@@ -1247,6 +1250,32 @@ function farther(edge, random,area) {
   return spaces
 }
 
+// A bench on an ordinary pavement, as Manhattan's dresser now places
+// them (island/dress/furniture.js: a .25-.45 chance a block side).
+// Sunset's were only a district object in farther(), so the core round
+// the spawn had none at all and the city carried 152 over 129 km of
+// pavement (1.2/km, .065 a face) against Manhattan's 4,206 (5.3/km).
+// One more a face at most, commoner in the core, never where a shelter,
+// a cafe terrace or a station stair already seats people, and clear of
+// the lamps, trees and props standing by the kerb. Its own stream, so
+// nothing already placed moves. occupied: [u, halfWidth] of the face's
+// layout. Returns the bench's place and the stream that drew it, which
+// the model builder goes on drawing from, or null.
+export function streetBench(edge,occupied=[]) {
+  if(edge.shelter || edge.cafe || edge.station) return null
+  const random=rng((Math.imul(edge.k,374761393)^Math.imul(edge.j,668265263)^
+    Math.imul(edge.face.charCodeAt(0),2246822519)^0x5eedbeef)|0)
+  if(random()>=(edge.outer ? .22 : .4)) return null
+  const blocked=[...edge.lamps,...edge.trees].map(x=>[x,2.36])
+  for(const [u,half] of occupied) blocked.push([u,half+1.35])
+  for(let tries=0;tries<6;tries++){
+    const u=(random()*2-1)*20
+    if(blocked.some(([x,clear])=>Math.abs(u-x)<clear)) continue
+    return {u,v:3.05,angle:(random()-.5)*.1,variant:random()<.33,random}
+  }
+  return null
+}
+
 // Resolve bike and bin paint during placement, so the rest of each
 // block keeps the same sequence of seeded decisions.
 function enamel(draw,random,area) {
@@ -1352,6 +1381,25 @@ function furnish(ctx,edge,catalog,sector,extraCarts) {
     const wide=draw===vendor || draw===collection || draw===bike || draw===bench
     const w=width ?? (wide ? 1.984 : draw===wire||draw===bouquets ? 1.354 : .863)
     contact(u,v,w,draw===vendor?1.217:.817)
+  }
+  // The pavement bench (streetBench), unless the layout already seats
+  // the face. Same model, colliders and contact as a layout bench, so
+  // it can be landed and stood on and walkers keep clear of its
+  // footprint; no new sit spot, so the seated crowd and its budget
+  // stay as they were.
+  if(!layout.some(([,draw])=>draw===bench)){
+    const occupied=layout.map(([u,draw])=>[u,
+      draw===vendor||draw===collection||draw===bike||draw===handTruck||
+      draw===wire||draw===bouquets ? 1 : draw===papers ? .7 : .45])
+    const seat=streetBench(edge,occupied)
+    if(seat){
+      const benchArea=area ?? coreBench
+      place(bench,benchArea.metal*2+Number(seat.variant),seat.u,seat.v,seat.angle,
+        seat.random,benchArea,seat.variant)
+      box(seat.u,seat.v,2.082,.49,.573)
+      box(seat.u,seat.v+.267,2.07,.455,.125,.48)
+      contact(seat.u,seat.v,1.984,.817)
+    }
   }
 }
 

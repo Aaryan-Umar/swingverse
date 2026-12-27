@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {pool,keyOf,hiring,regrowth} from '../src/island/pool.js'
 import {earlyMode,androidPhone,arms} from '../src/island/perf/early.js'
+import {gate} from '../src/gate.js'
 
 // Workers the test answers by hand: each keeps the messages it was sent.
 function crew() {
@@ -246,4 +247,82 @@ test('workers kept because they had work are let go at the first step that finds
   assert.deepEqual([heard,sizes],[['grow','grow'],[1,0]],'before one is started')
   assert.equal(each(11000,tell),true)
   assert.deepEqual([heard,sizes],[['grow','grow','grow'],[1,0,1]])
+})
+
+test('surplus workers idle are let go but one, which stays warm, and start again as work queues past it',async () => {
+  const {made,make,answer} = crew()
+  const shop = pool(3,3,make)
+  assert.equal(shop.retire(1),true)
+  assert.equal(shop.size,1,'one kept')
+  assert.deepEqual(made.map(w => w.ended),[false,true,true],'worker 0, the far jobs are pinned to it, stays')
+  // The first job goes to the warm worker at once; no worker is started for it.
+  const first = shop.run({kind:'tile',n:1})
+  assert.equal(made.length,3,'none started for the first job')
+  assert.equal(made[0].sent.at(-1).n,1)
+  // Work past the one kept starts fresh workers, one a job, up to the crew.
+  const second = shop.run({kind:'tile',n:2})
+  assert.equal(made.length,4,'one started for the second job')
+  assert.equal(made[3].sent.at(-1).n,2,'and handed it at once')
+  const third = shop.run({kind:'tile',n:3})
+  assert.equal(made.length,5)
+  assert.equal(shop.size,3,'the whole crew again')
+  const fourth = shop.run({kind:'tile',n:4})
+  assert.equal(made.length,5,'never past the crew: the fourth waits')
+  assert.equal(shop.pending(),4)
+  answer(made[0],{parcel:'a'})
+  assert.equal(made[0].sent.at(-1).n,4,'the waiting job takes the worker that frees')
+  answer(made[0],{parcel:'d'}); answer(made[3],{parcel:'b'}); answer(made[4],{parcel:'c'})
+  assert.deepEqual((await Promise.all([first,second,third,fourth])).map(d => d.parcel),['a','b','c','d'])
+  // Idle again, the surplus go again.
+  assert.equal(shop.retire(1),true)
+  assert.equal(shop.size,1)
+  assert.deepEqual(made.map(w => w.ended),[false,true,true,true,true])
+})
+
+test('a job pinned to the kept worker, or held by its gate, starts no fresh worker',async () => {
+  const {made,make,answer} = crew()
+  const shop = pool(3,3,make)
+  shop.retire(1)
+  const far = shop.run({kind:'far',n:1},{pin:0})
+  const far2 = shop.run({kind:'far',n:2},{pin:0})
+  assert.equal(made.length,3,'pinned work waits for its own worker, however long the queue')
+  assert.equal(shop.size,1)
+  answer(made[0],{done:true})
+  assert.equal(made[0].sent.at(-1).n,2)
+  answer(made[0],{done:true})
+  await Promise.all([far,far2])
+  // A gated kind none has come of yet is built one at a time (pool.js,
+  // blind): the second waits on the gate, not on a worker, so none starts.
+  const room = gate(100)
+  const gated = shop.run({kind:'tile',n:3},{gate:room})
+  const waiting = shop.run({kind:'tile',n:4},{gate:room})
+  assert.equal(made.length,3,'gate-held work starts no worker')
+  answer(made[0],{bytes:10})
+  assert.equal(made[0].sent.at(-1).n,4,'room in the gate: the kept worker takes it')
+  answer(made[0],{bytes:10})
+  await Promise.all([gated,waiting])
+})
+
+test('letting every worker go does not arm respawn, and surplus are not let go with work in hand',async () => {
+  const {made,make,answer} = crew()
+  // A phone's pool, let go after loading: its queue must not undo the
+  // staggered regrowth by starting workers on its own.
+  const phone = pool(2,1,make)
+  assert.equal(phone.retire(),true)
+  const queued = phone.run({kind:'tile',n:1})
+  assert.equal(phone.size,0,'jobs wait for grow(), as before')
+  assert.equal(made.length,1)
+  phone.grow(true)
+  assert.equal(made[1].sent.at(-1).n,1)
+  answer(made[1],{parcel:'a'})
+  await queued
+  // Busy or queued: retire(keep) lets nobody go.
+  const busy = pool(3,3,make)
+  const job = busy.run({kind:'tile',n:2})
+  assert.equal(busy.retire(1),false,'at work')
+  assert.equal(busy.size,3)
+  answer(made.at(-3),{parcel:'b'})
+  await job
+  assert.equal(busy.retire(1),true,'idle: the surplus go')
+  assert.equal(busy.size,1)
 })

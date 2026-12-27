@@ -12,7 +12,7 @@ import {looks,lookOf} from '../src/game/look.js'
 
 // The panel imports its own style sheet, which Node does not read.
 register('data:text/javascript,export async function load(u,c,n){return u.endsWith(".css")?{format:"module",source:"",shortCircuit:true}:n(u,c)}')
-const {markup,webMarkup,personMarkup,step,COLUMNS,TABS,tabStep,coloursOf,torso,kindOf,orderedOutfits,hoodState,previewHologram}=await import('../src/game/input/outfits.js')
+const {markup,webMarkup,personMarkup,step,COLUMNS,TABS,tabStep,coloursOf,torso,kindOf,orderedOutfits,hoodState,previewHologram,characterGate}=await import('../src/game/input/outfits.js')
 
 const INK=1,METAL=2,JACKET=9,HOOD=10,FACE=6
 const unit=hex=>[(hex>>16)/255,(hex>>8&255)/255,(hex&255)/255]
@@ -21,7 +21,7 @@ test('every outfit defines every garment, under a unique id and a name',()=>{
   assert.ok(outfits.length>=13,'the jackets, Miles and six suits')
   assert.equal(new Set(outfits.map(o=>o.id)).size,outfits.length)
   for(const o of outfits){
-    assert.match(o.name,/^([A-Z][a-z]+|FFH)( [A-Z][a-z]*)?( [A-Z][a-z]+)*( V2)?$|^Ghost-Spider$/)
+    assert.match(o.name,/^([A-Z][a-z]+|FFH)( [A-Z][a-z]*)?( [A-Z][a-z]+)*( V[23])?$|^Ghost-Spider$/)
     for(const slot of slots)assert.ok(Number.isInteger(o[slot])&&o[slot]>=0&&o[slot]<=0xffffff,o.id+' '+slot)
     assert.ok(o.unlock===undefined||o.unlock in asks)
     assert.equal(outfit(o.id),o)
@@ -132,7 +132,7 @@ test('one finish opens its set at once, once; a sub-1:30 best the gold one',()=>
   assert.deepEqual(c.finish(8999),[goldSet])
   assert.deepEqual(c.finish(8000),[])
   assert.deepEqual(c.choose(goldSet.id),{set:goldSet})
-  assert.deepEqual(JSON.parse(store.data[closetKey]),{outfit:goldSet.id,won:['finish','gold']})
+  assert.deepEqual(JSON.parse(store.data[closetKey]),{outfit:goldSet.id,won:['finish','gold'],seen:['finish','gold']})
   // Both at once on a first finish that fast.
   assert.deepEqual(closet({store:storage()}).finish(8999),[finishSet,goldSet])
 })
@@ -158,14 +158,14 @@ test('storage: a round trip, garbage, blocked, and a stored set that is locked o
   assert.equal(closet({store}).worn,free)
   for(const text of ['{','null','42','"tide"','[]','{"outfit":7,"won":"gold"}','{"outfit":"nothing","won":["gold","x","gold"]}'])
     assert.ok(closet({store:storage({[closetKey]:text})}).worn,text)
-  assert.deepEqual(parse('{"outfit":"nothing","won":["gold","x","gold"]}'),{outfit:null,rope:null,won:['gold'],person:null})
-  assert.deepEqual(parse('{'),{outfit:null,rope:null,won:[],person:null})
-  assert.deepEqual(parse('{"rope":"gold"}'),{outfit:null,rope:'gold',won:[],person:null})
-  assert.deepEqual(parse('{"rope":"plaid"}'),{outfit:null,rope:null,won:[],person:null})
+  assert.deepEqual(parse('{"outfit":"nothing","won":["gold","x","gold"]}'),{outfit:null,rope:null,won:['gold'],seen:[],person:null})
+  assert.deepEqual(parse('{'),{outfit:null,rope:null,won:[],seen:[],person:null})
+  assert.deepEqual(parse('{"rope":"gold"}'),{outfit:null,rope:'gold',won:[],seen:[],person:null})
+  assert.deepEqual(parse('{"rope":"plaid"}'),{outfit:null,rope:null,won:[],seen:[],person:null})
   // A rope color from before, kept as `web`: any but silver, the white rope then, was picked.
-  assert.deepEqual(parse('{"web":"gold"}'),{outfit:null,rope:'gold',won:[],person:null})
-  assert.deepEqual(parse('{"web":"silver"}'),{outfit:null,rope:null,won:[],person:null})
-  assert.deepEqual(parse('{"web":"gold","rope":"white"}'),{outfit:null,rope:'white',won:[],person:null})
+  assert.deepEqual(parse('{"web":"gold"}'),{outfit:null,rope:'gold',won:[],seen:[],person:null})
+  assert.deepEqual(parse('{"web":"silver"}'),{outfit:null,rope:null,won:[],seen:[],person:null})
+  assert.deepEqual(parse('{"web":"gold","rope":"white"}'),{outfit:null,rope:'white',won:[],seen:[],person:null})
   assert.equal(closet({store:storage({[closetKey]:'{"outfit":"nothing"}'})}).worn,start)
   // A locked set stored without its unlock falls back to the default.
   assert.equal(closet({store:storage({[closetKey]:JSON.stringify({outfit:goldSet.id})})}).worn,start)
@@ -222,6 +222,47 @@ test('the Outfit swatches: suits then jackets in one grid, each labelled, locks 
   assert.equal(step(9,1,COLUMNS),5)
   assert.equal(step(9,5,-COLUMNS),1)
   assert.equal(step(6,1,-COLUMNS),-1)
+})
+
+test('a newly unlocked set is marked new in the customizer until worn',()=>{
+  const store=storage()
+  let earned=new Set()
+  const c=closet({store,extraUnlocks:()=>earned})
+  const entry=()=>c.list.find(o=>o.set.id==='night-patrol')
+  // Locked is not new, and free sets never are.
+  assert.equal(entry().fresh,false)
+  assert.ok(c.list.filter(o=>!o.set.unlock).every(o=>!o.fresh))
+  assert.doesNotMatch(markup(c.list,c.worn.id),/class="new"/)
+  // Reaching level 4 opens it fresh: badge on the card, named so.
+  earned=new Set(['lvl4'])
+  assert.equal(entry().open,true)
+  assert.equal(entry().fresh,true)
+  const html=markup(c.list,c.worn.id)
+  assert.equal((html.match(/class="new"/g)||[]).length,1)
+  assert.match(html,/aria-label="Night Patrol, Jacket, newly unlocked"/)
+  assert.match(html,/data-outfit="night-patrol"[^]*?<span class="new" aria-hidden="true">NEW<\/span>/)
+  // Still new on a later visit (the toast is long gone); wearing it
+  // clears the marker for good, across reloads.
+  assert.equal(closet({store,extraUnlocks:()=>earned}).list
+    .find(o=>o.set.id==='night-patrol').fresh,true)
+  c.choose('night-patrol')
+  assert.equal(entry().fresh,false)
+  assert.doesNotMatch(markup(c.list,c.worn.id),/class="new"/)
+  assert.equal(closet({store,extraUnlocks:()=>earned}).list
+    .find(o=>o.set.id==='night-patrol').fresh,false)
+  assert.deepEqual(JSON.parse(store.data[closetKey]).seen,['lvl4'])
+  // A race unlock is fresh the same way; a record from before `seen`
+  // wearing its unlockable set is not nagged as new.
+  const race=closet({store:storage()})
+  race.finish(8999)
+  assert.deepEqual(race.list.filter(o=>o.fresh).map(o=>o.set.id).sort(),
+    [finishSet.id,goldSet.id].sort())
+  const old=closet({store:storage({[closetKey]:JSON.stringify(
+    {outfit:goldSet.id,won:['finish','gold']})})})
+  assert.equal(old.worn,goldSet)
+  assert.equal(old.list.find(o=>o.set.id===goldSet.id).fresh,false)
+  // Garbage in `seen` is dropped like garbage in `won`.
+  assert.deepEqual(parse('{"seen":["lvl4","x","lvl4"]}').seen,['lvl4'])
 })
 
 test('rope colors: white first, blue by default, each named, kept with the outfit',()=>{
@@ -303,7 +344,7 @@ test('people: Rook first, Spidermiles by default, each named and kept, default n
   c.cast('spidermiles')
   assert.equal(JSON.parse(store.data[closetKey]).person,undefined)
   assert.equal(closet({store:storage({[closetKey]:'{"person":"nobody"}'})}).person,miles)
-  assert.deepEqual(parse('{"person":"'+other.id+'"}'),{outfit:null,rope:null,won:[],person:other.id})
+  assert.deepEqual(parse('{"person":"'+other.id+'"}'),{outfit:null,rope:null,won:[],seen:[],person:other.id})
   const html=personMarkup(people,other.id)
   assert.equal((html.match(/data-person=/g)||[]).length,people.length)
   assert.equal((html.match(/aria-pressed="true"/g)||[]).length,1)
@@ -348,6 +389,62 @@ test('people: each wears their own outfit until the player picks one, then the p
   for(const p of people)assert.equal((old.cast(p.id),old.worn),free)
 })
 
+test('character gate: only the latest preview, equip or restore may swap the figure',()=>{
+  // Hover Kai (still loading), then Tam: Kai's late arrival is stale.
+  let gate=characterGate()
+  const kai=gate.begin('preview'),tam=gate.begin('preview')
+  assert.equal(gate.current(kai),false)
+  assert.equal(gate.current(tam),true)
+  // Hover Kai, then browse outfits or close: the preview never lands.
+  gate=characterGate()
+  const hovered=gate.begin('preview')
+  gate.cancel()
+  assert.equal(gate.current(hovered),false)
+  gate=characterGate()
+  const closed=gate.begin('preview'),restore=gate.begin('restore')
+  assert.equal(gate.current(closed),false)
+  assert.equal(gate.current(restore),true)
+  // Equip Kai, then close or browse outfits: the choice still lands.
+  for(const after of ['restore','cancel']){
+    gate=characterGate()
+    const cast=gate.begin('cast')
+    if(after==='restore')gate.begin('restore');else gate.cancel()
+    assert.equal(gate.current(cast),true,'equip lands after '+after)
+  }
+  // Equip Kai, then preview Tam: Tam owns the figure; closing restores
+  // to the equipped Kai, whose equip may then land, but a newer equip
+  // supersedes an older one however it ends.
+  gate=characterGate()
+  const castKai=gate.begin('cast'),previewTam=gate.begin('preview')
+  assert.equal(gate.current(castKai),false)
+  assert.equal(gate.current(previewTam),true)
+  gate.begin('restore')
+  assert.equal(gate.current(castKai),true)
+  assert.equal(gate.current(previewTam),false)
+  gate=characterGate()
+  const first=gate.begin('cast'),second=gate.begin('cast')
+  gate.begin('restore')
+  assert.equal(gate.current(first),false,'older equip never lands over a newer one')
+  assert.equal(gate.current(second),true)
+  // A restore superseded by reopening and previewing is stale.
+  gate=characterGate()
+  const staleRestore=gate.begin('restore')
+  gate.begin('preview')
+  assert.equal(gate.current(staleRestore),false)
+  // The wiring: main gates all three swaps and rolls a failed equip
+  // back only over itself, to the previously equipped person; the
+  // panel cancels a loading preview when browsing moves off characters.
+  const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8')
+  assert.match(main,/personGate\.begin\('preview'\)[\s\S]*?personGate\.current\(mine\)/)
+  assert.match(main,/personGate\.begin\('restore'\)[\s\S]*?personGate\.current\(mine\)/)
+  assert.match(main,/personGate\.begin\('cast'\)[\s\S]*?personGate\.current\(mine\)/)
+  assert.match(main,/wardrobe\.person===who\?wardrobe\.cast\(before\.id\)/)
+  assert.doesNotMatch(main,/wardrobe\.cast\(game\.playing\)/)
+  const panel=readFileSync(new URL('../src/game/input/outfits.js',import.meta.url),'utf8')
+  assert.ok((panel.match(/cancelPreviewPerson/g)||[]).length>=4,
+    'outfit, web and extra browsing all cancel a loading character preview')
+})
+
 test('the look a record carries names the people, outfits and ropes the game has',()=>{
   assert.deepEqual(looks.person,people.map(p=>p.id))
   assert.deepEqual(looks.outfit,outfits.map(o=>o.id))
@@ -358,7 +455,7 @@ test('the look a record carries names the people, outfits and ropes the game has
 
 const PRINT=11,DENIM=8,HAND=7
 const suits=outfits.filter(o=>['homecoming','upgraded','across','iron','classic','symbiote'].includes(o.id))
-const variants=outfits.filter(o=>o.id.startsWith('ffh')&&o.id!=='ffhv2')
+const variants=outfits.filter(o=>o.id.startsWith('ffh')&&o.id!=='ffhv2'&&o.id!=='ffhv3')
 // Dress synthetic vertices: [part,kind,colour,posMm] in, colours and kinds out.
 function dressed(set,verts,withPos=true){
   const source=Float32Array.from(verts.flatMap(([,kind,hex])=>[...unit(hex),kind]))
@@ -719,6 +816,33 @@ test('Dev mode hides FFH A-Q and the original suits; V2 is visible and worn migr
   assert.deepEqual(c.list.filter(o=>o.set.name.includes('Symbiote')).map(o=>o.set.id),
     ['symbiotev2'],'only Symbiote V2 visible without Dev Mode')
   assert.equal(c.choose('black-symbiote').locked,'Turn on Dev Mode')
+  assert.equal(outfit('homecomingv3').dev,true)
+  assert(!c.list.some(o=>o.set.id==='homecomingv3'),'Homecoming V3 proof hidden without Dev Mode')
+  assert.equal(c.choose('homecomingv3').locked,'Turn on Dev Mode')
+  assert.equal(v2Successor('homecomingv3').id,'homecomingv2')
+  assert.equal(outfit('ironv3').dev,true)
+  assert(!c.list.some(o=>o.set.id==='ironv3'),'Iron Spider V3 proof hidden without Dev Mode')
+  assert.equal(c.choose('ironv3').locked,'Turn on Dev Mode')
+  assert.equal(v2Successor('ironv3').id,'ironv2')
+  assert.equal(outfit('integrated').dev,true)
+  assert(!c.list.some(o=>o.set.id==='integrated'),'Integrated suit hidden without Dev Mode')
+  assert.equal(c.choose('integrated').locked,'Turn on Dev Mode')
+  assert.equal(v2Successor('integrated').id,'ironv2')
+  assert.equal(outfit('classicv3').dev,true)
+  assert(!c.list.some(o=>o.set.id==='classicv3'),'Classic V3 proof hidden without Dev Mode')
+  assert.equal(c.choose('classicv3').locked,'Turn on Dev Mode')
+  assert.equal(v2Successor('classicv3').id,'classicv2')
+  assert.equal(outfit('acrossv3').dev,true)
+  assert(!c.list.some(o=>o.set.id==='acrossv3'),'Across V3 proof hidden without Dev Mode')
+  assert.equal(c.choose('acrossv3').locked,'Turn on Dev Mode')
+  assert.equal(v2Successor('acrossv3').id,'acrossv2')
+  assert.equal(outfit('ffhv3').dev,true)
+  assert(!c.list.some(o=>o.set.id==='ffhv3'),'FFH V3 proof hidden without Dev Mode')
+  assert.equal(c.choose('ffhv3').locked,'Turn on Dev Mode')
+  assert.equal(outfit('symbiotev3').dev,true)
+  assert(!c.list.some(o=>o.set.id==='symbiotev3'),'Symbiote V3 proof hidden without Dev Mode')
+  assert.equal(c.choose('symbiotev3').locked,'Turn on Dev Mode')
+  assert.equal(v2Successor('symbiotev3').id,'symbiotev2')
   assert.equal(c.choose('symbiote').locked,'Turn on Dev Mode')
   assert.equal(v2Successor('black-symbiote').id,'symbiotev2')
   assert.equal(v2Successor('symbiote').id,'symbiotev2')
@@ -726,7 +850,7 @@ test('Dev mode hides FFH A-Q and the original suits; V2 is visible and worn migr
   assert.equal(c.choose('iron').locked,'Turn on Dev Mode','originals locked without Dev Mode')
   dev=true
   assert.deepEqual(c.list.filter(o=>o.set.dev).map(o=>o.set.id),
-    [...suits.map(o=>o.id),...variants.map(o=>o.id),'black-symbiote'])
+    [...suits.map(o=>o.id),...variants.map(o=>o.id),'ffhv3','homecomingv3','classicv3','acrossv3','ironv3','integrated','symbiotev3','black-symbiote'])
   assert.equal(c.choose('ffhq').set.id,'ffhq')
   assert.equal(c.choose('iron').set.id,'iron','originals wearable in Dev Mode')
   assert.equal(c.choose('black-symbiote').set.id,'black-symbiote','Black Symbiote wearable in Dev Mode')
@@ -825,6 +949,20 @@ test('customizer hologram holds only for an uncached suit load, then materialize
   current.resolve(true);await flush();clock.advance(0)
   assert.equal(holo.state,'materializing')
   clock.advance(420);assert.equal(holo.state,'idle')
+  // Equipping reveals a landed suit at once, skipping the rest of
+  // the minimum hold and the materialize; a suit still loading
+  // keeps its placeholder, so the reveal never shows the fallback.
+  const quick=deferred()
+  holo.start(quick,'Classic V2')
+  holo.reveal();assert.equal(holo.state,'loading','not landed yet')
+  clock.advance(100);quick.resolve(true);await flush()
+  assert.equal(holo.state,'loading','landed, minimum hold still running')
+  holo.reveal();assert.equal(holo.state,'idle','equip reveals the actual suit')
+  clock.advance(5000);assert.equal(holo.state,'idle','hold timers cleared')
+  const slow=deferred()
+  holo.start(slow,'Classic V2');clock.advance(400);slow.resolve(true);await flush()
+  clock.advance(0);assert.equal(holo.state,'materializing')
+  holo.reveal();assert.equal(holo.state,'idle','equip cuts the materialize short')
   // Stopping (another tab, panel close) clears it for good.
   const stopped=deferred()
   holo.start(stopped,'Across V2');holo.stop()
@@ -855,11 +993,28 @@ test('hologram overlay is wired to the real suit load, accessibly',()=>{
   assert.match(css,/\.cz-holo-ring \{[^}]*border-radius:50%/,'pedestal rings')
   assert.match(css,/is-materializing[^}]*cz-holo-materialize \.42s/)
   assert.match(css,/@media \(prefers-reduced-motion:reduce\)/)
+  assert.match(panel,/if \(!locked\) hologram\.reveal\(\)/,
+    'equipping a landed suit reveals it at once')
   // The load state is the suit's own: preview returns wear()'s
   // {cached, ready}, cached only when textures and shell are decoded.
   const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8')
-  assert.match(main,/preview\(set\)\{previewSet=set;const load=game\.actor\.wear\(set\);refresh=true;return load\}/)
+  assert.match(main,/preview\(set\)\{previewSet=set;return wearAndRefresh\(set\)\}/)
+  // Hover and equip share the one wear path, and it redraws the
+  // paused frame when the load lands: without that, the preview
+  // stayed on the procedural fallback drawn at hover time (blurry
+  // and low) until a click happened to refresh it.
+  assert.match(main,/const wearAndRefresh=\(set,actor=game\.actor,equipped=false\)=>\{/)
+  assert.match(main,/load\?\.ready\?\.then\(\(\)=>\{refresh=true\}/,
+    'paused preview redraws with the actual suit when its load lands')
+  assert.match(main,/wearAndRefresh\(answer\.set,game\.actor,true\)/,
+    'equip wears through the same redraw-on-landing path as hover')
+  // Equipping (and restoring on close) pins the chosen suit's atlas
+  // so hover previews cannot evict it; preview itself never pins.
+  assert.match(main,/wearAndRefresh\(wardrobe\.worn,game\.actor,true\)/,
+    'restore wears the equipped suit as equipped')
   const player=readFileSync(new URL('../src/player/index.js',import.meta.url),'utf8')
+  assert.match(player,/if \(equipped\) pinFfh\(set\.suit\?\.baked \?\? null\)/,
+    'pin set even when equipping the suit just hovered')
   assert.match(player,/cached:textures\.cached && shell\.cached/)
   assert.match(player,/wearLoad && !wearLoad\.settled \? wearLoad/,
     're-hovering the loading suit keeps its pending load')
@@ -868,6 +1023,11 @@ test('hologram overlay is wired to the real suit load, accessibly',()=>{
     'cached textures re-apply at once')
   assert.match(ffh,/uniforms\.ffhReady\.value = 0/,
     'previous atlas not sampled while the new suit loads')
+  // No preview-only lower LOD: hover and equip load the same atlas
+  // at the same size, sampled with anisotropy 8 for the close
+  // customizer framing.
+  assert.match(ffh,/tex\.anisotropy = 8/)
+  assert.doesNotMatch(ffh,/anisotropy[ =:]+4\b/)
   const shell=readFileSync(new URL('../src/player/suit-shell.js',import.meta.url),'utf8')
   assert.match(shell,/export function suitShellReady/)
 })

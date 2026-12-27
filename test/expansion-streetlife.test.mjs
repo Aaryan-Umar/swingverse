@@ -4,6 +4,7 @@ import * as T from 'three'
 import {
   lifeCounts, createStreetLife, STREET_Y, SIDEWALK_Y, heightAboveStreet,
   lanePosition, classifyGroundShape, corridorVerdict, pedReaction,
+  combatReaction, dodgeDirection,
   gaitRate, personSpec, makePerson, HAIR_STYLES
 } from '../src/expansion/streetlife.js'
 import {
@@ -456,6 +457,26 @@ test('drivers yield to pedestrians crossing ahead', () => {
   assert.ok(Math.abs(pedObstacle(car,[{x:.4,z:22.3,vx:1.6,vz:0}])-20) < .01)
   // About to step into the lane within half a second: also yielded to.
   assert.ok(pedObstacle(car,[{x:-1.9,z:18,vx:1.65,vz:0}]) < 16)
+  // Stepping off the kerb 12 m ahead of a car at pace: yielded to
+  // now, while there is still room to stop short. The old
+  // half-second lookahead only braked once they reached the lane
+  // band and the car nosed into them (sim-measured gap -0.9 m).
+  assert.ok(Math.abs(pedObstacle({...car,speed:8},
+    [{x:-3.2,z:14.3,vx:1.65,vz:0}])-12) < .01)
+  // Walking away from the lane, clearing it before the car arrives,
+  // or only stepping in after it has passed: no phantom braking.
+  assert.equal(pedObstacle({...car,speed:8},
+    [{x:-3.2,z:14.3,vx:-1.65,vz:0}]),Infinity)
+  assert.equal(pedObstacle({...car,speed:8},
+    [{x:-2,z:24.3,vx:1.65,vz:0}]),Infinity)
+  assert.equal(pedObstacle({...car,speed:8},
+    [{x:-5.5,z:11.3,vx:1.65,vz:0}]),Infinity)
+  // A stopped car still holds for someone stepping in just ahead,
+  // but pulls away when the crosser is far up the road.
+  assert.ok(Math.abs(pedObstacle({...car,speed:0},
+    [{x:-3.2,z:5.3,vx:1.65,vz:0}])-3) < .01)
+  assert.equal(pedObstacle({...car,speed:0},
+    [{x:-2,z:27.3,vx:1.65,vz:0}]),Infinity)
   // On the pavement, behind, or far away: traffic flows.
   assert.equal(pedObstacle(car,[{x:4,z:18,vx:0,vz:0}]),Infinity)
   assert.equal(pedObstacle(car,[{x:0,z:-8,vx:0,vz:0}]),Infinity)
@@ -471,4 +492,153 @@ test('drivers yield to pedestrians crossing ahead', () => {
   }
   assert.equal(s.speed,0)
   assert.ok(minGap > 1.8 && gap < 4.4,`zebra stop gap ${gap}`)
+})
+
+test('low fast pass dodges; slow overhead still gets waved at', () => {
+  // Swinging through head height at pace: get out of the way.
+  assert.equal(pedReaction({dist:6,playerHeight:2,mode:'swing',
+    playerSpeed:14,personality:.9}),'dodge')
+  assert.equal(pedReaction({dist:6,playerHeight:3,mode:'air',
+    playerSpeed:9}),'dodge')
+  // Same height, slow: social reaction, no dodge.
+  assert.notEqual(pedReaction({dist:6,playerHeight:2,mode:'swing',
+    playerSpeed:3,personality:.9}),'dodge')
+  // Fast but well overhead: wave/photo as before.
+  assert.equal(pedReaction({dist:18,playerHeight:16,mode:'swing',
+    playerSpeed:20,personality:.9}),'wave')
+  // Sprinting on foot through a crowd sidesteps; jogging does not.
+  assert.equal(pedReaction({dist:4,playerHeight:1,mode:'ground',
+    playerSpeed:8}),'dodge')
+  assert.equal(pedReaction({dist:4,playerHeight:1,mode:'ground',
+    playerSpeed:3}),'look')
+  // Dodge steps across the line of travel, to the pedestrian's side,
+  // not straight away along it.
+  const side = dodgeDirection({dx:.4,dz:5,vx:0,vz:14})
+  assert.ok(Math.abs(side.x) > .8 && side.x > 0,
+    `sidestep ${JSON.stringify(side)}`)
+  const other = dodgeDirection({dx:-.4,dz:5,vx:0,vz:14})
+  assert.ok(other.x < -.8)
+  // Slow player (landing): straight away.
+  const away = dodgeDirection({dx:3,dz:4,vx:0,vz:0})
+  assert.ok(Math.abs(away.x-.6) < .01 && Math.abs(away.z-.8) < .01)
+})
+
+test('combat nearby: graded reaction, and people actually scatter', () => {
+  assert.equal(combatReaction({dist:5,personality:.95}),'flee')
+  assert.equal(combatReaction({dist:20,personality:.9}),'back')
+  assert.equal(combatReaction({dist:20,personality:.2}),'flee')
+  assert.equal(combatReaction({dist:40,personality:.2}),'walk')
+  // Shared ctx object, as in game: combat publishes combatDanger on it.
+  const ctx = {scene:{add(){}},low:true,combatDanger:null}
+  const life = createStreetLife(ctx,{motor:{geo:mockWorld()},
+    settings:{people:'full',traffic:'full'}})
+  const action = {mode:'ground',age:1,impact:0}
+  const player = {x:0,y:STREET_Y,z:0}
+  for (let i=0;i<300;i++) life.step(1/30,player,action)
+  const placed = life.people.filter(a => a.group.visible && a.lane)
+  assert.ok(placed.length >= 8)
+  const spot = {...placed[0].group.position}
+  ctx.combatDanger = {x:spot.x,z:spot.z}
+  const near = placed.filter(a =>
+    Math.hypot(a.group.position.x-spot.x,
+      a.group.position.z-spot.z) < 13)
+  assert.ok(near.length >= 1)
+  const before = near.map(a => Math.hypot(a.group.position.x-spot.x,
+    a.group.position.z-spot.z))
+  const watcher = {x:0,y:STREET_Y,z:spot.z}
+  for (let i=0;i<90;i++) life.step(1/30,watcher,action)
+  // Regression: flee used to set speed/yaw after movement was decided,
+  // so people ran on the spot. Distance from the fight must grow.
+  near.forEach((a,i) => {
+    const d = Math.hypot(a.group.position.x-spot.x,
+      a.group.position.z-spot.z)
+    assert.ok(d > before[i]+3,
+      `person ${i} barely moved: ${before[i].toFixed(1)} -> ${d.toFixed(1)}`)
+    // And nobody flees through the buildings flanking the pavement.
+    assert.ok(Math.abs(a.group.position.x) < 12,
+      `person fled into a building x=${a.group.position.x}`)
+    assert.equal(a.talk,null)
+    assert.equal(a.gather,0)
+  })
+})
+
+test('live low swing past the pavement makes people dodge', () => {
+  const life = mockLife(mockWorld())
+  const player = {x:0,y:STREET_Y,z:0}
+  for (let i=0;i<300;i++)
+    life.step(1/30,player,{mode:'ground',age:1,impact:0})
+  const placed = life.people.filter(a => a.group.visible && a.lane)
+  assert.ok(placed.length >= 8)
+  const target = placed[0].group.position
+  const swing = {x:target.x-6,y:STREET_Y+2,z:target.z}
+  // Settle velocity, then sweep past at ~13 m/s at head height.
+  for (let i=0;i<3;i++)
+    life.step(1/30,swing,{mode:'swing',age:1,impact:0})
+  let sawDodge = false
+  for (let i=0;i<20;i++) {
+    swing.x += .45
+    life.step(1/30,swing,{mode:'swing',age:1,impact:0})
+    if (life.people.some(a => a.dodge > 0)) sawDodge = true
+  }
+  assert.ok(sawDodge,'nobody dodged the low fast swing')
+})
+
+test('drivers brake early for a player dropping into the lane', () => {
+  // Falling fast toward the lane from 8 m: brake now, honk on arrival.
+  const dropping = nativeReaction({gap:22,across:0,speed:9,
+    playerHeight:8,playerVy:-14})
+  assert.ok(dropping.droppingIn && dropping.inLane && dropping.brake)
+  assert.equal(dropping.obstacleGap,22)
+  assert.equal(dropping.honk,false)
+  // Rising through the same height (swing pendulum): traffic flows.
+  const rising = nativeReaction({gap:22,across:0,speed:9,
+    playerHeight:8,playerVy:12})
+  assert.equal(rising.inLane,false)
+  assert.equal(rising.obstacleGap,Infinity)
+  // Falling, but still too high to reach the lane imminently, or
+  // beside the lane: no braking.
+  assert.equal(nativeReaction({gap:22,across:0,speed:9,
+    playerHeight:20,playerVy:-14}).inLane,false)
+  assert.equal(nativeReaction({gap:22,across:4,speed:9,
+    playerHeight:8,playerVy:-14}).inLane,false)
+  // Once low, the usual honk applies.
+  assert.ok(nativeReaction({gap:22,across:0,speed:9,
+    playerHeight:2,playerVy:-14}).honk)
+})
+
+// Crossing the road is an occasional choice, not a habit: at a 16%
+// roll per ~0.75 s lane check with no cooldown, a census of this
+// mock street had each person crossing every ~27 s and ~31% of all
+// pedestrian-time spent in the road. With the per-person cooldown
+// crossings still happen across the crowd, nobody re-crosses soon
+// after, and the in-road share drops under a fifth.
+test('pedestrians cross occasionally, not constantly', () => {
+  const life = mockLife(mockWorld())
+  // Overhead and far above reaction range: people just live.
+  const player = {x:0,y:STREET_Y+80,z:0}
+  const action = {mode:'air',age:1,impact:0}
+  const lastStart = new Map()
+  let starts = 0, personFrames = 0, crossFrames = 0, minInterval = Infinity
+  for (let i=0;i<150*30;i++) {
+    life.step(1/30,player,action)
+    for (const a of life.people) {
+      if (!a.group.visible) continue
+      personFrames++
+      if (a.cross) {
+        crossFrames++
+        if (!a.wasCrossing) {
+          starts++
+          if (lastStart.has(a))
+            minInterval = Math.min(minInterval,i/30-lastStart.get(a))
+          lastStart.set(a,i/30)
+        }
+      }
+      a.wasCrossing = !!a.cross
+    }
+  }
+  assert.ok(starts >= 3,`only ${starts} crossings in 150 s`)
+  assert.ok(minInterval >= 45,
+    `same person re-crossed after ${minInterval} s`)
+  assert.ok(crossFrames/personFrames < .18,
+    `in-road share ${(100*crossFrames/personFrames).toFixed(1)}%`)
 })

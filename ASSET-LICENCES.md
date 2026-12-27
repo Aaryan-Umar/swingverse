@@ -338,7 +338,13 @@ Subway tiles sgtb0fn, smooth concrete pjEfK0, asphalt tjmnbdmcw,
 red brick tgzpcj3bw, corrugated metal vlxldfs — downloaded free via
 Fab (Standard License) into browser_downloads/sess-2701039405,
 downscaled/compressed by scripts/subway-megascans.py and embedded in
-the lazy subway chunk. Raw zips not redistributed.
+the lazy subway chunk. Since 2026-12-26 also processed to 1024
+WebP+KTX2 under art/textures/megascans-*/ for landmark/interior PBR.
+Raw zips not redistributed.
+
+## Poly Haven HDRI (CC0)
+qwantani_dusk_2_puresky 4K equirect, tonemapped to
+art/sky-hdri.webp for the Real-style PC-grade sky blend.
 
 ## Polyfork New York City Kit props
 
@@ -533,3 +539,23 @@ manifest and per-file record in `art/textures/LICENSES.md`). The Black Symbiote 
 suits are procedural atlases in the same manner as the V2 suits
 above (reference-measured, no copied textures or models; same
 fan-work IP note).
+
+## 2026-12-25 format and systems update (no new assets)
+
+No new third-party assets were added by the 2026-12-25 rounds
+(reduced core combat set, first-person viewmodel, Dev Mode stats
+overlay, full controller support, seamless landmark walk-ins, Eyes
+Open loading). Those are original code on the rigs and assets
+already recorded above. What changed is shipped format, which
+supersedes the "base64-embedded" wording in the subway, train and
+interior sections above: GLB assets now ship as binary files under
+`src/expansion/glb-data/` (served from `glb/`), and shipped raster
+images — suit albedo/normal sets, referenced PBR sets, paintings
+and GLB-embedded images — are KTX2 UASTC (see `docs/ktx2.md`) with
+the WebP sources kept in-repo as runtime fallback. Licences,
+attributions and redistribution limits are exactly as recorded per
+asset above; encoding does not change them. The optional MediaFire
+asset bundle linked in `docs/cloning.md` contains generated `out/`
+pieces including the Renderpeople-derived character model: it is
+for personal rebuilding by people entitled to those downloads, not
+a redistribution licence for the model or any other asset in it.

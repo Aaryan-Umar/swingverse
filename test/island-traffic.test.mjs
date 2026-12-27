@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import {setFlagsFromString} from 'node:v8'
 import {runInNewContext} from 'node:vm'
 import {readPlan} from '../src/island/plan.js'
-import {traffic,circuits,fitted,roads,LANE} from '../src/island/traffic/routes.js'
+import {traffic,circuits,fitted,roads,LANE,QUEUE_WAVE,QUEUE_SPREAD,SHORTEST} from '../src/island/traffic/routes.js'
 import {crossed,kerbside} from '../src/island/traffic/routes.js'
 import {sides} from '../src/island/road/page.js'
 import {blocks,walkway} from '../src/island/traffic/people.js'
@@ -173,6 +173,168 @@ test('the island traffic moves every car smoothly, never jumping or vanishing', 
   assert.ok(worst < .3,String(worst))
 })
 
+test('an island queue sets off car by car, the leader on the fleet timing', () => {
+  const t = traffic(plan)
+  const waves = [], perCar = []
+  for (const p of t.paths) for (const {line} of p.groups) {
+    line.forEach((car,j) => {
+      // The fleet's lag on the spread offset, plus QUEUE_WAVE a car
+      // back: the leader (j = 0) keeps the timing the signal phases
+      // were spaced for, zone-packed queues included.
+      const fleet = .041*car.offset+.09*Math.sin(car.id*3.39)
+      assert.ok(Math.abs(car.lag-fleet-j*QUEUE_WAVE) < 1e-9,
+        'car '+car.id+' lag '+car.lag)
+    })
+    if (line.length > 1) {
+      const wave = line.at(-1).lag-line[0].lag
+      waves.push(wave); perCar.push(wave/(line.length-1))
+    }
+  }
+  const median = a => [...a].sort((x,y) => x-y)[Math.floor(a.length/2)]
+  assert.ok(waves.length > 10000,String(waves.length))
+  // Before the wave these medians were 0.40 s leader-to-tail and
+  // 0.28 s a car: the whole queue moved as one.
+  assert.ok(median(waves) > .98 && median(waves) < 1.14,String(median(waves)))
+  assert.ok(median(perCar) > .86 && median(perCar) < 1.02,String(median(perCar)))
+})
+
+test('island cars ease for tight bends, without drawing more of them in one place', () => {
+  const t = traffic(plan), n = t.cars.length
+  // Every circuit's slow zones are in order and well formed.
+  let zones = 0
+  for (const p of t.paths) {
+    assert.equal(p.slow.length%4,0)
+    for (let i = 0; i < p.slow.length; i += 4) {
+      zones++
+      const [s0,s1,r1,lost] = [p.slow[i],p.slow[i+1],p.slow[i+2],p.slow[i+3]]
+      assert.ok(s0 >= 0 && s0 < p.length && s1 > s0 && r1 > s1,'zone in order')
+      assert.ok(lost >= .12 && lost <= 2.61 && r1-s0 < 220,'zone bounded')
+      if (i) assert.ok(s0 > p.slow[i-4],'zones sorted')
+    }
+  }
+  assert.ok(zones > 2000,String(zones))
+  // Lateral acceleration over a signal cycle, from the velocity
+  // change between poses a quarter second apart. Before the slow
+  // zones the 99th percentile was 4.69 m/s^2, with 1.74% of moving
+  // samples over 3 and 1.28% over 4: junction bends taken at the
+  // full cruising pace.
+  const dt = .25, poses = [0,1,2].map(() => new Float32Array(4*n))
+  const lat = []
+  let moving = 0, over3 = 0, over4 = 0
+  for (let f = 0; f <= 120; f++) {
+    t.positions(poses[f%3],300+f*dt,null,null,null)
+    if (f < 2) continue
+    const a = poses[(f-2)%3], b = poses[(f-1)%3], c = poses[f%3]
+    for (let i = 0; i < n; i++) {
+      const vx = (b[4*i]-a[4*i])/dt, vz = (b[4*i+1]-a[4*i+1])/dt
+      const v = Math.hypot(vx,vz)
+      if (v < .5) continue
+      moving++
+      const lateral = Math.abs(((c[4*i]-b[4*i])/dt-vx)/dt*(-vz/v)+
+        ((c[4*i+1]-b[4*i+1])/dt-vz)/dt*(vx/v))
+      lat.push(lateral)
+      if (lateral > 3) over3++
+      if (lateral > 4) over4++
+    }
+  }
+  lat.sort((x,y) => x-y)
+  assert.ok(lat[Math.floor(.99*lat.length)] < 4.2,
+    'lat p99 '+lat[Math.floor(.99*lat.length)])
+  assert.ok(over3 < .0168*moving,over3+' of '+moving+' over 3')
+  assert.ok(over4 < .011*moving,over4+' of '+moving+' over 4')
+  // Overlapping outlines (each type's own footprint), sampled each
+  // second of the same cycle. Before the slow zones these averaged
+  // 42.5 pairs a sample, worst 108; the slowing alone took the
+  // average to 47.3, and the queue spacing that came with it
+  // brought it back to about 43 with the worst sample down.
+  const dims = {bus:[2.27,10.66],truck:[2.2,6.55],van:[2.12,5.5],
+    wagon:[1.88,4.6],taxi:[1.88,4.6],sedan:[1.88,4.6]}
+  const pose = new Float32Array(4*n)
+  let total = 0, worst = 0, samples = 0
+  for (let time = 300; time < 330; time += 1) {
+    samples++
+    t.positions(pose,time,null,null,null)
+    const cells = new Map()
+    for (let i = 0; i < n; i++) {
+      const k = Math.floor(pose[4*i]/12)+','+Math.floor(pose[4*i+1]/12)
+      if (!cells.has(k)) cells.set(k,[])
+      cells.get(k).push(i)
+    }
+    const radius = (i,ax,az) => {
+      const [w,l] = dims[t.cars[i].type] ?? dims.sedan
+      const dx = pose[4*i+2], dz = pose[4*i+3]
+      return Math.abs(dx*ax+dz*az)*l/2+Math.abs(-dz*ax+dx*az)*w/2
+    }
+    let pairs = 0
+    for (let i = 0; i < n; i++)
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++)
+        for (const j of cells.get((Math.floor(pose[4*i]/12)+a)+','+
+            (Math.floor(pose[4*i+1]/12)+b)) ?? []) {
+          if (j <= i) continue
+          const ex = pose[4*j]-pose[4*i], ez = pose[4*j+1]-pose[4*i+1]
+          if (ex*ex+ez*ez > 144) continue
+          let hit = true
+          for (const [ax,az] of [[pose[4*i+2],pose[4*i+3]],
+              [-pose[4*i+3],pose[4*i+2]],[pose[4*j+2],pose[4*j+3]],
+              [-pose[4*j+3],pose[4*j+2]]])
+            if (Math.abs(ex*ax+ez*az) >= radius(i,ax,az)+radius(j,ax,az)) {
+              hit = false; break
+            }
+          if (hit) pairs++
+        }
+    total += pairs
+    worst = Math.max(worst,pairs)
+  }
+  // Tightened after SHORTEST 38 -> 46, QUEUE_SPREAD 1.5 -> 2.0 and
+  // TURN_FMIN .8 -> .88 (routes.js): this window measured a mean of
+  // 43.4 pairs a sample, worst 89, before, and 36.4, worst 71, after;
+  // over 120 samples 38.6 -> 37.1, worst 89 -> 79.
+  assert.ok(total/samples < 39,'overlap mean '+(total/samples))
+  assert.ok(worst < 80,'overlap worst '+worst)
+})
+
+test('island cars indicate for the junction they are about to take', () => {
+  const t = traffic(plan), n = t.cars.length
+  // Every circuit carries its turns in order, each a left or a right.
+  let entries = 0
+  for (const p of t.paths) {
+    assert.ok(p.turns.length > 0,'a path with no turns')
+    for (let i = 0; i < p.turns.length; i += 2) {
+      entries++
+      assert.ok(p.turns[i] >= 0 && p.turns[i] < p.length,'turn on the circuit')
+      assert.ok(Math.abs(p.turns[i+1]) === 1,'turn is a side')
+      if (i) assert.ok(p.turns[i] > p.turns[i-2],'turns in order')
+    }
+  }
+  assert.ok(entries > 2000,String(entries))
+  // Sampled over a signal cycle: a car whose heading bends more than
+  // twenty degrees in the next two seconds is indicating at the
+  // sample about half the time (the blink's duty cycle), and almost
+  // always on the side it is turning to. Before the circuits carried
+  // their turns this was exactly none of them.
+  const pose = new Float32Array(4*n), ahead = new Float32Array(4*n)
+  const speed = new Float32Array(n), motion = new Float32Array(2*n)
+  let turning = 0, indicating = 0, wrongSide = 0
+  for (let f = 0; f < 20; f++) {
+    const time = 300+f*1.5
+    t.positions(pose,time,null,speed,motion)
+    t.positions(ahead,time+2,null,null,null)
+    for (let i = 0; i < n; i++) {
+      if (speed[i] < 2) continue
+      const dot = pose[4*i+2]*ahead[4*i+2]+pose[4*i+3]*ahead[4*i+3]
+      if (dot >= .94) continue
+      turning++
+      if (!motion[2*i+1]) continue
+      indicating++
+      const cross = pose[4*i+2]*ahead[4*i+3]-pose[4*i+3]*ahead[4*i+2]
+      if (Math.sign(motion[2*i+1]) !== (-Math.sign(cross) || 1)) wrongSide++
+    }
+  }
+  assert.ok(turning > 5000,String(turning))
+  assert.ok(indicating > .35*turning,indicating+' of '+turning+' indicating')
+  assert.ok(wrongSide < .08*indicating,wrongSide+' of '+indicating+' wrong side')
+})
+
 test('the island blocks walk round closed, with faces in order', () => {
   const map = blocks(plan)
   assert.ok(map.list.length > 2500)
@@ -245,4 +407,21 @@ test('every lane in use fits its roadway at a travel lane each, the narrowest st
   }
   assert.ok(narrowed > 0 && narrowed < 100,narrowed+' narrowed')
   for (const r of roads(plan)) assert.ok(r.n <= fitted(plan.streets[r.street])[0]+fitted(plan.streets[r.street])[1])
+})
+
+test('no stretch is shorter than a waiting queue, spread included', () => {
+  // The overlap fix in routes.js rests on this: a queue's tail
+  // (29.5 m of cars at most, plus QUEUE_SPREAD a car back for the
+  // three followers) must stand clear of the junction behind its
+  // bar, so every stretch between stops clears that length.
+  assert.ok(SHORTEST > 29.5+3*QUEUE_SPREAD,
+    SHORTEST+' vs tail '+(29.5+3*QUEUE_SPREAD))
+  const t = traffic(plan)
+  let stretches = 0
+  for (const p of t.paths) for (let i = 0; i+1 < p.stops.length; i++) {
+    stretches++
+    assert.ok(p.stops[i+1][0]-p.stops[i][0] >= SHORTEST-1e-6,
+      'stretch '+(p.stops[i+1][0]-p.stops[i][0]))
+  }
+  assert.ok(stretches > 10000,String(stretches))
 })

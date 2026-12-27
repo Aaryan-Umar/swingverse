@@ -158,6 +158,12 @@ body:has(.ink-controls dialog[open] .customizer)::after {
   position:absolute;top:6px;left:6px;width:19px;height:19px;padding:3px;
   color:#fff;background:#000a;border:1px solid var(--cz-line);
 }
+/* A set unlocked since it was last worn (closet `fresh`): gold badge
+   where the lock sits on a locked card, so it adds no layout shift. */
+.ink-controls .customizer .card .new {
+  position:absolute;top:6px;left:6px;padding:2px 6px;color:#231600;
+  background:#ffc24d;font:800 10px/1.2 Barlow,sans-serif;letter-spacing:.12em;
+}
 .ink-controls .customizer .card .lock path {fill:currentColor}
 .ink-controls .customizer .card .lock .line {fill:none;stroke:currentColor;stroke-width:2.6}
 /* Torso swatch: colour-blocked chest with the spider over it. */

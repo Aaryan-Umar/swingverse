@@ -14,7 +14,10 @@ import {fixture} from './fixtures.js'
 // (honey, persimmon, red maple and olive).
 const PLAZA = groups[0]
 
-export function dressLots(streets,footprints,y,rnd,out,shapes,{low = false,near = streets,lit = rnd} = {}) {
+export function dressLots(streets,footprints,y,rnd,out,shapes,{low = false,near = streets,lit = rnd,band = 0} = {}) {
+  // Bollards/planters/food carts are downtown plaza furniture;
+  // housing/campus grounds (band >= 2) get trees, benches and lamps.
+  const plaza = band <= 1
   const corner = onOtherStreet(near)
   for (const s of streets) {
     if (s.kind !== STREET || !s.lot) continue
@@ -24,13 +27,13 @@ export function dressLots(streets,footprints,y,rnd,out,shapes,{low = false,near 
       // Open ground: clear of buildings, the streets and the parks.
       const open = (x,z,r) => footprints.clear(x,z,r) && !inPlaza(x,z,1) && !corner(x,z,s) && !contains(x,z)
       // The plaza's edge: a run of bollards, or planters, along the kerb.
-      const edge = rnd() < .55 ? 'bollard' : 'planter'
+      const edge = !plaza ? 'none' : rnd() < .55 ? 'bollard' : 'planter'
       if (edge === 'bollard') walkSide(s,side,.5,6,() => low ? 3 : 1.8,(x,z,ux,uz) => {
         if (!open(x,z,.4)) return
         out.bollard.push(x,y,z,Math.atan2(ux,uz),1,1,1,0)
         shapes.push(x,y+.5,z,.26,1,.26,0,.13)
       })
-      else walkSide(s,side,1.3,7,() => 7.5+rnd()*2,(x,z,ux,uz) => {
+      else if (edge === 'planter') walkSide(s,side,1.3,7,() => 7.5+rnd()*2,(x,z,ux,uz) => {
         if (!open(x,z,2.2)) return
         out.planter.push(x,y,z,Math.atan2(ux,uz),1,1,1,rnd())
         shapes.push(x,y+.45,z,1.6,.9,4,Math.atan2(ux,uz),0)
@@ -74,7 +77,7 @@ export function dressLots(streets,footprints,y,rnd,out,shapes,{low = false,near 
         })
       }
       // A food cart by the kerb.
-      if (!low && rnd() < .4) {
+      if (plaza && !low && rnd() < .4) {
         let done = false
         walkSide(s,side,2.6,10,() => 12+rnd()*10,(x,z,ux,uz) => {
           if (done || !open(x,z,2)) return

@@ -339,7 +339,7 @@ export function courseButton({open, current = mapName} = {}) {
     if (text === titled) return
     titled = text
     label.textContent = text
-    toggle.setAttribute('aria-label','Course: '+text+'. Open the map and the courses')
+    toggle.setAttribute('aria-label','Course: '+text+'. Open the map, courses and switch city')
   }
   toggle.addEventListener('click',e=>{
     e.preventDefault()
@@ -353,6 +353,19 @@ export function courseButton({open, current = mapName} = {}) {
     root.classList.toggle('on',visible = on)
   }
   return {show, name, node:root, get city() { return here.name }, end() { root.remove() }}
+}
+
+// A city row's words on the Map page. Both rows used to read only the
+// city and "Default" under "Main courses", so nothing said the other
+// row is the city switcher (and reloads the game into that city), or
+// which city the player is in while a community course is raced and
+// neither row is checked. Pure so both directions stay testable.
+export function cityRowWords(city,current) {
+  return city.name === current
+    ? {by:'You are here · main course',
+       label:city.label+': you are here. Play its main course'}
+    : {by:'Switch city · reloads game',
+       label:'Switch to '+city.label+': reloads the game in that city, on its main course'}
 }
 
 // The Map page of the pause menu (overlay.js offer(…, 'map')): the big map,
@@ -377,10 +390,16 @@ export function mapPanel({courses, look, resume, current = mapName, choose = cho
     `<button type="button" class="build" data-act="make">${icon('brick')}<span>Course Builder</span></button></div>`+
     `<div class="courses" role="menu" aria-label="Courses"><h3>Main courses</h3>${cities.map(c=>
       `<button type="button" class="row" role="menuitemradio" data-city="${c.name}" aria-checked="false">`+
-      `<span class="rank">★</span><span class="what"><span class="name"></span><span class="by">Default</span></span>`+
+      `<span class="rank">★</span><span class="what"><span class="name"></span><span class="by"></span></span>`+
       `<span class="done"></span></button>`).join('')}<div class="community"><h3>Community courses</h3><p class="note">Loading…</p></div></div>`
   node.innerHTML = head('map-title','Map')+body
-  for (const c of cities) node.querySelector(`[data-city="${c.name}"] .name`).textContent = c.label
+  for (const c of cities) {
+    const row = node.querySelector(`[data-city="${c.name}"]`), words = cityRowWords(c,here.name)
+    row.querySelector('.name').textContent = c.label
+    row.querySelector('.by').textContent = words.by
+    row.setAttribute('aria-label',words.label)
+    row.title = words.label
+  }
   const list = node.querySelector('.courses'), community = node.querySelector('.community')
   let back = () => {}, close = () => {}, picker = null
 

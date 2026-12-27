@@ -164,3 +164,102 @@ test('the others in the city are small pale dots within the map\'s reach, under 
   delete globalThis.document
   delete globalThis.devicePixelRatio
 })
+
+test('the picked waypoint is a sun ring on the minimap, held on the rim when far',async ()=>{
+  const {PerspectiveCamera,Vector3}=await import('three')
+  const {minimap}=await import('../src/game/routes/minimap.js')
+  const {setMapPlaces,setWaypoint}=await import('../src/map-places.js')
+  const done=[]
+  const context=new Proxy({},{
+    get:(o,k)=>k==='arc' ? (x,y,r)=>done.push(['arc',Math.round(x*100)/100,Math.round(y*100)/100,r]) : k in o ? o[k] : ()=>{},
+    set:(o,k,v)=>{ o[k]=v; if (k==='fillStyle') done.push(['fill',v]); return true }
+  })
+  globalThis.devicePixelRatio=1
+  globalThis.document={createElement:()=>({clientWidth:100,width:0,height:0,setAttribute(){},getContext:()=>context})}
+  try {
+    const camera=new PerspectiveCamera()
+    camera.position.set(0,50,0)
+    camera.lookAt(0,50,-10)
+    camera.updateMatrixWorld()
+    const run={state:'idle',mark:0,motor:{position:new Vector3(0,50,0)},course:[]}
+    const map=minimap({append(){}},new Float32Array(),null)
+    setMapPlaces([])
+    // Far ahead: clamped to the rim (centre 50,50, rim radius 38 on a
+    // 100px map), not drawn at its true far-off position or dropped.
+    setWaypoint({name:'Far door',kind:'building',x:0,z:-5000})
+    map.draw(run,camera,0,false)
+    assert.deepEqual(done.filter(d=>d[0]==='arc'&&(d[3]===6||d[3]===2.2)),
+      [['arc',50,12,6],['arc',50,12,2.2]])
+    assert.ok(done.some(d=>d[0]==='fill'&&d[1]==='#ffbd75'))
+    // Near, to the right: at its true spot, inside the rim.
+    done.length=0
+    setWaypoint({name:'Near door',kind:'building',x:105,z:0})
+    map.draw(run,camera,1,false)
+    assert.deepEqual(done.filter(d=>d[0]==='arc'&&(d[3]===6||d[3]===2.2)),
+      [['arc',61.25,50,6],['arc',61.25,50,2.2]])
+    // Race marks on: no waypoint, as its HUD guide is free-roam only.
+    done.length=0
+    map.draw(run,camera,2,true)
+    assert.equal(done.some(d=>d[0]==='fill'&&d[1]==='#ffbd75'),false)
+  } finally {
+    setWaypoint(null)
+    setMapPlaces([])
+    delete globalThis.document
+    delete globalThis.devicePixelRatio
+  }
+})
+
+test('a helicopter is a cyan H disc on the minimap, held on the rim when far',async ()=>{
+  const {PerspectiveCamera,Vector3}=await import('three')
+  const {minimap}=await import('../src/game/routes/minimap.js')
+  const {setMapPlaces,setDynamicMapPlace}=await import('../src/map-places.js')
+  const done=[]
+  const context=new Proxy({},{
+    get:(o,k)=>k==='arc' ? (x,y,r)=>done.push(['arc',Math.round(x*100)/100,Math.round(y*100)/100,r])
+      : k==='fillText' ? (text,x,y)=>done.push(['text',text,Math.round(x*100)/100,Math.round(y*100)/100])
+      : k in o ? o[k] : ()=>{},
+    set:(o,k,v)=>{ o[k]=v; if (k==='fillStyle') done.push(['fill',v]); return true }
+  })
+  globalThis.devicePixelRatio=1
+  globalThis.document={createElement:()=>({clientWidth:100,width:0,height:0,setAttribute(){},getContext:()=>context})}
+  try {
+    const camera=new PerspectiveCamera()
+    camera.position.set(0,50,0)
+    camera.lookAt(0,50,-10)
+    camera.updateMatrixWorld()
+    const run={state:'idle',mark:0,motor:{position:new Vector3(0,50,0)},course:[]}
+    const map=minimap({append(){}},new Float32Array(),null)
+    setMapPlaces([])
+    // Far ahead: clamped to the rim like a station, not dropped the
+    // way a collectible beyond reach is, so it always points the way.
+    setDynamicMapPlace('helicopter:news',
+      {name:'News helicopter',kind:'helicopter',x:0,y:260,z:-5000})
+    map.draw(run,camera,0,false)
+    assert.deepEqual(done.filter(d=>d[0]==='arc'&&d[3]===5.2),
+      [['arc',50,11,5.2]])
+    assert.ok(done.some(d=>d[0]==='fill'&&d[1]==='#38e1ff'))
+    assert.deepEqual(done.filter(d=>d[0]==='text'&&d[1]==='H'),
+      [['text','H',50,11.5]])
+    // Near, to the right: at its true spot, inside the rim.
+    done.length=0
+    setDynamicMapPlace('helicopter:news',
+      {name:'News helicopter',kind:'helicopter',x:105,y:260,z:0})
+    map.draw(run,camera,1,false)
+    assert.deepEqual(done.filter(d=>d[0]==='arc'&&d[3]===5.2),
+      [['arc',61.25,50,5.2]])
+    // Race marks on: no place markers at all, helicopter included.
+    done.length=0
+    map.draw(run,camera,2,true)
+    assert.equal(done.some(d=>d[0]==='text'&&d[1]==='H'),false)
+    // Cleared with its ship: nothing drawn.
+    done.length=0
+    setDynamicMapPlace('helicopter:news',null)
+    map.draw(run,camera,3,false)
+    assert.equal(done.some(d=>d[0]==='text'&&d[1]==='H'),false)
+  } finally {
+    setDynamicMapPlace('helicopter:news',null)
+    setMapPlaces([])
+    delete globalThis.document
+    delete globalThis.devicePixelRatio
+  }
+})

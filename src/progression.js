@@ -41,7 +41,9 @@ export const titleForLevel = level => {
 
 // What stopping a crime pays, before the style bonus. Keys match
 // combat.js CRIMES; an unknown type pays the mugging rate.
-export const CRIME_XP = {mugging:40,robbery:65,armsDeal:90,hideout:130}
+// Witness protection (the defend objective) pays between robbery
+// and arms deal: robbery's hostile count, but it can be failed.
+export const CRIME_XP = {mugging:40,robbery:65,witness:75,armsDeal:90,hideout:130}
 export const STYLE_XP = {D:0,C:10,B:25,A:45,S:75,SS:110,SSS:160}
 export const BACKPACK_XP = 30
 export const PHOTO_XP = 50

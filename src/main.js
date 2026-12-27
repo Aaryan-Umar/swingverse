@@ -8,7 +8,7 @@ import {release} from './render/release.js'
 import {sheetBudget} from './render/budget.js'
 import {play,beat,preloadExpansion} from './game/play.js'
 import {controls} from './game/controls.js'
-import {outfitPanel} from './game/input/outfits.js'
+import {outfitPanel,characterGate} from './game/input/outfits.js'
 import {createSound} from './sound.js'
 import {cameraAssist} from './game/input/assist.js'
 import {lookSettings} from './game/input/sense.js'
@@ -20,6 +20,7 @@ import {raceAttempts} from './game/attempts.js'
 import {course as chosen} from './game/routes/chosen.js'
 import {lookOf,looks} from './game/look.js'
 import {perf} from './perf.js'
+import {createReleaseChip} from './hud.js'
 import {createFreezeCapture} from './freeze-capture.js'
 import {createDevStats} from './dev-stats.js'
 import {firstView,atBottom,picked,probe} from './probe.js'
@@ -43,6 +44,7 @@ import {splitMode,wideMode} from './island/perf/runs.js'
 import {earlyMode,androidPhone} from './island/perf/early.js'
 import {livePill,courseButton,mapPanel,hold} from './game/live.js'
 import {controlsPanel} from './game/input/guide.js'
+import {fpCamValue} from './game/input/menu.js'
 import {dancer} from './game/dances.js'
 import {atlas} from './game/routes/atlas.js'
 import {door} from './game/routes/plot.js'
@@ -292,12 +294,14 @@ function realtime(ctx,game,wardrobe){
     // The maker, or a test run from it. A course from a link is in the address.
     return {run,maker:!!courses?.current&&!linkedMap()}
   }
-  // G dances on whoever plays, and Left and Right switch the dance (dances.js).
-  // Its name shows a moment in the note at the foot of the screen.
-  const dancing=dancer({actor:()=>game.actor,say:text=>ui.say(text,1800)})
+  // G dances on whoever plays, and Left and Right switch the dance (dances.js);
+  // on touch the Dance button dances and Emote switches. Its name shows a
+  // moment in the note at the foot of the screen, naming that device's switch.
+  const dancing=dancer({actor:()=>game.actor,say:text=>ui.say(text,1800),
+    hint:()=>ui.device==='touch'?'Emote button for the next dance':'← → to switch'})
   // Freeze capture exists only in Dev mode. Off: freezeCapture stays null,
   // no observer/ring/DOM is created and paint does no capture work.
-  let freezeCapture=null,freezeCopied=false
+  let freezeCapture=null
   // Dev stats overlay, same rule as freeze capture: it exists only with
   // Dev Mode + Stats on. Off: no DOM, no ring, no per-frame work.
   let devStats=null
@@ -306,13 +310,14 @@ function realtime(ctx,game,wardrobe){
     const hitch=perf.hitchStats()
     return {calls:info.render.calls,triangles:info.render.triangles,
       programs:info.programs?.length??0,geometries:info.memory.geometries,
-      textures:info.memory.textures,gpu:ctx.held(),
+      textures:info.memory.textures,gpu:ctx.held(),merged:ctx.island?.merged??null,
       heap:mem?{used:mem.usedJSHeapSize,total:mem.totalJSHeapSize,limit:mem.jsHeapSizeLimit}:null,
       people:exp?.streetLife?.people?.length,cars:exp?.streetLife?.trafficStates?.size,
       enemies:exp?.combat?.enemies?.filter(e=>e.hp>0).length,
       heli:!!exp?.helicopter?.state?.present,
       width:canvas.width,height:canvas.height,dpr:devicePixelRatio,
-      quality:quality.mode,city:mapName,position:game.motor.position,
+      quality:quality.mode,qualityLevel:quality.name,qualityScale:quality.scale,
+      qualityEffort:quality.effort,city:mapName,position:game.motor.position,
       speed:game.motor.velocity.length(),mode:game.motor.action.mode,
       hitches:hitch.hitches,freezes:hitch.freezes,worstHitch:hitch.worst}
   }
@@ -347,7 +352,7 @@ function realtime(ctx,game,wardrobe){
         context:freezeContext,stats:()=>perf.hitchStats()})
       window.__swingFreezeCapture=freezeCapture
     }else if(!expansionSettings.devMode&&freezeCapture){
-      freezeCapture.stop();freezeCapture=null;freezeCopied=false
+      freezeCapture.stop();freezeCapture=null
       delete window.__swingFreezeCapture
     }
   }
@@ -360,19 +365,23 @@ function realtime(ctx,game,wardrobe){
     toggleDevMode(){
       expansionSettings.toggleDevMode()
       setFreezeCapture();setDevStats()
-      game.actor.setExpressiveLenses?.(expansionSettings.devMode);game.actor.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'mixamo')
+      game.actor.setExpressiveLenses?.(expansionSettings.expressiveLenses);game.actor.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'hybrid')
       // Dev off: a worn or merely previewed dev-only suit moves to its
       // own V2 successor, so neither stays on the figure hidden.
       if(!expansionSettings.devMode&&(wardrobe.worn.dev||previewSet?.dev)){
         if(wardrobe.worn.dev)wardrobe.choose(v2Successor(wardrobe.worn.id).id)
         if(previewSet?.dev)previewSet=v2Successor(previewSet.id)
-        game.actor.wear(previewSet||wardrobe.worn);refresh=true
+        wearAndRefresh(previewSet||wardrobe.worn,game.actor,!previewSet)
       }
       character.paint();sync()
     },
     async copyFreezeReport(){
       if(!expansionSettings.devMode||!freezeCapture)return
-      try{freezeCopied=(await freezeCapture.copy()).ok}catch{freezeCopied=false}
+      // copy() records 'copied'/'failed' on the capture itself and
+      // does not throw for a clipboard refusal; sync() reads that
+      // state back, so the tile names the failure instead of
+      // silently staying on "Copy report".
+      await freezeCapture.copy()
       sync()
     },
     cycleWeather(){expansionSettings.cycle('weather');sync()},
@@ -381,7 +390,17 @@ function realtime(ctx,game,wardrobe){
     cyclePeople(){expansionSettings.cycle('people');sync()},
     cycleStyle(){expansionSettings.cycle('style');sync()},
     toggleDevStats(){if(expansionSettings.devMode){expansionSettings.toggleDevStats();setDevStats();sync()}},
-    cycleAnimLab(){if(expansionSettings.devMode){expansionSettings.cycle('animLab');game.actor.setAnimSource?.(expansionSettings.animLab);sync()}},
+    cycleAnimLab(){if(expansionSettings.devMode){expansionSettings.cycle('animLab');game.actor.setAnimSource?.(expansionSettings.animLab);
+      // Like FP cam: the comparison only shows back in play, where
+      // the pause row is gone, so name the source now playing.
+      ui.say('Anim lab '+({hybrid:'Best mix',mixamo:'Mixamo',supavoxel:'SupaVoxel',stride:'Stride'}[expansionSettings.animLab]||'Best mix'),2600);sync()}},
+    toggleExpressiveLenses(){expansionSettings.toggleExpressiveLenses();game.actor.setExpressiveLenses?.(expansionSettings.expressiveLenses);
+      // Like FP cam: the effect is on the mask, subtle in third
+      // person and unseen in first, and the pause row naming it is
+      // gone back in play, so toast the state now playing.
+      ui.say('Expressive lenses '+(expansionSettings.expressiveLenses?'on':'off'),2600);sync()},
+    cycleFpCam(){expansionSettings.cycle('fpCam');
+      ui.say('FP cam '+fpCamValue(expansionSettings.fpCam),2600);sync()},
     // The raised hood is always cut and shown/hidden live by a pigment
     // repaint (player/hood.js): toggling saves the choice and applies
     // it to the figure at once, with no reload. The hood belongs to a
@@ -421,7 +440,7 @@ function realtime(ctx,game,wardrobe){
     haptics:pulse,
     multiplayer:online,
     toggleAssist(){assist.set(!assist.on);sync()},
-    // V, a click of the left stick, or the pause menu's View switch:
+    // V, a tap of a gamepad's View button, or the pause menu's View switch:
     // step between the boom and the eyes (game/first-person.js). Kept.
     toggleView(){
       const view=game.lens.toggleView()
@@ -439,8 +458,10 @@ function realtime(ctx,game,wardrobe){
     toggleHaptics(){pulse.set(!pulse.on);sync()},
     board(){tabbed=false;panel.board('menu')},
     // Tab, from play or the pause menu: the leaderboard, and Tab again to leave it.
+    // It opens whatever the board's state -- still loading, out of reach,
+    // stale, or no board on this site -- and the panel says which, rather
+    // than Tab silently doing nothing (routes/board.js emptyBoard).
     leaderboard(){
-      if(!board.available)return
       if(panel.showing){
         panel.back()
         if(tabbed)this.togglePause()
@@ -516,6 +537,7 @@ function realtime(ctx,game,wardrobe){
     }
   }
   const ui=controls(canvas,actions)
+  const releaseChip=createReleaseChip()
   // Without the radio, the game's own score is the music.
   let radio=null
   if(!tuner)sound.soundtrack(true)
@@ -535,6 +557,32 @@ function realtime(ctx,game,wardrobe){
   // Customizer preview state: what is being tried on without equipping,
   // and the camera/yaw to restore when the screen closes.
   let previewSet=null,previewPersonId=null,previewFrame=null
+  // A character model lands whenever it lands; only the latest preview,
+  // equip or restore may swap the figure then (characterGate).
+  const personGate=characterGate()
+  // Wear a set and draw it, now and again when its load lands. The
+  // customizer runs paused, and a paused frame is drawn only when
+  // refresh is set (paint below): the hover frame alone is drawn
+  // before an uncached baked suit's textures and shell arrive, so it
+  // shows the procedural fallback on the tailored figure -- blurry
+  // and low beside the clicked suit, whose choose() happened to set
+  // refresh again after the load had landed. Redrawing on ready
+  // (textures applied and shell swapped in, player/index.js) makes
+  // the hover preview the same actual suit, at the same quality, as
+  // equipping it, with no click needed; the hologram then dissolves
+  // over that frame instead of revealing the stale fallback. A stale
+  // load landing after another hover only redraws the current figure
+  // (the atlas and shell swaps are guarded to the wanted suit), and
+  // a failed load redraws its fallback the same way.
+  // `equipped` pins the chosen suit's atlas in the texture cache
+  // (player/index.js wear), so hover previews cannot evict it and
+  // restoring it on close shows the actual suit, not the fallback.
+  const wearAndRefresh=(set,actor=game.actor,equipped=false)=>{
+    const load=actor.wear(set,equipped)
+    refresh=true
+    load?.ready?.then(()=>{refresh=true},()=>{refresh=true})
+    return load
+  }
   const standPose=()=>{
     const a=game.motor.action
     game.actor.update(game.t,0,0,true,{mode:'ground',age:1,velocity:a.velocity,hand:0,
@@ -546,25 +594,32 @@ function realtime(ctx,game,wardrobe){
     choose(id){
       const answer=wardrobe.choose(id)
       previewSet=null
-      game.actor.wear(answer.set)
-      refresh=true
+      wearAndRefresh(answer.set,game.actor,true)
       return answer
     },
     // Returns the suit's load state ({cached, ready}, player/index.js)
     // so the customizer can hold its hologram placeholder until a
-    // not-yet-decoded baked suit has actually landed.
-    preview(set){previewSet=set;const load=game.actor.wear(set);refresh=true;return load},
+    // not-yet-decoded baked suit has actually landed -- and, via
+    // wearAndRefresh, redraws the paused preview with that suit the
+    // moment it lands, hovered or clicked alike.
+    preview(set){previewSet=set;return wearAndRefresh(set)},
+    cancelPreviewPerson(){personGate.cancel()},
     async previewPerson(id){
+      const mine=personGate.begin('preview')
       const who=wardrobe.people.find(p=>p.id===id)
       if(!who)return wardrobe.person
       if(game.playing===id){previewPersonId=null;return who}
       const joined=who.look?await join(who):null
+      // Superseded while loading (another character, an outfit, the
+      // panel closing): the figure stays whoever the newer choice made
+      // it, never this late arrival.
+      if(!personGate.current(mine))return wardrobe.person
       if(who.look&&!joined)return wardrobe.person
       previewPersonId=id
       const prev=game.actor,next=game.swap(who.id,joined?.asset,joined?.look)
       if(previewFrame){prev.studio?.(false);next.studio?.(true)}
-      next.setExpressiveLenses?.(expansionSettings.devMode);next.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'mixamo')
-      next.wear(previewSet||wardrobe.worn)
+      next.setExpressiveLenses?.(expansionSettings.expressiveLenses);next.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'hybrid')
+      wearAndRefresh(previewSet||wardrobe.worn,next,!previewSet)
       release(ctx,next.root)
       standPose()
       refresh=true
@@ -575,17 +630,24 @@ function realtime(ctx,game,wardrobe){
       if(line){game.web(line);refresh=true}
     },
     async restorePreview(){
+      // Closing supersedes a preview still loading, so it cannot swap
+      // in during play; an equip already made still lands (gate).
+      const mine=personGate.begin('restore')
       previewSet=null
-      game.actor.wear(wardrobe.worn)
+      wearAndRefresh(wardrobe.worn,game.actor,true)
       game.web(wardrobe.web)
       if(previewPersonId&&game.playing!==wardrobe.person.id){
         previewPersonId=null
         const who=wardrobe.person
         const joined=who.look?await join(who):null
+        // Reopened and browsing again, or the equipped model could not
+        // load: leave the figure as the newer choice made it rather
+        // than swapping in a model-less figure over it.
+        if(!personGate.current(mine)||(who.look&&!joined)){refresh=true;return}
         const prev=game.actor,next=game.swap(who.id,joined?.asset,joined?.look)
         if(previewFrame){prev.studio?.(false);next.studio?.(true)}
-        next.setExpressiveLenses?.(expansionSettings.devMode);next.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'mixamo')
-        next.wear(wardrobe.worn)
+        next.setExpressiveLenses?.(expansionSettings.expressiveLenses);next.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'hybrid')
+        wearAndRefresh(wardrobe.worn,next,true)
         release(ctx,next.root)
       }
       previewPersonId=null
@@ -635,16 +697,27 @@ function realtime(ctx,game,wardrobe){
     get person(){return wardrobe.person},
     // Rook changes at once; anyone else once their model has arrived.
     async cast(id){
+      const mine=personGate.begin('cast')
+      const before=wardrobe.person
       const who=wardrobe.cast(id)
       const joined=who.look?await join(who):null
-      if(who.look&&!joined)return wardrobe.cast(game.playing)
+      // Could not load: back to whoever was equipped before, unless a
+      // newer equip has already superseded this one -- rolling back
+      // then would undo that pick (and game.playing may only be a
+      // preview, never equipped at all).
+      if(who.look&&!joined)
+        return wardrobe.person===who?wardrobe.cast(before.id):wardrobe.person
       if(wardrobe.person!==who)return wardrobe.person
+      // Equipped and kept, but a newer preview owns the figure now:
+      // closing the panel restores to this person. Closing or browsing
+      // outfits does not supersede an equip (gate), so it lands here.
+      if(!personGate.current(mine))return who
       previewPersonId=null
       const prev=game.actor,next=game.swap(who.id,joined?.asset,joined?.look)
       if(previewFrame){prev.studio?.(false);next.studio?.(true)}
-      next.setExpressiveLenses?.(expansionSettings.devMode);next.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'mixamo')
+      next.setExpressiveLenses?.(expansionSettings.expressiveLenses);next.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'hybrid')
       // Their own outfit, unless the player has picked one.
-      next.wear(previewSet||wardrobe.worn)
+      wearAndRefresh(previewSet||wardrobe.worn,next,!previewSet)
       standPose()
       release(ctx,next.root)
       refresh=true
@@ -770,11 +843,15 @@ function realtime(ctx,game,wardrobe){
   const cameraSettings={
     get invert(){return sense.invert},setInvert:v=>sense.setInvert(v),
     get speed(){return sense.speed},setSpeed:v=>sense.setSpeed(v),
-    get view(){return game.lens.view},setView:v=>{game.lens.setView(v);sync()},
+    get view(){return game.lens.chosenView},setView:v=>{game.lens.setView(v);sync()},
     get fpFov(){return expansionSettings.fpFov},setFpFov:v=>expansionSettings.set('fpFov',Number(v)),
     get fpSensitivity(){return expansionSettings.fpSensitivity},
     setFpSensitivity:v=>expansionSettings.set('fpSensitivity',Number(v)),
     get fpBob(){return expansionSettings.fpBob},setFpBob:v=>expansionSettings.set('fpBob',!!v),
+    get fpMotionBlur(){return expansionSettings.fpMotionBlur},
+    setFpMotionBlur:v=>expansionSettings.set('fpMotionBlur',!!v),
+    get fpCameraFlip(){return expansionSettings.fpCameraFlip},
+    setFpCameraFlip:v=>expansionSettings.set('fpCameraFlip',!!v),
     get reducedShake(){return expansionSettings.reducedShake},
     setReducedShake:v=>expansionSettings.set('reducedShake',!!v)}
   ui.menu.offer(controlsPanel({device:()=>ui.device,sense:cameraSettings}),'controls')
@@ -834,8 +911,10 @@ function realtime(ctx,game,wardrobe){
   // lenses sit exactly behind the static drawn pair while those
   // fade by opacity alone, then one continuous move arcs around
   // the actual playable character and ends on the gameplay camera
-  // so control handoff has no cut. Input is held neutral while it
-  // plays; a tap/key fast-forwards the tail.
+  // so control handoff has no cut. It always plays third person
+  // (lens.holdThirdPerson): a saved first person engages only
+  // after it completes, as play begins. Input is held neutral
+  // while it plays; a tap/key fast-forwards the tail.
   let intro=null
   const introRing=new Mesh(new RingGeometry(.55,.72,48),
     new MeshBasicMaterial({color:0x7fd4ff,transparent:true,opacity:0,depthWrite:false}))
@@ -854,6 +933,12 @@ function realtime(ctx,game,wardrobe){
       const ready=new Promise(r=>resolveReady=r)
       const eyesEl=document.getElementById('dawn-eyes')
       const spec=setDawnEyes(wardrobe.person.id,wardrobe.worn)
+      // The animation is always third person, even with first
+      // person saved: hold the boom (real body drawn, third-person
+      // field for the lens alignment, boom as the arc's target)
+      // before the field below is captured. The saved view waits
+      // in the lens/settings untouched until the handoff.
+      game.lens.holdThirdPerson()
       intro={t:0,duration:reduced?.5:EYES_INTRO.duration/1000,
         fov:ctx.camera.fov,promise,resolve,ready,resolveReady,skip:false,reduced,
         // Buffer first: warm the arc's poses behind the opaque
@@ -993,6 +1078,10 @@ function realtime(ctx,game,wardrobe){
       game.actor.holdEyesOpen?.(false)
       if(intro.eyesEl)intro.eyesEl.style.opacity=''
       introRing.visible=false;introRing.material.opacity=0
+      // Only now, animation complete on the third-person gameplay
+      // camera and control handing over, may a saved/chosen first
+      // person engage: it blends in from the boom as play begins.
+      game.lens.releaseHeldView()
       const done=intro;intro=null;done.resolve()
     }
   }
@@ -1033,11 +1122,11 @@ function realtime(ctx,game,wardrobe){
   }
   function sync(){
     ui.sync({...state,sound:sound.on,music:sound.music,assist:assist.on,haptics:pulse.on,multiplayer:online.on,
-      boundary:game.motor.action.boundary,quality:quality.mode,board:board.available,
+      boundary:game.motor.action.boundary,quality:quality.mode,qualityLevel:quality.name,qualityScale:quality.scale,qualityEffort:quality.effort,board:board.available,
       health:expansionSettings.health,weather:expansionSettings.weather,sky:expansionSettings.sky,
       traffic:expansionSettings.traffic,people:expansionSettings.people,style:expansionSettings.style,
-      hood:expansionSettings.hoodUp&&!wardrobe.worn.suit,view:game.lens.view,devMode:expansionSettings.devMode,devStats:expansionSettings.devStats,animLab:expansionSettings.animLab,
-      freezeHitches:freezeCapture?.counts.hitches??0,freezeCopied})
+      hood:expansionSettings.hoodUp&&!wardrobe.worn.suit,view:game.lens.chosenView,devMode:expansionSettings.devMode,devStats:expansionSettings.devStats,animLab:expansionSettings.animLab,expressiveLenses:expansionSettings.expressiveLenses,fpCam:expansionSettings.fpCam,
+      freezeHitches:freezeCapture?.counts.hitches??0,freezeCopy:freezeCapture?.copyState??'idle'})
     sound.update(game.listen())
     radio?.sync()
     pending=0;lastStep=prev=performance.now()
@@ -1051,7 +1140,7 @@ function realtime(ctx,game,wardrobe){
     pace.reset()
   })
   setFreezeCapture();setDevStats()
-  game.actor.setExpressiveLenses?.(expansionSettings.devMode);game.actor.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'mixamo')
+  game.actor.setExpressiveLenses?.(expansionSettings.expressiveLenses);game.actor.setAnimSource?.(expansionSettings.devMode?expansionSettings.animLab:'hybrid')
   fit()
   sync()
   function paint(now){
@@ -1127,6 +1216,7 @@ function realtime(ctx,game,wardrobe){
       // A dance ended by a step, a jump or a swing takes its note with it.
       dancing.watch()
       ui.feel?.(game.motor.action)
+      releaseChip.step(game.motor.action)
       stats?.step(input,ui.device,game.motor.action,game.challengeOn,game.finished,beat,clock)
       attempts?.step(!!(input.x||input.y||input.jump||input.grip||input.dive),beat)
       if(courseRace)courseAttempts?.step(!!(input.x||input.y||input.jump||input.grip||input.dive),beat)
@@ -1453,7 +1543,7 @@ async function start(){
   // up, which is the saturation loadShare's spread exists to avoid.
   progress(loadShare());stage('Dressing character…');await later()
   // The outfit and rope color this browser chose, on before the first frame.
-  game.actor.wear(wardrobe.worn)
+  game.actor.wear(wardrobe.worn,true)
   game.web(wardrobe.web)
   ctx.shapes.length=0
   if(!proof)game.summit()

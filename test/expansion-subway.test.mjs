@@ -4,7 +4,7 @@ import {chooseNetwork, entrancePlacement, auditEntrances,
   ENTRANCE_FOOTPRINT, ENTRANCE_EXTENT, trainState,
   entrancesLocal, localToWorld, worldToLocal,
   STATION_U, STATION_NAMES, PLATFORM_Y, TRACK_Y, CEILING_Y,
-  boardingTrain, rideLocal, trainCarSpan, trainPrompt,
+  boardingTrain, rideLocal, trainCarSpan, trainPrompt, surfacePrompt,
   PLATFORM_LEN} from '../src/expansion/subway.js'
 import {setUndergroundZones, undergroundAt} from '../src/expansion/subway-zones.js'
 import {geometry} from '../src/game/motion/geometry.js'
@@ -330,7 +330,7 @@ test('prompt names the actual station, not the nearest centre', () => {
   const ride = boardingTrain({u:STATION_U[0]-10,v:-6.4},PLATFORM_Y,
     [{state:trainState(1,1),dir:1}])
   assert.match(trainPrompt({ride,state:trainState(20.5,1),nearest:'Summit Central'}),
-    /Next stop: Summit Central/)
+    /Now arriving: Summit Central/)
   // A boardable terminus train names its own station (however wrong
   // the nearest-centre label is) and the direction it turns for,
   // never "toward" the terminus it is already at.
@@ -343,6 +343,55 @@ test('prompt names the actual station, not the nearest centre', () => {
   assert.doesNotMatch(prompt,/toward Foundry/)
   assert.match(trainPrompt({boardable:ride,nearest:'Foundry'}),
     /Train stopped at Harbor · Press Jump \(Space\) to BOARD · toward Foundry · Next stop: Summit Central/)
+})
+
+test('announcements warn doors closing and now arriving, on timetable time', () => {
+  // Timing fields ride the same clock that moves the train: dwell
+  // counts down with doors open, arriveIn counts down to doors next
+  // opening (travel and terminus crossover alike), never negative.
+  assert.equal(trainState(1,1).dwellLeft,5)
+  assert.equal(trainState(13,1).arriveIn,8)
+  assert.equal(trainState(51,1).turning,true)
+  assert.equal(trainState(51,1).arriveIn,4)
+  for (const dir of [1,-1]) for (let t=0;t<220;t+=.37) {
+    const st=trainState(t,dir)
+    if (st.doors) assert.ok(st.dwellLeft>0&&st.dwellLeft<=6&&st.arriveIn===0,
+      `dir ${dir} t ${t} dwellLeft ${st.dwellLeft}`)
+    else assert.ok(st.arriveIn>0&&st.arriveIn<=15&&st.dwellLeft===0,
+      `dir ${dir} t ${t} arriveIn ${st.arriveIn}`)
+  }
+  const boardAt=t=>boardingTrain({u:STATION_U[0]-10,v:-6.4},PLATFORM_Y,
+    [{state:trainState(t,1),dir:1}])
+  const ride=boardAt(1)
+  assert.equal(ride.dwellLeft,5)
+  // Boarding: plain while there is time, urgent in the last 2 s.
+  assert.match(trainPrompt({boardable:boardAt(3.9),nearest:'Harbor'}),
+    /Train stopped at Harbor · Press Jump \(Space\) to BOARD/)
+  assert.match(trainPrompt({boardable:boardAt(4),nearest:'Harbor'}),
+    /Doors closing at Harbor — Press Jump \(Space\) to BOARD now · toward Foundry/)
+  assert.match(trainPrompt({boardable:boardAt(5),nearest:'Harbor',device:'gamepad'}),
+    /Doors closing at Harbor — Press Jump \(A\) to BOARD now/)
+  // Alighting gets the same warning; the terminus stay-on note stays.
+  assert.match(trainPrompt({ride,state:trainState(5,1),nearest:'Harbor'}),
+    /Doors closing at Harbor — Press Jump \(Space\) to EXIT now · Stay on for Summit Central/)
+  assert.match(trainPrompt({ride,state:trainState(47,1),nearest:'Foundry'}),
+    /Doors closing at Foundry — Press Jump \(Space\) to EXIT now · Terminus/)
+  // Arrival is announced in the last 3 s of the leg, not before.
+  assert.match(trainPrompt({ride,state:trainState(17.9,1),nearest:'Harbor'}),
+    /Next stop: Summit Central/)
+  assert.match(trainPrompt({ride,state:trainState(18,1),nearest:'Harbor'}),
+    /Now arriving: Summit Central — Press Jump \(Space\) when doors open to EXIT/)
+  // Crossover: doors-reopening replaces the generic turning note late.
+  assert.match(trainPrompt({ride,state:trainState(51,1),nearest:'Foundry'}),
+    /Turning around at Foundry/)
+  assert.match(trainPrompt({ride,state:trainState(53,1),nearest:'Foundry'}),
+    /Doors reopening at Foundry \(opposite platform\) — Press Jump \(Space\) when they open to EXIT/)
+  // rideLocal carries the timing through; a hand-built state without
+  // it keeps the plain wording instead of warning forever.
+  assert.equal(rideLocal(ride,trainState(5,1)).dwellLeft,1)
+  assert.equal(rideLocal(ride,trainState(18,1)).arriveIn,3)
+  assert.match(trainPrompt({boardable:{station:0,next:1,dir:1,terminus:false},
+    nearest:'Harbor'}),/Train stopped at Harbor/)
 })
 
 test('detailed interior wears only the boarded/ridden car', async () => {
@@ -385,4 +434,126 @@ test('detailed interior wears only the boarded/ridden car', async () => {
   for (const kind of ['sliceBench','sliceWetSign','sliceCone',
       'sliceTrashcan'])
     assert.ok(TRAIN_INTERIOR_STATS.sliceTris[kind]>0,`${kind} shipped`)
+})
+
+test('surface prompt guides to a station entrance, never an emergency exit', () => {
+  const entrances = [
+    {kind: 'station', name: 'Harbor', x: 0, z: 0},
+    {kind: 'emergency', name: 'Emergency exit', x: 30, z: 0},
+    {kind: 'station', name: 'Summit Central', x: 164, z: 0}]
+  // Standing on the emergency exit: guidance still names the
+  // nearest station, with the action, not "Emergency exit entrance".
+  const atExit = surfacePrompt(entrances, {x: 30, y: -19.2, z: 0})
+  assert.match(atExit, /Harbor entrance 30 m/)
+  assert.doesNotMatch(atExit, /Emergency/)
+  // At the stair head it says what to do there.
+  assert.match(surfacePrompt(entrances, {x: 5, y: -19.2, z: 0}),
+    /Harbor entrance here — walk down the stairs between the green globes/)
+  // Mid-range names the landmark to look for; far names the map mark.
+  assert.match(surfacePrompt(entrances, {x: 45, y: -19.2, z: 0}),
+    /green globes and SUBWAY sign/)
+  assert.match(surfacePrompt(entrances, {x: -120, y: -19.2, z: 0}),
+    /Harbor entrance 120 m · green M on the map/)
+  // Out of range, or high above the street: no chip.
+  assert.equal(surfacePrompt(entrances, {x: -400, y: -19.2, z: 0}), null)
+  assert.equal(surfacePrompt(entrances, {x: 5, y: 90, z: 0}), null)
+  assert.equal(surfacePrompt([], {x: 0, y: -19.2, z: 0}), null)
+})
+
+test('sourced subway stages wait for a low approach, not the summit spawn', async () => {
+  const {subwayLoadDue} = await import('../src/expansion/subway.js')
+  // Summit rooftop: horizontally over the line, far above street.
+  // Only the surface entrance dressing is due.
+  assert.deepEqual(subwayLoadDue({nearEntrance:60,y:120,underground:false}),
+    {entrance:true,assets:false,metro:false,interior:false})
+  // Descending to street level near an entrance arms every stage.
+  assert.deepEqual(subwayLoadDue({nearEntrance:100,y:-19.2,underground:false}),
+    {entrance:true,assets:true,metro:true,interior:true})
+  // Low but still far: entrance dressing only, until closer.
+  assert.deepEqual(subwayLoadDue({nearEntrance:500,y:-19.2,underground:false}),
+    {entrance:true,assets:false,metro:false,interior:false})
+  // Underground always arms everything, wherever the player is.
+  assert.deepEqual(subwayLoadDue({nearEntrance:900,y:-30,underground:true}),
+    {entrance:false,assets:true,metro:true,interior:true})
+})
+
+test('subway asset fetch rejects non-OK responses instead of parsing them', async () => {
+  const {fetchSubwayBytes} = await import('../src/expansion/subway.js')
+  const bytes = new ArrayBuffer(4)
+  assert.equal(await fetchSubwayBytes('glb/subway-train.bin',
+    async () => ({ok:true,status:200,arrayBuffer:async () => bytes})),bytes)
+  // A 404 error page is not a GLB: it must fail the stage (and so
+  // be retryable), never reach the parser as a payload.
+  let read = false
+  await assert.rejects(fetchSubwayBytes('glb/subway-train.bin',
+    async () => ({ok:false,status:404,
+      arrayBuffer:async () => { read = true; return bytes }})),
+    /subway asset glb\/subway-train\.bin 404/)
+  assert.equal(read,false,'error body is not read as asset bytes')
+  await assert.rejects(fetchSubwayBytes('glb/subway-train.bin',
+    async () => { throw new TypeError('network down') }),/network down/)
+})
+
+test('failed subway stage retries after backoff, then stays ready', async () => {
+  const {createSubwayStage,subwayRetryDelay} =
+    await import('../src/expansion/subway.js')
+  assert.deepEqual([1,2,3,4,5,9].map(subwayRetryDelay),
+    [5,15,45,120,120,120],'backoff grows, then caps')
+  let now = 100, attempts = 0
+  const warnings = []
+  const stage = createSubwayStage(async () => {
+    attempts++
+    if (attempts < 3) throw new Error(`boom ${attempts}`)
+  },{clock:() => now,label:'stage failed',
+    warn:(label,err) => warnings.push([label,err.message])})
+  assert.equal(stage.state,'idle')
+  assert.equal(stage.canStart(),true)
+  await stage.start()
+  assert.equal(stage.state,'failed')
+  assert.equal(stage.failures,1)
+  assert.equal(stage.retryAt,105)
+  assert.deepEqual(warnings,[['stage failed','boom 1']])
+  // Inside the backoff, start() is a no-op returning the settled
+  // attempt -- step() polling every frame cannot hammer the fetch.
+  assert.equal(stage.canStart(),false)
+  assert.equal(stage.start(),stage.promise)
+  assert.equal(attempts,1)
+  now = 104.9
+  assert.equal(stage.canStart(),false)
+  now = 105
+  assert.equal(stage.canStart(),true)
+  await stage.start()
+  assert.equal(stage.state,'failed')
+  assert.equal(stage.retryAt,120,'second failure backs off further')
+  now = 120
+  await stage.start()
+  assert.equal(stage.state,'ready')
+  assert.equal(stage.failures,0)
+  assert.equal(attempts,3)
+  // Ready is terminal: no re-download, even forced.
+  await stage.start(true)
+  assert.equal(attempts,3)
+  assert.equal(stage.canStart(),false)
+})
+
+test('subway stage dedupes in-flight starts and force retries now', async () => {
+  const {createSubwayStage} = await import('../src/expansion/subway.js')
+  let now = 0, attempts = 0, release
+  const stage = createSubwayStage(() => {
+    attempts++
+    if (attempts === 1) return Promise.reject(new Error('dropped'))
+    return new Promise(resolve => { release = resolve })
+  },{clock:() => now,label:'stage failed',warn:() => {}})
+  await stage.start()
+  assert.equal(stage.state,'failed')
+  // An explicit caller can retry inside the backoff; concurrent
+  // starts share that one attempt.
+  const first = stage.start(true)
+  assert.equal(stage.state,'loading')
+  assert.equal(stage.start(),first)
+  assert.equal(stage.start(true),first)
+  assert.equal(attempts,2)
+  release()
+  await first
+  assert.equal(stage.state,'ready')
 })

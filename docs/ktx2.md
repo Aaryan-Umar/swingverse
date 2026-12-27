@@ -25,6 +25,12 @@ Orientation: WebP textures relied on `flipY`, which compressed
 textures ignore, so non-GLB images are encoded Y-flipped; GLB images
 keep glTF's flipY=false convention.
 
+Encoding is a format change only: licences and attributions are
+unchanged (`ASSET-LICENCES.md`, `art/textures/LICENSES.md`), and the
+WebP sources remain the fallback wherever KTX2 loading fails.
+`node scripts/ktx2.mjs` regenerates everything; `--only
+suit|pbr|paintings|glb|subwaytex` one set, `--force` re-encodes.
+
 Regenerating an asset module (`scripts/subway-assets.mjs` etc.) drops
 its KTX2 conversion; re-run `node scripts/ktx2.mjs --only glb`.
 
@@ -50,9 +56,12 @@ are the remaining bulk of the ~970MB census.
   1.20/255. BC7/ASTC targets are closer to the UASTC source.
 - Download: UASTC files are larger than WebP (suit 2048 albedo
   ~107KiB webp -> ~1.17MB ktx2; paintings ~+20%). That is the trade
-  for GPU memory; loads are lazy per suit / per area as before, and
-  decode is transcoder-worker work instead of image decode + upload
-  of 4x the bytes.
+  for GPU memory; loads are lazy per suit, and the heavy sourced
+  sets wait until they can be seen — the subway's underground stages
+  on a low approach to an entrance, the landmark/interior PBR sets
+  within 900 m of a door — rather than firing at spawn. Decode is
+  transcoder-worker work instead of image decode + upload of 4x the
+  bytes.
 - Perf: sampling compressed textures is cheaper on the GPU
   (bandwidth), upload is 1/4 the bytes. Transcode happens once per
   texture in a worker.

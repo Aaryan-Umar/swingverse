@@ -13,15 +13,20 @@ import {lengths} from '../src/sound/scene.js'
 // audio.rates: the rate of the context each decode was asked of.
 // audio.refused: true and no context that only decodes can be made.
 // audio.missing: true and no file can be fetched.
+// audio.gains, audio.mergers, audio.limiters: every such node made, in
+// order; a node's `out` is what it last connected to, `disconnected`
+// whether disconnect() was called, and a parameter's `target` the last
+// value setTargetAtTime was asked for.
 // offline: false for a browser with no context that only decodes.
-export function fakeAudio({rate=48000,time=5,offline=true}={}){
+// compressor: false for a browser with no DynamicsCompressor.
+export function fakeAudio({rate=48000,time=5,offline=true,compressor=true}={}){
   const audio={started:[],decodes:[],fetched:[],hold:false,extra:0,broken:null,warnings:[],ctx:null,
-    asked:[],benches:[],rates:[],refused:false,missing:false}
+    asked:[],benches:[],rates:[],refused:false,missing:false,gains:[],mergers:[],limiters:[]}
   const waiting=[]
   audio.release=()=>{for(const go of waiting.splice(0))go()}
-  const param=node=>({value:1,setTargetAtTime(){},setValueAtTime(v,when){if(!v)node.fade=when},linearRampToValueAtTime(){}})
-  const node=extra=>({connect(to){this.out=to;return to},disconnect(){},...extra})
-  const gain=()=>{const made=node({});made.gain=param(made);return made}
+  const param=node=>({value:1,setTargetAtTime(v){this.target=v},setValueAtTime(v,when){if(!v)node.fade=when},linearRampToValueAtTime(){}})
+  const node=extra=>({connect(to){this.out=to;return to},disconnect(){this.disconnected=true},...extra})
+  const gain=()=>{const made=node({kind:'gain'});made.gain=param(made);audio.gains.push(made);return made}
   // A file is known by its size: the city's sheet one byte, phrase n of the
   // score n+2. Decoding takes the bytes away, as a browser does, and what is
   // decoded is at the rate of the context asked.
@@ -49,13 +54,22 @@ export function fakeAudio({rate=48000,time=5,offline=true}={}){
     currentTime=time
     sampleRate=rate
     state='running'
-    destination=node()
-    constructor(){audio.ctx=this}
+    destination=node({kind:'destination'})
+    constructor(){
+      audio.ctx=this
+      if(!compressor)this.createDynamicsCompressor=undefined
+    }
     resume(){return Promise.resolve()}
     suspend(){return Promise.resolve()}
     decodeAudioData(file){return decode(this,file)}
     createGain(){return gain()}
-    createChannelMerger(){return node()}
+    createChannelMerger(){const made=node({kind:'merger'});audio.mergers.push(made);return made}
+    createDynamicsCompressor(){
+      const made=node({kind:'limiter'})
+      for(const name of ['threshold','knee','ratio','attack','release'])made[name]=param(made)
+      audio.limiters.push(made)
+      return made
+    }
     createBufferSource(){
       const ctx=this
       const source=node({playbackRate:param({}),

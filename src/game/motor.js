@@ -58,7 +58,7 @@ export function createMotor(ctx) {
     boundary:false, ascent:null, hoist:null, holdDist:0, releaseRise:0,
     move:null, moveAge:0, flow:0, slack:0, releaseQuality:0, releaseAge:Infinity, hang:0, speed:0, swivel:0,
     cornerLeft:null, cornerRight:null, runWall:null,
-    pullAge:Infinity, pullQuality:0, releaseGrade:null, flip:null}
+    pullAge:Infinity, pullQuality:0, releaseGrade:null, releaseManual:false, flip:null}
   // `geo` answers what stands where, for whatever asks without moving (courses/place.js).
   const motor = {position:p, velocity:v, yaw:Math.PI, runSpeed:0, action, reset, step, cast:geo.cast, geo, street:feet.street,
     limits:limits(geo)}
@@ -179,6 +179,8 @@ export function createMotor(ctx) {
     action.drop = action.catchSpeed = 0
     action.flow = action.releaseQuality = action.hang = 0
     action.releaseAge = Infinity
+    action.releaseGrade = null
+    action.releaseManual = false
     action.catchAge = Infinity
     action.clearance = support || swimming ? 0 : 150
     action.impact = 0
@@ -940,6 +942,8 @@ export function createMotor(ctx) {
     move('launch')
     action.releaseQuality = quality
     action.releaseAge = 0
+    action.releaseGrade = null
+    action.releaseManual = false
     action.releaseRise = v.y
     action.flow = Math.min(1,action.flow+.25*quality)
   }
@@ -990,6 +994,8 @@ export function createMotor(ctx) {
         // The burst leaves a short float before the fall takes over.
         action.releaseQuality = .45
         action.releaseAge = 0
+        action.releaseGrade = null
+        action.releaseManual = false
       }
       if (!head && !hold) scramble(side,speedIn)
     }
@@ -1027,6 +1033,8 @@ export function createMotor(ctx) {
     if (!side && !head && turned > .5) {
       action.releaseQuality = .55
       action.releaseAge = 0
+      action.releaseGrade = null
+      action.releaseManual = false
       action.flow = Math.min(1,action.flow+.1)
     }
   }

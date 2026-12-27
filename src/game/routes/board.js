@@ -23,6 +23,17 @@ export const counted = (total,rows)=>!Number.isSafeInteger(total) || total < 1 ?
 // says (`players`, one count for the whole game).
 export const everyone = players=>!Number.isSafeInteger(players) || players < 1 ? '' :
   players.toLocaleString('en-US')+(players === 1 ? ' total player' : ' total players')
+// The words for a board with nothing to show, and the way out it offers:
+// 'again' asks the board once more, 'reload' reloads the page, null is
+// words only. A site with no board ('none') says so plainly and offers no
+// retry, which could never succeed; a board still being asked after
+// (status undefined, loading) says it is loading, so opening the board
+// before the first answer is never a silent nothing.
+export const emptyBoard = (status,loading)=>
+  status === 'none' ? {text:'No leaderboard on this site.',action:null} :
+  status === 'stale' ? {text:'The game has been updated.',action:'reload'} :
+  loading ? {text:'Loading…',action:null} :
+  {text:'Can’t reach the leaderboard right now.',action:'again'}
 // While the board is out of reach, look again this often; sooner while a
 // run the player has asked to send is waiting for it. Each look that finds
 // it still out of reach doubles the wait, up to the longest, and every wait
@@ -45,8 +56,12 @@ function write(key,value) {
 // this one) keeps no board for this one.
 const family = route=>String(route).replace(/-\d.*$/,'')
 // This browser's best time on the boards, in hundredths, or null. Only read.
+// The city's course as chosen (chosen.js), under the same key its board
+// writes (leaderboard's mineKey): this once read a bare `mineKey` that
+// only exists inside leaderboard(), so it threw and the closet's catch
+// silently dropped board-earned unlocks.
 export function ownBest() {
-  const m = read(mineKey)
+  const m = read('swing-race-'+course.version)
   const times = [m?.all?.time,m?.day?.time].filter(t=>Number.isSafeInteger(t) && t > 0)
   return times.length ? Math.min(...times) : null
 }

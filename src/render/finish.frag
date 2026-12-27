@@ -2,6 +2,10 @@ uniform sampler2D film, depths, aura1, aura2, aura3, aura4;
 uniform sampler2D shafts;
 uniform sampler2D reflected;
 uniform mat4 invProj;
+uniform mat4 world;
+uniform mat4 prevViewProj;
+uniform vec2 blur; // strength 0..1, taps (quality-gated, 0 = off)
+uniform vec4 fpLens; // FP only: speed vignette, breath fog, rain droplets, foreground DOF
 uniform vec2 shaftPx;
 uniform vec2 stepSize;
 uniform float nearZ,farZ,focus,paint,night,vision,inkLoad;
@@ -75,6 +79,51 @@ vec3 scan(vec2 p, float z) {
   float gap=clamp(slip*paint,0.,4.4);
   vec2 offset=vec2(gap*min(1.3,1./(stepSize.y*930.)),.17*gap)*px;
   vec4 center=texture2D(film,p);
+  // Foreground DOF (FP, quality-gated in finish.js): only the very
+  // near field -- hands and chest centimetres from the eye -- goes
+  // soft, four taps in the pass that already runs. Everything at
+  // arm's length and beyond stays sharp; TP never asks (fpLens.w=0).
+  if(fpLens.w>.003&&z<.5){
+    float soft=fpLens.w*(1.-smoothstep(.16,.5,z))*.75;
+    if(soft>.003){
+      vec2 r=px*2.6;
+      vec3 gathered=(texture2D(film,p+vec2(r.x,0.)).rgb+
+        texture2D(film,p-vec2(r.x,0.)).rgb+
+        texture2D(film,p+vec2(0.,r.y)).rgb+
+        texture2D(film,p-vec2(0.,r.y)).rgb)*.25;
+      center.rgb=mix(center.rgb,gathered,soft);
+    }
+  }
+  // First-person motion blur: reproject this pixel into last frame
+  // and gather along the screen velocity. Peripheral only -- the
+  // middle of the frame, the hands (near depth) and the figure stay
+  // clear -- and only while the lens asks (blur.x) and the quality
+  // level allows taps (blur.y). No extra pass, no extra target:
+  // at most six fetches in a shader that already runs.
+  if(blur.x>.003&&blur.y>1.5){
+    float edge=smoothstep(.1,.55,length((p-.5)*vec2(stepSize.y/stepSize.x,1.)));
+    float nearClear=smoothstep(1.1,2.6,z);
+    float amount=blur.x*edge*nearClear;
+    if(amount>.003){
+      vec4 ray=invProj*vec4(p*2.-1.,1.,1.);
+      vec3 viewPos=ray.xyz/ray.w;
+      viewPos*=z/max(.001,-viewPos.z);
+      vec4 prev=prevViewProj*world*vec4(viewPos,1.);
+      vec2 vel=(p-(prev.xy/prev.w*.5+.5))*amount;
+      float vlen=length(vel);
+      vel*=min(1.,.055/max(vlen,.0001));
+      vec3 sum=center.rgb;float weight=1.;
+      for(int i=1;i<6;i++){
+        if(float(i)>=blur.y)break;
+        float f=float(i)/(blur.y-1.)-.5;
+        vec4 tap=texture2D(film,p-vel*f);
+        // Never smear the figure's ink across the street or back.
+        float keep=step(.5,center.a)==step(.5,tap.a)?1.:.15;
+        sum+=tap.rgb*keep;weight+=keep;
+      }
+      center.rgb=sum/weight;
+    }
+  }
   // Zero is the runner, one is scenery. Light spills add only RGB so
   // their transparent margins cannot cut holes in a moving drawing.
   actorMask=clamp(1.-center.a,0.,1.);
@@ -231,7 +280,9 @@ void main(){
   float halo=gray(veil);
   float raster=mix(1.,.5+1.3*smoothstep(-.12,.2,dots+.4*halo),press.w*smoothstep(.02,.1,halo)*(1.-smoothstep(.2,.6,halo))*step(z,3000.));
   veil=mix(vec3(halo),veil,1.+.5*press.w)*raster;
-  work+=veil*(.39+.12*night)*(1.-.36*clamp(work,0.,1.));
+  // PC grade bloom: the aura pyramid already exists; High+Real
+  // leans on it harder for lamp/sign glow (no extra pass).
+  work+=veil*(.39+.12*night)*(1.+.5*extra.w)*(1.-.36*clamp(work,0.,1.));
   work=(work-.42)*vec3(1.047,1.049,1.06)+vec3(.429,.431,.429);
   work=mix(vec3(gray(work)),work,1.011);
   // Cool the shadow side as the warm window lights stretch into strokes.
@@ -275,6 +326,62 @@ void main(){
   // the comic amount, exactly 0 in Real style.
   if(extra.y>.001)work=impressionInk(work,p,q,dots,grain);
   if(extra.x>.001)work=flourishes(work,p,grain);
+  // PC grade (full quality + Real, extra.w): ACES-style filmic
+  // shoulder, deeper contrast and saturation, subtle vignette
+  // -- the PC-game grade over the same scene. Lower levels and
+  // Comic never see it; the governor sheds it with the level.
+  if(extra.w>.001){
+    // Depth-based ambient occlusion: eight taps in a disc whose
+    // radius grows with distance; neighbours nearer than this
+    // pixel occlude it. Grounds corners, ledges and the figure
+    // against walls -- the contact depth a PC frame has and a
+    // flat browser frame lacks. No extra pass, depth only.
+    float ao=0.;
+    float aoRadius=clamp(2.2/z,.6,7.)*stepSize.y*2.4;
+    for(int i=0;i<8;i++){
+      float a=float(i)*.785398;
+      vec2 off=vec2(cos(a),sin(a))*aoRadius*(i<4?1.:.55);
+      float nz=meters(p+off);
+      float closer=clamp((z-nz)/max(1.2,z*.06),0.,1.);
+      ao+=closer*(1.-smoothstep(6.,60.,z));
+    }
+    work*=1.-clamp(ao*.055,0.,.34)*(1.-actorMask*.55);
+    vec3 x=max(work,vec3(0.))*1.18;
+    vec3 aces=clamp(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14),0.,1.);
+    work=mix(work,aces,.62);
+    work=mix(vec3(gray(work)),work,1.07);
+    work*=1.-.10*corner;
+  }
   col=mix(col,work,paint);
+  // FP lens layer (fpLens, all zero in third person): speed
+  // vignette closing the corners, breath fog low in the frame on
+  // the exhale pulse, rain droplets beading and streaking on the
+  // lens. Procedural, no textures, one branch when inactive.
+  if(fpLens.x+fpLens.y+fpLens.z>.003){
+    float aspect=stepSize.y/stepSize.x;
+    vec2 d=(p-.5)*vec2(aspect,1.);
+    float corner=smoothstep(.32,.95,length(d)*1.35);
+    col*=1.-fpLens.x*.5*corner;
+    if(fpLens.y>.003){
+      float fog=exp(-pow((p.x-.5)*2.6,2.))*exp(-pow((p.y-.06)*3.4,2.));
+      col=mix(col,vec3(.62,.68,.78),fpLens.y*fog*.16);
+    }
+    if(fpLens.z>.003){
+      // Droplets: hashed cells, each a bead that swells, then
+      // streaks downward and is gone; brighter rim, darker core,
+      // so it reads as water on the lens, not dirt on the picture.
+      vec2 grid=vec2(p.x*aspect,p.y)*vec2(26.,15.);
+      vec2 cell=floor(grid), f=fract(grid)-.5;
+      float h=hash(cell);
+      float cycle=fract(time*(.05+.09*h)+h*7.);
+      float bead=smoothstep(0.,.25,cycle)*(1.-smoothstep(.55,1.,cycle));
+      vec2 dropPos=vec2((h-.5)*.5,.3-cycle*.85);
+      float dist=length((f-dropPos)*vec2(1.,1.6));
+      float drop=(1.-smoothstep(.05,.16,dist))*bead*step(.35,h);
+      float rim=(smoothstep(.16,.1,dist)-smoothstep(.08,.02,dist))*bead*step(.35,h);
+      col*=1.-drop*fpLens.z*.18;
+      col+=vec3(.5,.58,.7)*rim*fpLens.z*.22;
+    }
+  }
   gl_FragColor=vec4(filmic(max(col,vec3(0.))),1.);
 }

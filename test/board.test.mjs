@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {race} from '../worker/race.js'
 import {fastest} from '../src/game/routes/course.js'
 import {check,suggest} from '../src/game/routes/names.js'
-import {leaderboard} from '../src/game/routes/board.js'
+import {readFileSync} from 'node:fs'
+import {leaderboard,emptyBoard} from '../src/game/routes/board.js'
 import {database} from './d1.mjs'
 
 // The game's side of the board against the Worker's own handler, on a
@@ -76,4 +77,48 @@ test('board: a run the board could not take waits, and goes under a name changed
   assert.equal((await board.submit(wanted,result,input)).name,'Rook Two')
   assert.equal(board.held,null)
   assert.deepEqual(rows().map(r=>r.name),['Rook Two','Rook Two'])
+})
+
+// Tab used to do nothing at all while the board was unavailable -- before
+// the first probe answered, or on a site with no board -- because the
+// action returned early on !board.available. It now opens the panel in
+// every state, and the panel's empty words say which state it is.
+test('board: an unavailable board still has words, for every state',async()=>{
+  assert.deepEqual(emptyBoard(undefined,true),{text:'Loading…',action:null})
+  assert.deepEqual(emptyBoard('none',false),{text:'No leaderboard on this site.',action:null})
+  // No retry is offered where one could never succeed, even mid-load.
+  assert.deepEqual(emptyBoard('none',true),{text:'No leaderboard on this site.',action:null})
+  assert.deepEqual(emptyBoard('down',false),{text:'Can’t reach the leaderboard right now.',action:'again'})
+  assert.deepEqual(emptyBoard('down',true),{text:'Loading…',action:null})
+  assert.deepEqual(emptyBoard('stale',false),{text:'The game has been updated.',action:'reload'})
+  assert.deepEqual(emptyBoard('stale',true),{text:'The game has been updated.',action:'reload'})
+
+  // The states themselves, as a real board reaches them: unknown before
+  // the first answer, 'none' when the site says it has no board.
+  // Unavailable in both is exactly where Tab was silent. ('down' is
+  // covered by the table above only: a down board keeps a retry timer
+  // running, which would hold this test process open.)
+  globalThis.fetch=async()=>({status:204,json:async()=>null})
+  const absent=leaderboard()
+  assert.equal(absent.status,undefined)
+  assert.equal(absent.available,false)
+  await absent.probe()
+  assert.equal(absent.status,'none')
+  assert.equal(absent.available,false)
+  assert.equal(emptyBoard(absent.status,false).text,'No leaderboard on this site.')
+})
+
+test('board: Tab opens the panel whatever the board state, and it paints the words',()=>{
+  const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8')
+  const panel=readFileSync(new URL('../src/game/routes/panel.js',import.meta.url),'utf8')
+  // No availability gate in front of opening (or of Tab-again closing).
+  assert.doesNotMatch(main,/leaderboard\(\)\{\s+if\(!board\.available\)return/)
+  assert.match(main,/leaderboard\(\)\{\s+if\(panel\.showing\)\{/)
+  // The panel renders the empty words from the board's own state, and a
+  // site known to have no board is not fetched again on opening.
+  assert.match(panel,/emptyBoard\(board\.status,!!loading\)/)
+  assert.match(panel,/if \(board\.status !== 'none'\) fetchBoard\(\)\.then\(paint\)/)
+  // Nor does that panel offer dead ends: no rename row, no held-run offer.
+  assert.match(panel,/rename\.hidden = !named \|\| board\.status === 'none'/)
+  assert.match(panel,/unsent\.hidden = !held \|\| !board\.available \|\| board\.status === 'stale'/)
 })

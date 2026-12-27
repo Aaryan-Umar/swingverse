@@ -253,13 +253,19 @@ export function warmPrograms(renderer,scene,camera,targetScene=null){
 export function warmTextures(renderer,root,key){
   if(!renderer?.initTexture||!root?.traverse)return Promise.resolve(0)
   const textures=new Set()
+  // A texture with no image yet (a placeholder adopted in place when
+  // its picture lands, interiors' PBR) cannot upload: initTexture
+  // warns and does nothing, and the landed image still uploads on
+  // first draw. Skip it here so warming stays silent and honest.
+  const take=value=>{
+    if(value?.isTexture&&value.image&&!value.isRenderTargetTexture)
+      textures.add(value)
+  }
   root.traverse(object=>{
     for(const material of [object.material??[]].flat()){
-      for(const value of Object.values(material??{}))
-        if(value?.isTexture&&!value.isRenderTargetTexture)textures.add(value)
+      for(const value of Object.values(material??{}))take(value)
       for(const uniform of Object.values(material?.uniforms??{}))
-        for(const value of [uniform?.value].flat())
-          if(value?.isTexture&&!value.isRenderTargetTexture)textures.add(value)
+        for(const value of [uniform?.value].flat())take(value)
     }
   })
   const list=[...textures]

@@ -134,6 +134,13 @@ export const HELI_PADS = [
   {id:'ems',offset:HELI_FLEET[2].padOffset},
   {id:'ems-b',offset:[385,305]},
 ]
+// Deck disc radius, and the obstruction-free cylinder around a pad
+// centre: the tail fin reaches ~16.1 m astern on the largest ship,
+// past the deck edge, so anything poking above deck level inside
+// 17 m (rooftop plant, a penthouse tier, a taller neighbour) would
+// be clipped by the deck, the skids, the boom or the fin on landing.
+export const HELI_PAD_RADIUS = 13.5
+export const HELI_PAD_CLEAR_RADIUS = 17
 const shapeTop = s => s.top ?? (s.y ?? 0)+(s.h ?? 0)/2+
   Math.abs(s.slope ?? 0)*(s.d ?? 0)/2
 const shapeW = s => s.w ?? (s.r ? s.r*2 : 0)
@@ -157,7 +164,7 @@ export function resolveHeliPads(centre = [0,0], altitude = 272,
         Math.hypot(s.x-centre[0],s.z-centre[1]) >= 1250) continue
     const yaw = s.yaw ?? 0
     near.push({x:s.x,z:s.z,top,w:shapeW(s),d:shapeD(s),tag:s.tag,
-      cos:Math.cos(yaw),sin:Math.sin(yaw)})
+      slope:s.slope ?? 0,cos:Math.cos(yaw),sin:Math.sin(yaw)})
   }
   const rectD = (b,x,z) => {
     const u = (x-b.x)*b.cos-(z-b.z)*b.sin
@@ -204,6 +211,7 @@ export function resolveHeliPads(centre = [0,0], altitude = 272,
       const candidates = []
       for (const b of around(want[0],want[1],tier.search+80)) {
         if (b.tag && b.tag !== 'building') continue
+        if (b.slope) continue // a flat deck cannot sit on a pitched roof
         if (b.top < tier.topMin || b.top > tier.topMax) continue
         if (b.w < tier.minDim || b.d < tier.minDim) continue
         const dist = Math.hypot(b.x-want[0],b.z-want[1])
@@ -222,9 +230,15 @@ export function resolveHeliPads(centre = [0,0], altitude = 272,
       // Bounded work during loading: only the best few dozen
       // candidates per tier get cone checks.
       for (const {b} of candidates.slice(0,160)) {
-        // Clear approach cone: no neighbour may poke through the
-        // cone rising from the pad, which is the column the ship
-        // climbs/descends in (see the avoidance cap).
+        // Two clearances: nothing at all may poke above deck level
+        // inside the pad's clear cylinder (rooftop plant and
+        // penthouse tiers on the candidate roof itself included —
+        // the old cone check ignored anything under 6 m over the
+        // roof, so a bulkhead at the pad centre clipped straight
+        // through the deck and the landing ship), and no neighbour
+        // may poke through the approach cone rising from the pad,
+        // which is the column the ship climbs/descends in (see the
+        // avoidance cap).
         let blocked = false
         const j0 = Math.floor((b.z-560)/cell),
           j1 = Math.floor((b.z+560)/cell)
@@ -236,11 +250,18 @@ export function resolveHeliPads(centre = [0,0], altitude = 272,
             const bucket = grid.get(j*8192+i)
             if (!bucket) continue
             for (const o of bucket) {
-              if (o === b || o.top <= b.top+6) continue
-              const reach = (o.top-b.top-6)/tier.cone+
-                Math.hypot(o.w,o.d)/2
-              if (Math.abs(o.x-b.x) > reach ||
-                  Math.abs(o.z-b.z) > reach) continue
+              // Deck top is roof+1.1; anything at or below it is
+              // buried in the deck and cannot clip the ship.
+              if (o === b || o.top <= b.top+1.1) continue
+              const half = Math.hypot(o.w,o.d)/2
+              const dx = Math.abs(o.x-b.x), dz = Math.abs(o.z-b.z)
+              if (dx <= HELI_PAD_CLEAR_RADIUS+half &&
+                  dz <= HELI_PAD_CLEAR_RADIUS+half &&
+                  rectD(o,b.x,b.z) < HELI_PAD_CLEAR_RADIUS) {
+                blocked = true; break outer }
+              if (o.top <= b.top+6) continue
+              const reach = (o.top-b.top-6)/tier.cone+half
+              if (dx > reach || dz > reach) continue
               const d = rectD(o,b.x,b.z)
               if ((d < tier.clear && o.top > b.top+tier.above) ||
                   o.top > b.top+d*tier.cone+6) {
@@ -255,11 +276,13 @@ export function resolveHeliPads(centre = [0,0], altitude = 272,
       if (pad) break
     }
     if (!pad) {
-      // Pylon platform fallback; deck above anything already
-      // standing at the desired spot so it never sits in a tower.
+      // Pylon platform fallback; deck above anything standing
+      // inside the clear cylinder, not just at the exact spot, so
+      // the deck and the landing ship never sit in a tower or clip
+      // a rooftop object beside the centre.
       let surfaceY = opts.padY ?? altitude-92
-      for (const o of around(want[0],want[1],80))
-        if (rectD(o,want[0],want[1]) === 0)
+      for (const o of around(want[0],want[1],300))
+        if (rectD(o,want[0],want[1]) < HELI_PAD_CLEAR_RADIUS)
           surfaceY = Math.max(surfaceY,o.top+1.1)
       pad = {x:want[0],z:want[1],roof:false,surfaceY}
     }
@@ -764,7 +787,8 @@ export function helicopterImpact(player, heli, playerVelocity = null, prevPlayer
   if (rotorSweepHit(prevPlayer,player,heli)) {
     const tail = !mainRotorHit(player,heli) && tailRotorHit(player,heli)
     return {kind:tail ? 'tail-rotor' : 'rotor',damage:100,lethal:true,
-      heliId:heli.id ?? 'news'}
+      heliId:heli.id ?? 'news',
+      source:{x:heli.position.x,z:heli.position.z}}
   }
   if (heli.landed) return null // parked on the pad: solid, not harmful
   const penetration = bodyHit(player,heli)
@@ -780,16 +804,69 @@ export function helicopterImpact(player, heli, playerVelocity = null, prevPlayer
   away.normalize()
   return {kind:'helicopter',lethal:false,penetration,heliId:heli.id ?? 'news',
     damage:clamp((6+rel*1.15)*(.55+penetration),8,60),
+    source:{x:heli.position.x,z:heli.position.z},
     push:{x:away.x*17,y:6,z:away.z*17}}
+}
+
+// Rotor-wash reaction: the downwash the dust/audio already show,
+// as a bounded acceleration (m/s^2) on the player. Pure and
+// player-centric (the unit's state.wash is surface-centric), so
+// tests and the motor share one verdict. Shape: full-strength
+// core inside the disc pushing down, an outwash ring peaking at
+// the disc edge pushing away, both fading to nothing 60 m below
+// the ship or 1.9 disc radii out. Excluded: absent/idling ships
+// (same .38 spool threshold as the lethal discs) and anyone at
+// skid height or above, so riding the skids, steps or boom is
+// never pushed off. Caps by construction: |down| <= 13,
+// |outward| <= 9, scaled by rotorFactor^2. Fleet state: the
+// strongest ship wins, so two ships cannot sum past the caps.
+export function rotorWashForce(player, heli) {
+  if (heli?.fleet?.length) {
+    let best = null
+    for (const ship of heli.fleet) {
+      const f = rotorWashForce(player,
+        ship === heli ? {...ship,fleet:undefined} : ship)
+      if (f && (!best || f.strength > best.strength)) best = f
+    }
+    return best
+  }
+  if (!heli?.present || (heli.rotorFactor ?? 1) < .38) return null
+  const below = heli.position.y-player.y
+  if (below <= 3 || below >= 60) return null
+  const dx = player.x-heli.position.x, dz = player.z-heli.position.z
+  const horiz = Math.hypot(dx,dz)
+  const radius = ROTOR_RADIUS*(heli.scale ?? 1)
+  const r = horiz/radius
+  if (r >= 1.9) return null
+  const vert = (1-below/60)**.8
+  const strength = clamp(heli.rotorFactor,0,1)**2*vert
+  if (strength < .02) return null
+  const core = r < 1 ? 1-.25*r*r : .75*smoother(1-(r-1)/.9)
+  const ring = Math.sin(Math.PI*Math.min(r,1.9)/1.9)
+  const out = horiz > .01 ? 9*strength*ring/horiz : 0
+  return {x:dx*out,y:-13*strength*core,z:dz*out,
+    strength,heliId:heli.id ?? 'news'}
+}
+
+// The shared Sound switch (sound.js), as the expansion's own audio
+// rigs must read it: off under either its key or the legacy music
+// key, on where storage cannot be read (sound.js defaults on there
+// too). Read afresh wherever it gates sound, never only when a rig
+// is created: the rotor is continuous, so a rig created while Sound
+// was on kept sounding after the player turned Sound off.
+export function soundSwitchOff(read = key => localStorage.getItem(key)) {
+  try { return read('swing-sound') === 'off' || read('swing-music') === 'off' }
+  catch { return false }
 }
 
 // Spatial rotor/engine mix for one ship: distance gain + air
 // absorption (lowpass), blade-pass rate and turbine pitch with
 // Doppler from radial velocity (positive = receding). Pure, so the
-// pooled audio rig and tests share the same numbers.
+// pooled audio rig and tests share the same numbers. `muted` is the
+// Sound switch off: silent at any distance, wash or rotor speed.
 export function helicopterAudioMix({distance=999,radialVelocity=0,
-    wash=0,present=true,rotorFactor=1} = {}) {
-  if (!present || distance > 680)
+    wash=0,present=true,rotorFactor=1,muted=false} = {}) {
+  if (muted || !present || distance > 680)
     return {gain:0,filterHz:280,bladeRate:11.5,toneHz:610,doppler:1}
   const doppler = clamp(343/(343+clamp(radialVelocity,-60,60)),.85,1.18)
   const near = Math.exp(-distance/190)
@@ -1033,7 +1110,8 @@ function buildPadMesh(pad,def) {
   g.name = `helipad-${pad.id}`
   g.position.set(pad.x,0,pad.z)
   g.rotation.y = pad.yaw
-  const deck = new T.Mesh(new T.CylinderGeometry(13.5,13.5,1.1,36),
+  const deck = new T.Mesh(
+    new T.CylinderGeometry(HELI_PAD_RADIUS,HELI_PAD_RADIUS,1.1,36),
     mat(0x2b2f36,.92,.02))
   deck.position.y = pad.surfaceY-.55
   deck.castShadow = deck.receiveShadow = true
@@ -1043,16 +1121,18 @@ function buildPadMesh(pad,def) {
   rim.rotation.x = Math.PI/2
   rim.position.y = pad.surfaceY+.03
   g.add(rim)
-  const ring = new T.Mesh(new T.TorusGeometry(10,.16,8,48),
+  // Paint, not geometry the skids rest on: keep the ring and H
+  // effectively flush so they never protrude through a skid.
+  const ring = new T.Mesh(new T.TorusGeometry(10,.05,8,48),
     mat(0xf4f6f8,.6,.02))
   ring.rotation.x = Math.PI/2
-  ring.position.y = pad.surfaceY+.04
+  ring.position.y = pad.surfaceY+.01
   g.add(ring)
   for (const side of [-1,1]) {
-    const bar = box(.95,.07,5.2,0xf4f6f8,side*1.65,pad.surfaceY+.04,0,.6)
+    const bar = box(.95,.03,5.2,0xf4f6f8,side*1.65,pad.surfaceY+.015,0,.6)
     g.add(bar)
   }
-  g.add(box(3.3,.07,.95,0xf4f6f8,0,pad.surfaceY+.04,0,.6))
+  g.add(box(3.3,.03,.95,0xf4f6f8,0,pad.surfaceY+.015,0,.6))
   const lampMat = new T.MeshBasicMaterial({color:0xffb02e})
   for (let i = 0;i < 10;i++) {
     const a = i/10*Math.PI*2
@@ -1208,11 +1288,18 @@ function createHelicopterUnit(ctx,def,shared = null) {
   searchHousing.add(searchLens)
   details.add(searchHousing)
   // Belly hook and hoist cable down to the swing anchor point.
+  // The hook hangs below skid level in flight, so it retracts as
+  // the ship settles onto a pad (update lifts this group) instead
+  // of sinking through the deck.
   details.add(box(.22,.3,.22,dark,0,-1.88,.05))
-  details.add(tube(V3(0,-1.95,.05),V3(0,-2.43,0),.035,0x333842))
+  const bellyHook = new T.Group()
+  bellyHook.name = 'belly-hook'
+  bellyHook.userData.dynamic = true // retracted on the pad in update
+  bellyHook.add(tube(V3(0,-1.95,.05),V3(0,-2.43,0),.035,0x333842))
   const hook = new T.Mesh(new T.TorusGeometry(.13,.04,8,16),mat(0x8a8f98,.35,.7))
   hook.position.set(0,-2.43,0)
-  details.add(hook)
+  bellyHook.add(hook)
+  details.add(bellyHook)
   // Wire cutters, pitot, antennas.
   // (No upper wire cutter: at this model's roof line it read as a
   // floating black square from the side.)
@@ -1530,9 +1617,7 @@ function createHelicopterUnit(ctx,def,shared = null) {
   function ensureAudio() {
     if (audio) { audio.ac.resume?.(); return }
     if (shared?.fleet || typeof AudioContext === 'undefined') return
-    try {
-      if (localStorage.getItem('swing-sound') === 'off') return
-    } catch {}
+    if (soundSwitchOff()) return
     const ac = new AudioContext()
     const buffer = ac.createBuffer(1,ac.sampleRate,ac.sampleRate)
     const data = buffer.getChannelData(0)
@@ -1547,7 +1632,7 @@ function createHelicopterUnit(ctx,def,shared = null) {
     lfo.connect(lfoGain).connect(gain.gain)
     noise.connect(filter).connect(gain).connect(ac.destination)
     noise.start(); lfo.start()
-    audio = {ac,gain,filter}
+    audio = {ac,gain,filter,lfoGain}
   }
   if (typeof addEventListener !== 'undefined') {
     addEventListener('pointerdown',ensureAudio)
@@ -1593,11 +1678,23 @@ function createHelicopterUnit(ctx,def,shared = null) {
       a.point.velocity.set(state.velocity.x+state.yawRate*oz,
         state.velocity.y,state.velocity.z-state.yawRate*ox)
     }
+    // On (or settling onto) its pad the anchor rings and belly
+    // hook hang below skid level: fade the rings out and retract
+    // the hook over the last stretch of descent so neither clips
+    // through the deck, and a parked ship offers no swing anchor.
+    const padDist = Math.hypot(state.position.x-state.pad.x,
+      state.position.z-state.pad.z)
+    const skidClear = state.position.y+SKID_Y*def.scale-
+      state.pad.surfaceY
+    const settling = padDist < 20 ? clamp(1-skidClear/.4,0,1) : 0
+    bellyHook.position.y = settling*.22
     const markerPulse = (.82+.3*Math.sin(t*4.2+def.index*1.7))*
       clamp((playerDist ?? 160)/160,1,2.4)
     for (const ring of anchorMarkers) {
       ring.scale.setScalar(markerPulse)
-      ring.material.opacity = state.present ? .95 : 0
+      ring.material.opacity = state.present && !state.landed
+        ? .95*(1-settling) : 0
+      ring.visible = ring.material.opacity > .01
     }
 
     // Nav lights: steady port/starboard, double-flash strobes,
@@ -1717,8 +1814,14 @@ function createHelicopterUnit(ctx,def,shared = null) {
     if (audio) {
       const dist = playerDist ?? 999
       const mix = helicopterAudioMix({distance:dist,wash,
-        present:state.present,rotorFactor:state.rotorFactor})
+        present:state.present,rotorFactor:state.rotorFactor,
+        muted:soundSwitchOff()})
       audio.gain.gain.setTargetAtTime(mix.gain,audio.ac.currentTime,.18)
+      // The blade chop rides on the gain param, so its depth must
+      // fall with the gain: fixed, it kept the noise audible at
+      // gain 0 (muted, absent or far), swinging the param ±.012.
+      audio.lfoGain.gain.setTargetAtTime(Math.min(.012,mix.gain),
+        audio.ac.currentTime,.18)
       audio.filter.frequency.setTargetAtTime(mix.filterHz,
         audio.ac.currentTime,.2)
     }
@@ -1732,10 +1835,14 @@ function createHelicopterUnit(ctx,def,shared = null) {
   // Pooled: shapes() runs every physics tick, pads never move, and
   // the airframe boxes only change transform. geometry.update copies
   // what it needs synchronously, so reuse is safe.
+  // Deck collider is the deck disc itself (r), not a square: the
+  // old 23x23 box left the visible rim unsupported (falling
+  // through the deck edge) and floored invisible corners.
   const padShapes = padMeshes.map((mesh,i) => {
     const pad = mesh.userData.pad
     return {id:910000+def.index*10+i,x:pad.x,y:pad.surfaceY-.55,
-      z:pad.z,w:23,h:1.1,d:23,yaw:pad.yaw,omega:0,
+      z:pad.z,r:HELI_PAD_RADIUS,w:HELI_PAD_RADIUS*2,h:1.1,
+      d:HELI_PAD_RADIUS*2,yaw:pad.yaw,omega:0,
       vx:0,vy:0,vz:0,tag:'helipad',grip:true,roof:true,
       heliId:def.id,name:'helipad',damage:false}
   })
@@ -1765,13 +1872,13 @@ function createHelicopterUnit(ctx,def,shared = null) {
   }
 
   function swingAnchor(origin, aim) {
-    if (!state.present) return null
+    if (!state.present || state.landed) return null
     return pickSwingAnchor(anchors,origin,aim)
   }
 
   if (!shared?.fleet) ctx.tick?.((t,dt,camera,p) => update(t,p))
   update(0)
-  return {group,fx,details,anchor,anchors,anchorMarkers,blob,def,
+  return {group,fx,details,anchor,anchors,anchorMarkers,bellyHook,blob,def,
     pad:pads[def.id],pads,padMeshes,avoidance,
     update,shapes,swingAnchor,ready,
     get state(){ return state },
@@ -1829,9 +1936,7 @@ export async function createHelicopter(ctx,tick=async()=>{}) {
   function ensureAudio() {
     if (audio) { audio.ac.resume?.(); return }
     if (typeof AudioContext === 'undefined') return
-    try {
-      if (localStorage.getItem('swing-sound') === 'off') return
-    } catch {}
+    if (soundSwitchOff()) return
     try {
       const ac = new AudioContext()
       const buffer = ac.createBuffer(1,ac.sampleRate,ac.sampleRate)
@@ -1918,6 +2023,9 @@ export async function createHelicopter(ctx,tick=async()=>{}) {
         s,i,dist:player.distanceTo ? player.distanceTo(s.position) : 999,
       })).sort((a,b) => a.dist-b.dist)
       const right = ctx.camera?.matrixWorld?.elements
+      // The Sound switch, read once for the fleet each update, so
+      // turning it off silences a rig created while it was on.
+      const muted = soundSwitchOff()
       const mixes = ranked.map(({s,dist},rank) => {
         const to = s.position.clone().sub(player)
         const radial = dist > 1
@@ -1926,7 +2034,7 @@ export async function createHelicopter(ctx,tick=async()=>{}) {
              (s.velocity.z-playerVel.z)*to.z)/dist : 0
         return helicopterAudioMix({distance:dist,
           radialVelocity:radial,wash:s.wash?.strength ?? 0,
-          present:s.present && rank < 2,rotorFactor:s.rotorFactor})
+          present:s.present && rank < 2,rotorFactor:s.rotorFactor,muted})
       })
       // Fleet loudness cap: two close ships duck each other instead
       // of summing into clipping over the rest of the mix.
@@ -1961,7 +2069,8 @@ export async function createHelicopter(ctx,tick=async()=>{}) {
     for (const u of units) for (const sh of u.shapes(t)) fleetShapes.push(sh)
     return fleetShapes }
   const swingAnchor = (origin,aim) => pickSwingAnchor(
-    units.filter(u => u.present).flatMap(u => u.anchors),origin,aim)
+    units.filter(u => u.present && !u.state.landed)
+      .flatMap(u => u.anchors),origin,aim)
   ctx.tick?.((t,dt,camera,p) => update(t,p))
   update(0)
   return {group:primary.group,fx,anchor:primary.anchor,

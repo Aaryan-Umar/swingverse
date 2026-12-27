@@ -2,11 +2,12 @@
 // motor/acrobat. Pure and allocation-free in steady state (one reused
 // state object), so it is unit-testable without a rig and cheap per tick.
 //
-// Mixamo drop-in: clips, when they land, register by name in CLIP_SLOTS
-// with the state weights below as their blend inputs (locomotion tiers,
-// crouch, emote, vault, dodge, swing catch/release...). Until then the
-// procedural overlay in anim-overlay.js consumes the same weights, so a
-// clip replaces a pose without touching the state machine.
+// Clip drop-in: the baked Mixamo and Mesh2Motion/SupaVoxel clips
+// register by name in CLIP_SLOTS with the state weights below as their
+// blend inputs (locomotion tiers, crouch, emote, vault, dodge, swing
+// catch/release...), mixed best-per-move by default ('hybrid' in
+// anim-overlay.js). The procedural overlay there consumes the same
+// weights, so a clip replaces a pose without touching this machine.
 export const CLIP_SLOTS = [
   'idle','idle_shift','idle_stretch','walk','jog','sprint','strafe_l',
   'strafe_r','backpedal','crouch_idle','crouch_walk','turn_l','turn_r',

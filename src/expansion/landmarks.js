@@ -72,12 +72,15 @@ export function detailVisible(dist, range, wasVisible) {
 // ---- materials -------------------------------------------------------
 
 const PBR = {
-  brick: {color:new URL('../../art/textures/ambientcg-bricks097/color.ktx2', import.meta.url).href,
-    normal:new URL('../../art/textures/ambientcg-bricks097/normal.ktx2', import.meta.url).href,
-    roughness:new URL('../../art/textures/ambientcg-bricks097/roughness.ktx2', import.meta.url).href},
-  concrete: {color:new URL('../../art/textures/polyhaven-concrete-wall-008/color.ktx2', import.meta.url).href,
-    normal:new URL('../../art/textures/polyhaven-concrete-wall-008/normal.ktx2', import.meta.url).href,
-    roughness:new URL('../../art/textures/polyhaven-concrete-wall-008/roughness.ktx2', import.meta.url).href},
+  brick: {color:new URL('../../art/textures/megascans-red-brick/color.ktx2', import.meta.url).href,
+    normal:new URL('../../art/textures/megascans-red-brick/normal.ktx2', import.meta.url).href,
+    roughness:new URL('../../art/textures/megascans-red-brick/roughness.ktx2', import.meta.url).href},
+  concrete: {color:new URL('../../art/textures/megascans-smooth-concrete/color.ktx2', import.meta.url).href,
+    normal:new URL('../../art/textures/megascans-smooth-concrete/normal.ktx2', import.meta.url).href,
+    roughness:new URL('../../art/textures/megascans-smooth-concrete/roughness.ktx2', import.meta.url).href},
+  metal: {color:new URL('../../art/textures/megascans-corrugated-metal/color.ktx2', import.meta.url).href,
+    normal:new URL('../../art/textures/megascans-corrugated-metal/normal.ktx2', import.meta.url).href,
+    roughness:new URL('../../art/textures/megascans-corrugated-metal/roughness.ktx2', import.meta.url).href},
 }
 const texCache = new Map()
 // Root whose PBR images drop their CPU copy once uploaded; the image
@@ -90,12 +93,12 @@ function pbrTex(set, map) {
   const key = `${set}/${map}`
   if (!texCache.has(key)) {
     const tex = new T.Texture()
-    adoptKTX2(tex,PBR[set][map],{srgb:map==='color',repeat:true,anisotropy:8})
+    adoptKTX2(tex,PBR[set][map],{srgb:map==='color',repeat:true,anisotropy:16})
       .then(ok=>{ if(!ok)new T.TextureLoader().load(
         PBR[set][map].replace(/\.ktx2$/,'.webp'),t=>{tex.image=t.image;tex.needsUpdate=true})
         if (releaseRoot) releaseStatic(releaseRoot, {geometry:false}) })
     tex.wrapS = tex.wrapT = T.RepeatWrapping
-    tex.anisotropy = 8
+    tex.anisotropy = 16
     if (map === 'color') tex.colorSpace = T.SRGBColorSpace
     texCache.set(key, tex)
   }
@@ -119,7 +122,7 @@ function facadeTextures({cols, rows, wall, pier, glass, lit, litShare, seed}) {
     draw(canvas.getContext('2d'))
     const tex = new T.CanvasTexture(canvas)
     tex.wrapS = tex.wrapT = T.RepeatWrapping
-    tex.anisotropy = 8
+    tex.anisotropy = 16
     tex.colorSpace = T.SRGBColorSpace
     return tex
   }
@@ -206,7 +209,7 @@ function makeMaterials() {
     marble: std({roughness:.38, metalness:0, envMap:envTexture(), envMapIntensity:.5}),
     brick: std({map:pbrTex('brick','color'), normalMap:pbrTex('brick','normal'),
       roughnessMap:pbrTex('brick','roughness'), roughness:.92, metalness:0}),
-    steel: std({roughness:.34, metalness:.85, envMap:envTexture(), envMapIntensity:.6}),
+    steel: std({map:pbrTex('metal','color'), normalMap:pbrTex('metal','normal'), roughnessMap:pbrTex('metal','roughness'), roughness:.5, metalness:.7, envMap:envTexture(), envMapIntensity:.6}),
     patina: std({roughness:.62, metalness:.25, envMap:envTexture(), envMapIntensity:.5}),
     plain: std({roughness:.84, metalness:.05, envMap:envTexture(), envMapIntensity:.22}),
     // Lit detail: clock face, torch, crown windows, arched glass. One
@@ -864,12 +867,17 @@ const BUILDERS = {
 // (canvas textures fall back to flat tints in node), so tests can count
 // triangles, draw calls and colliders without a browser.
 export function buildLandmarks(city = 'sunset') {
-  const materials = makeMaterials()
+  const placements = landmarkPlacements(city)
+  // No placements (Manhattan models its own): make no materials
+  // either. makeMaterials() fetches the brick/concrete PBR sets
+  // (~0.75 MB of KTX2) the moment it runs, for buildings that
+  // will never be built.
+  const materials = placements.length ? makeMaterials() : null
   const group = new T.Group()
   group.name = 'expansion-landmarks'
   const items = []
   let tris = 0, drawCalls = 0
-  for (const place of landmarkPlacements(city)) {
+  for (const place of placements) {
     const built = BUILDERS[place.id]()
     const main = built.main.build(materials, place.id)
     const detail = built.detail.build(materials, `${place.id}-detail`)
@@ -992,11 +1000,12 @@ export function createLandmarks(ctx, {motor} = {}) {
     }
   }
 
-  const glowMats = [built.materials.limestone, built.materials.glass]
+  const glowMats = built.materials
+    ? [built.materials.limestone, built.materials.glass] : []
   let lastLamp = -1
   function step(dt, player, lamp = 0) {
     // Night: lit windows and the glow bucket fade in with the lamps.
-    if (Math.abs(lamp - lastLamp) > .01) {
+    if (built.materials && Math.abs(lamp - lastLamp) > .01) {
       lastLamp = lamp
       for (const m of glowMats) m.emissiveIntensity = lamp * .7
       const g = .16 + lamp * .66

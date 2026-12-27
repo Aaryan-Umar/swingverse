@@ -55,7 +55,11 @@ export function paintStudio(ctx) {
     if(map){
       defines.CARD=1
       if(transparent)defines.CARD_TRANSPARENT=1
-      if(map.anisotropy===1)map.anisotropy=ctx.low?2:4
+      // Up to 16x anisotropy on oblique surfaces (rendering-skill
+      // guidance), capped by the device; streets and facades stay
+      // sharp at grazing angles instead of smearing.
+      if(map.anisotropy===1)map.anisotropy=ctx.low?2:
+        Math.min(16,ctx.renderer.capabilities.getMaxAnisotropy())
     }
     if(u.weave)defines.SURFACES=1
     const mat=new T.ShaderMaterial({

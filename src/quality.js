@@ -12,13 +12,15 @@ import {FRAME_BUDGET} from './budget.js'
 //   shaftDivisor the light-shaft buffer is 1/n of the frame on each side
 //   detail       multiplier on the distance at which small props are drawn
 //   crowd        multiplier on how far away people and traffic are animated
+//   motionBlur   first-person motion-blur taps in the finish pass (0 = off:
+//                the bare level never pays for it, whatever the setting)
 //   floor        lowest render scale of this level, as a fraction of the way
 //                from full resolution (0) to the pixel floor (1)
 export const levels=[
-  {name:'full',samples:4,softShadows:true,shaftDivisor:3,detail:1,crowd:1,floor:.4},
-  {name:'trim',samples:2,softShadows:true,shaftDivisor:3,detail:.85,crowd:1,floor:.7},
-  {name:'lean',samples:0,softShadows:false,shaftDivisor:5,detail:.7,crowd:.8,floor:1},
-  {name:'bare',samples:0,softShadows:false,shaftDivisor:6,detail:.5,crowd:.6,floor:1.18}
+  {name:'full',samples:4,softShadows:true,shaftDivisor:3,detail:1,crowd:1,motionBlur:6,floor:.4},
+  {name:'trim',samples:2,softShadows:true,shaftDivisor:3,detail:.85,crowd:1,motionBlur:5,floor:.7},
+  {name:'lean',samples:0,softShadows:false,shaftDivisor:5,detail:.7,crowd:.8,motionBlur:4,floor:1},
+  {name:'bare',samples:0,softShadows:false,shaftDivisor:6,detail:.5,crowd:.6,motionBlur:0,floor:1.18}
 ]
 export const modes=['auto','high','low']
 // Main-thread effort: a device bound by its CPU rather than its GPU gains

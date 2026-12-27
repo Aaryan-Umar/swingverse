@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {LANDMARK_INTERIORS, INTERIOR_TYPES, INTERIOR_LOD,
-  SLICE_PLACEMENTS, guideState, roomWorld, STREET_Y} from '../src/expansion/interiors.js'
-import {entryPrompt, ENTRY_TOAST} from '../src/hud.js'
+  SLICE_PLACEMENTS, guideState, roomWorld, STREET_Y,
+  INTERIOR_WARM_MARGIN, interiorWarmDue, INTERIOR_LOD_HYSTERESIS,
+  interiorLodVisible} from '../src/expansion/interiors.js'
+import {entryPrompt, ENTRY_TOAST, TOAST_KEY} from '../src/hud.js'
 import {SUNSET_LANDMARKS} from '../src/expansion/landmarks.js'
 
 test('exactly five key landmark interiors, no generic buildings', () => {
@@ -91,6 +93,32 @@ test('guide state picks the prompt for where the player stands', () => {
   assert.equal(guideState(b, {x: 900, y: STREET_Y, z: 900}), null)
 })
 
+test('Flatiron gallery counts as inside, exit at the prow door', () => {
+  // Sunset Flatiron: room centre (-170,-852), W22 D34, prow street
+  // door (-170,-814), so the glazed gallery runs 21 m from the
+  // lobby doorway (z=-835) to the street door. Walking it used to
+  // prompt "Enter … walk through the glowing street door", then
+  // "follow the glowing street door" back out, then at the lobby
+  // doorway "leave … for the sidewalk" — all after entering.
+  const b = [{name: 'Flatiron Building', room: 'Lobby', galleryLen: 21,
+    cell: {cx: -170, cz: -852, floorY: STREET_Y, W: 22, D: 34, H: 13, yaw: 0},
+    entry: {streetDoor: {x: -170, y: STREET_Y, z: -814}},
+    exit: {x: -170, y: STREET_Y, z: -836},
+    leave: {x: -170, y: STREET_Y, z: -812}}]
+  const at = (x, z, y = STREET_Y) => guideState(b, {x, y, z})
+  assert.equal(at(-170, -810).kind, 'streetDoor') // sidewalk, not yet in
+  assert.equal(at(-170, -816).kind, 'exit') // just inside the prow door
+  assert.equal(at(-170, -824).kind, 'inside') // mid-gallery
+  assert.equal(at(-170, -830).kind, 'inside')
+  assert.equal(at(-170, -836).kind, 'inside') // lobby doorway, not leaving
+  assert.equal(at(-170, -852).kind, 'inside') // lobby centre
+  assert.equal(at(-170, -824).exitDir, 'south')
+  assert.match(entryPrompt(at(-170, -824)), /leave through the glowing doorway/)
+  // Beside the gallery glass or above its roof is not inside.
+  assert.notEqual(at(-164, -824)?.kind, 'inside')
+  assert.notEqual(at(-170, -824, STREET_Y + 9)?.kind, 'inside')
+})
+
 test('prompt wording tells the player how to get in and out', () => {
   assert.match(entryPrompt({kind: 'streetDoor', name: 'Grand Central Terminal',
     room: 'Main Concourse'}), /walk through the glowing street door/)
@@ -109,6 +137,10 @@ test('prompt wording tells the player how to get in and out', () => {
   assert.equal(entryPrompt(null), null)
   assert.match(ENTRY_TOAST, /Grand Central/)
   assert.match(ENTRY_TOAST, /glowing street door/)
+  // The once-ever toast persists: its storage key is defined
+  // (it was referenced but missing, so it re-showed every session).
+  assert.equal(typeof TOAST_KEY, 'string')
+  assert.ok(TOAST_KEY.length > 0)
 })
 
 test('sourced slices fit their rooms and the lazy chunk stays in budget', async () => {
@@ -145,4 +177,59 @@ test('sourced slices fit their rooms and the lazy chunk stays in budget', async 
         `${l.id} ${p.slice} height under ceiling`)
     }
   }
+})
+
+test('interior PBR sets wait until a door is within range', async () => {
+  const {interiorPbrDue, INTERIOR_PBR_RANGE} =
+    await import('../src/expansion/interiors.js')
+  // Sunset spawn is over a kilometre from the nearest door; rooms
+  // draw inside 260 m, so the trigger must sit between the two.
+  assert.ok(INTERIOR_PBR_RANGE > INTERIOR_LOD.room)
+  assert.equal(interiorPbrDue(1100), false)
+  assert.equal(interiorPbrDue(INTERIOR_PBR_RANGE), false)
+  assert.equal(interiorPbrDue(INTERIOR_PBR_RANGE-1), true)
+  assert.equal(interiorPbrDue(0), true)
+})
+
+test('a room warms before it can draw, not at spawn distance', () => {
+  // Warming is due strictly outside the room LOD (the group is still
+  // culled, so the work hides in idle slices), with swing warning to
+  // spare, and scales with the quality detail like the LOD itself.
+  assert.ok(INTERIOR_WARM_MARGIN >= 100)
+  assert.equal(interiorWarmDue(INTERIOR_LOD.room + INTERIOR_WARM_MARGIN - 1), true)
+  assert.equal(interiorWarmDue(INTERIOR_LOD.room + INTERIOR_WARM_MARGIN), false)
+  assert.equal(interiorWarmDue(1500), false)
+  assert.equal(interiorWarmDue(INTERIOR_LOD.room * .5 + INTERIOR_WARM_MARGIN - 1, .5), true)
+  assert.equal(interiorWarmDue(INTERIOR_LOD.room * .5 + INTERIOR_WARM_MARGIN, .5), false)
+})
+
+test('interior LOD hysteresis: no flicker on the boundary, same first sight', () => {
+  // Approaching shows at exactly the old ranges (warming/first-sight
+  // budgets unchanged); leaving holds through the 6% band, then culls.
+  for (const range of [INTERIOR_LOD.room, INTERIOR_LOD.porch,
+      INTERIOR_LOD.marker]) {
+    assert.equal(interiorLodVisible(range - .01, range, false), true)
+    assert.equal(interiorLodVisible(range, range, false), false)
+    assert.equal(interiorLodVisible(range, range, true), true)
+    const edge = range * (1 + INTERIOR_LOD_HYSTERESIS)
+    assert.equal(interiorLodVisible(edge - .01, range, true), true)
+    assert.equal(interiorLodVisible(edge, range, true), false)
+    // Swinging/hovering +-3 m about the boundary for 10 s at 60 fps
+    // toggled a bare threshold 9 times; latched, it never toggles
+    // once shown, and never shows early while still outside.
+    for (const start of [true, false]) {
+      let on = start, toggles = 0
+      for (let i = 0; i < 600; i++) {
+        const d = range + 3 * Math.sin(i / 60 * Math.PI)
+        const v = interiorLodVisible(d, range, on)
+        if (v !== on) { toggles++; on = v }
+      }
+      // From outside it shows on the first inward crossing, then holds.
+      assert.equal(toggles, start ? 0 : 1, `${range} m from ${start}`)
+      assert.equal(on, true)
+    }
+  }
+  // The band scales with the quality-scaled range it is handed.
+  assert.equal(interiorLodVisible(135, INTERIOR_LOD.room * .5, true), true)
+  assert.equal(interiorLodVisible(135, INTERIOR_LOD.room * .5, false), false)
 })

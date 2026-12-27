@@ -103,13 +103,17 @@ test('the Worker names the country on the page alone, and ?country= only off Clo
   assert.equal(told(new Request('https://example.com/'), new URL('https://example.com/')), null)
 })
 
-test('U opens the tuner, nothing else in the game uses it, and a gamepad reaches the pill in the pause menu', () => {
+test('U opens the tuner, nothing else in the game uses it, and a gamepad reaches it with LT+D-pad up', () => {
   const src = p => readFileSync(new URL('../src/'+p, import.meta.url), 'utf8')
   const controls = src('game/controls.js')
   assert.equal(controls.match(/KeyU/g)?.length, 1)
   assert.match(controls, /KeyU:'openRadio'/)
   assert.equal(controls.match(/'openRadio'/g)?.length, 1)
-  assert.doesNotMatch(src('game/input/gamepad.js'), /openRadio/)
+  // A pad's LT+D-pad up/down are U/M, in play and paused (the tuner
+  // pauses the game, so the chord must close it too; gamepad.test.mjs).
+  const pad = src('game/input/gamepad.js')
+  assert.equal(pad.match(/invoke\('openRadio'\)/g)?.length, 2)
+  assert.equal(pad.match(/invoke\('toggleMusic'\)/g)?.length, 2)
   // The pill is kept through a pause with keep(), whose pieces a gamepad's
   // D-pad walks to by default.
   assert.match(src('game/input/keep.js'), /pad = true/)

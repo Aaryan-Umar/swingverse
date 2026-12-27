@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createHealth, fallDamage, impactDamage, carDamage} from '../src/expansion/health.js'
+import {createHealth, fallDamage, impactDamage, carDamage, deathFeedback} from '../src/expansion/health.js'
 import {helicopterAt, rotorHit, bodyHit} from '../src/expansion/helicopter.js'
 import {createExpansionSettings} from '../src/expansion/settings.js'
 
@@ -28,6 +28,24 @@ test('health regenerates after quiet and death sticks', () => {
   assert.equal(h.heal(50),0,'dead stays dead')
   h.step(10); assert.equal(h.hp,0)
   h.revive(); assert.equal(h.hp,100)
+})
+
+test('every death kind gets a cause title and respawn guidance', () => {
+  // Kinds dealt across expansion/index.js, combat.js, subway.js and
+  // helicopter.js (lethal hurt and direct kill alike).
+  const kinds = ['fall','water','building','car','train','combat',
+    'helicopter','rotor','tail-rotor']
+  for (const kind of kinds) {
+    const f = deathFeedback(kind)
+    assert.ok(f.title.length > 0, kind)
+    assert.match(f.guidance,/Respawning/,kind)
+  }
+  assert.equal(deathFeedback('rotor').title,'ROTOR KILL')
+  assert.equal(deathFeedback('tail-rotor').title,'ROTOR KILL')
+  assert.notEqual(deathFeedback('fall').title,deathFeedback('car').title,
+    'cause is named, not one generic banner')
+  assert.equal(deathFeedback('impact').title,'WASTED','unknown kind falls back')
+  assert.equal(deathFeedback(undefined).title,'WASTED')
 })
 
 test('impact and car damage thresholds', () => {

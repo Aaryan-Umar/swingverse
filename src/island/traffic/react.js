@@ -32,45 +32,73 @@ export const densityKeep = (id,scale) =>
 // `across` the player's lateral offset from the lane centre, heights in
 // metres above the street. Pure, so the triggers are unit-testable.
 export function nativeReaction({gap,across,speed=0,playerHeight,wid=1.9,len=4.6,
-    wasInLane=false}) {
+    wasInLane=false,playerVy=0}) {
+  // A player dropping fast into the lane is braked for before they
+  // arrive: at vy < -4 the height in ~0.45 s is what matters, so the
+  // driver is already slowing instead of meeting them at full pace
+  // the frame they cross head height. Rising (swing pendulum) or
+  // merely passing overhead low and level does not trigger it.
+  const droppingIn = playerVy < -4 && playerHeight >= 3.4 &&
+    playerHeight+playerVy*.45 < 3.4
   // Hysteresis: once a driver is braking for the player, the player
   // must clear the lane by a wider margin before they pull away, so a
   // player on the lane edge cannot toggle the obstacle on and off.
   const inLane = Math.abs(across) < wid/2+(wasInLane ? 1.15 : .85) &&
-    playerHeight < 3.4 && gap > -1
+    (playerHeight < 3.4 || droppingIn) && gap > -1
   const onRoof = Math.abs(across) < wid/2+.3 && gap < 0 && gap > -len &&
     playerHeight >= 1.1 && playerHeight < 3.6
   return {
-    inLane,onRoof,
+    inLane,onRoof,droppingIn,
     brake:inLane && gap < 36,
     stop:inLane && gap < 11,
     // Honk while closing, and keep honking (rate-limited by the caller)
-    // at a player standing in front of the stopped car.
-    honk:inLane && gap < 30 && (speed > 2 || gap < 11),
+    // at a player standing in front of the stopped car. Not at one
+    // still falling out of the sky — brake first, honk on arrival.
+    honk:inLane && playerHeight < 3.4 && gap < 30 &&
+      (speed > 2 || gap < 11),
     speedCap:onRoof ? 3.5 : Infinity, // crawl with a rider on the roof
     obstacleGap:inLane ? Math.max(0,gap) : Infinity
   }
 }
 
 // Obstacle a driver brakes for when a pedestrian is crossing ahead:
-// bumper gap to the nearest crosser in (or about to enter) the lane,
-// checking where they are and where they will be in half a second so
-// a driver yields at the zebra instead of driving through people.
-// `peds` is the expansion's pooled crossing list {x,z,vx,vz}; empty
-// (the common case) costs one length check. Returns Infinity clear.
-export function pedObstacle({x,z,dx,dz,len=4.6,wid=1.9},peds) {
+// bumper gap to the nearest crosser in the lane, or about to step
+// into it in time to meet the car. The old half-second lookahead
+// braked too late for a crosser stepping off the kerb: at 8 m/s a
+// pedestrian 3.2 m out from the lane centre 12 m ahead was nosed
+// into (gap -0.9 m) because braking only began once they were
+// within the lane band. So a crosser outside the band is yielded to
+// when their time in the band overlaps the car's time occupying
+// their line (bumper arrival to tail clearing, .45 s of margin
+// either way) — and not when they will have cleared, or only step
+// in, after the car has passed, which was phantom braking for a
+// zebra already emptying. A stopped car judges arrival at a crawl
+// pace, so it still holds for someone stepping in just ahead.
+// `peds` is the expansion's pooled crossing list {x,z,vx,vz} (only
+// people committed to crossing are published); empty (the common
+// case) costs one length check. Returns Infinity clear.
+export function pedObstacle({x,z,dx,dz,len=4.6,wid=1.9,speed=8},peds) {
   if (!peds?.length) return Infinity
+  const band = wid/2+.55
+  const pace = Math.max(speed,3)
   let best = Infinity
   for (const ped of peds) {
     const rx = ped.x-x, rz = ped.z-z
     if (rx*rx+rz*rz > 55*55) continue
-    for (const t of [0,.5]) {
-      const px = rx+(ped.vx||0)*t, pz = rz+(ped.vz||0)*t
-      const gap = px*dx+pz*dz-len/2
-      const across = px*-dz+pz*dx
-      if (gap > -1.5 && gap < best && Math.abs(across) < wid/2+.55)
-        best = Math.max(0,gap)
-    }
+    const gap = rx*dx+rz*dz-len/2
+    if (gap <= -1.5 || gap >= best) continue
+    const across = rx*-dz+rz*dx
+    if (Math.abs(across) < band) { best = Math.max(0,gap); continue }
+    // Outside the band: when (if ever) they cross it, from their
+    // lateral pace toward it. Walking away or along the pavement
+    // never enters, however close the line ahead.
+    const vAcross = (ped.vx||0)*-dz+(ped.vz||0)*dx
+    if (across*vAcross >= 0) continue
+    const tIn = (Math.abs(across)-band)/Math.abs(vAcross)
+    const tOut = (Math.abs(across)+band)/Math.abs(vAcross)
+    const ahead = Math.max(0,gap)
+    if (tIn < (ahead+len)/pace+.45 && tOut > ahead/pace-.45)
+      best = ahead
   }
   return best
 }
@@ -203,7 +231,7 @@ export function createNativeTraffic({cars,positions,shared}) {
         const nativeSpeed = scratch.speed[id]
         const react = nativeReaction({gap,across,
           speed:s ? s.speed : nativeSpeed,playerHeight,wid,len,
-          wasInLane:!!s?.inLane})
+          wasInLane:!!s?.inLane,playerVy:player.vy||0})
         if (s) s.inLane = react.inLane
         // Obstacle: the player, or a held car ahead in this lane (the
         // queue behind a stopped car stops too; native spacing is left

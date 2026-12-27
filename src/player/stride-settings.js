@@ -1,4 +1,5 @@
-// Stride-style locomotion settings for the Dev Anim lab.
+// Stride-style locomotion settings: shaping in the default 'hybrid'
+// animation mix, and the Dev Anim lab's pure 'stride' source.
 //
 // The control scheme (ids, labels, ranges, steps, defaults) mirrors
 // Stride by Jake (@jakeackerm), patch.gg/jakey/stride, release 0.2.3,
@@ -6,8 +7,9 @@
 // latest_release.block.controls). Stride is MIT-licensed; credit to
 // Jake / jakey/stride. No Stride code is bundled — this module is an
 // original implementation of the same controls as additive shaping on
-// top of the game's clips (anim-overlay.js), so the Dev lab compares
-// Mixamo clips vs SupaVoxel/Mesh2Motion clips vs Stride-shaped clips.
+// top of the game's clips (anim-overlay.js). The default 'hybrid'
+// mix already uses its ground/vault/climb presets; the Dev lab
+// compares that mix vs Mixamo vs SupaVoxel/Mesh2Motion vs Stride.
 // Licence record: ASSET-LICENCES.md.
 
 // id, label, min, max, step, default (, unit) — as published by the API.

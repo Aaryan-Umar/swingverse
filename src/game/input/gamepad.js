@@ -10,8 +10,8 @@ const DPAD=UP|DOWN|LEFT|RIGHT
 // Keep the menu responsive even when the simulation is paused.
 export function gamepad(on, state, held, ui, invoke) {
   let index, frame, previous = 0, blocked = 0
-  let rsAt = 0, rsZoomed = false, viewAt = 0, viewHeld = false
-  let lastMode = '', lastMove = null
+  let rsAt = 0, rsZoomed = false, viewAt = 0, viewHeld = false, lbStrafe = false
+  let lastMode = '', lastMove = null, lastPullAge = Infinity
   let navDir = 0, navAt = 0, lastPoll = 0
   const pad = {x:0,y:0,run:false,crouch:false,walk:false,strafe:false,emote:null,dx:0,dy:0,zoom:0,reset,dispose:disconnect,rumble,feel,haptic}
 
@@ -38,7 +38,20 @@ export function gamepad(on, state, held, ui, invoke) {
 
   function feel(action) {
     if (!action) return
-    const { mode, move, impact } = action
+    const { mode, move, impact, pullAge = Infinity, pullQuality = 0 } = action
+    // The timed pull changes neither mode nor move, so it never
+    // rumbled: the pad said nothing about the one input whose whole
+    // point is timing. A fresh pull is the tick pullAge falls back
+    // to 0 (strand.js; an unspent tap never resets it), and the
+    // rumble grows with its quality -- a weak pull barely ticks, a
+    // perfect one lands firmer and longer than the catch itself.
+    // Near-zero age only, so a stale age first seen mid-swing does
+    // not read as a fall from the initial Infinity.
+    if (mode === 'swing' && pullAge < .05 && pullAge < lastPullAge && pullQuality >= .12) {
+      const q = Math.min(1, pullQuality)
+      rumble(.12 + .38 * q, .2 + .45 * q, 45 + 45 * q)
+    }
+    lastPullAge = pullAge
     if (move !== lastMove) {
       if (move === 'corner') rumble(.45, .55, 95)
       else if (move === 'launch') rumble(.3, .5, 70)
@@ -61,9 +74,10 @@ export function gamepad(on, state, held, ui, invoke) {
     pad.x = pad.y = pad.dx = pad.dy = pad.zoom = 0
     pad.run = false
     pad.crouch = false; pad.walk = false; pad.strafe = false; pad.emote = null; rsZoomed = true
-    navDir = 0; viewHeld = false
+    navDir = 0; viewHeld = false; lbStrafe = false
     lastMode = ''
     lastMove = null
+    lastPullAge = Infinity
   }
   function disconnect() {
     if (index === undefined) return
@@ -127,6 +141,12 @@ export function gamepad(on, state, held, ui, invoke) {
       else invoke('toggleView')
     }
     if (state.paused) {
+      // The radio's chords still work paused, as U and M do: opening the
+      // tuner pauses the game, so LT+D-pad up must also close it (and
+      // LT+D-pad down turn it on or off) rather than only move focus.
+      // Bare D-pad below still walks the menu.
+      if (lt && (down & UP)) { invoke('openRadio'); return }
+      if (lt && (down & DOWN)) { invoke('toggleMusic'); return }
       // Analog sticks: left moves focus (with repeat), right scrolls /
       // pans the map. ui.padAxes routes to the atlas when it is open.
       ui.padAxes?.(x*move, y*move, u*aim, v*aim, dt)
@@ -155,6 +175,10 @@ export function gamepad(on, state, held, ui, invoke) {
     if (lt && (down & B)) invoke('flipBack')
     if (lt && (down & RS)) invoke('hide')
     if (lt && (down & LS)) pad.walk = !pad.walk
+    // The radio, M and U on a keyboard: LT+D-pad up opens the tuner,
+    // down turns it on or off. Bare D-pad keeps the emotes below.
+    if (lt && (down & UP)) invoke('openRadio')
+    if (lt && (down & DOWN)) invoke('toggleMusic')
     if (lt && (down & X)) { /* throw, below */ }
     if (down & RS) { rsAt = now; rsZoomed = false }
     if ((up & RS) && !rsZoomed && !lt && now-rsAt < 350)
@@ -170,6 +194,12 @@ export function gamepad(on, state, held, ui, invoke) {
     if (zoomChord) rsZoomed = true
     pad.zoom = zoomChord ? (!!(bits & LB) - !!(bits & RB))*4 : 0
     pad.run = lt && !chord && !(bits & (A|B|Y|RS|LS))
+    // LT+LB is both strafe facing and sprint+crouch (the slide), so
+    // the order decides, as Shift+X and Alt+Shift are separate keys:
+    // LB pressed while LT is held crouches (and slides at speed);
+    // LT pressed while LB is held strafes at a sprint, uncrouched.
+    if ((down & LT) && (bits & LB)) lbStrafe = true
+    if (!(bits & LB) || !lt) lbStrafe = false
     pad.strafe = lt && !!(bits & LB) && !zoomChord
     held.grip.set('pad',bits & RT)
     held.jump.set('pad',(bits & A) && !lt)
@@ -179,7 +209,7 @@ export function gamepad(on, state, held, ui, invoke) {
     held.throwProp?.set('pad',chord && (bits & X))
     held.gadget?.set('pad',chord && (bits & RB))
     held.tripWeb?.set('pad',chord && (bits & RB) && (bits & LB))
-    pad.crouch = !!(bits & LB) && !zoomChord && !lt
+    pad.crouch = !!(bits & LB) && !zoomChord && !lbStrafe
     held.dodge?.set('pad',(bits & LS) && !lt)
     if (!lt && (down & DPAD)) {
       // While dancing, left/right switch the dance instead of emoting.

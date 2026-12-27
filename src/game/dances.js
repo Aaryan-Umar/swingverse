@@ -1,9 +1,10 @@
 import { DANCES } from '../player/dance.js'
 
-// G dances at once: the dance last chosen in this browser, else the first.
-// While it plays, Left and Right switch to the one before or after it, round
-// the list, and a short note names it. G again stops it, and so does
-// anything that already ends a dance: a step, a jump or a swing.
+// G (LT+Y on a pad, the Dance button on touch) dances at once: the dance
+// last chosen in this browser, else the first. While it plays, Left and
+// Right switch to the one before or after it, round the list, and a short
+// note names it. The same press again stops it, and so does anything that
+// already ends a dance: a step, a jump or a swing.
 const key = 'swing-dance'
 
 // Whether this tick's input ends a dance: a step, a jump or a swing.
@@ -22,8 +23,9 @@ export function arrows(keys, dancing) {
 }
 
 // `actor()`: whoever plays now. `say(text)` shows a short note and returns
-// a function that takes it back.
-export function dancer({actor, say=()=>()=>{}, storage=()=>localStorage}) {
+// a function that takes it back. `hint()` says how this device switches
+// the dance, for that note.
+export function dancer({actor, say=()=>()=>{}, storage=()=>localStorage, hint=()=>'← → to switch'}) {
   let hush = null
   function chosen() {
     let id = null
@@ -34,7 +36,7 @@ export function dancer({actor, say=()=>()=>{}, storage=()=>localStorage}) {
     actor().playDance(dance.id)
     try { storage().setItem(key, dance.id) } catch { /* This page only. */ }
     hush?.()
-    hush = say(`${dance.label} · ← → to switch`)
+    hush = say(`${dance.label} · ${hint()}`)
   }
   function stop() {
     if (actor().dancing) actor().toggleDance()

@@ -10,6 +10,7 @@ export {STREET_Y}
 import {createInspectionObjects} from './inspection.js'
 import {rigLight} from '../render/light-rig.js'
 import {releaseStatic} from '../render/release.js'
+import {warmGroup} from '../load.js'
 
 // Five explorable landmark interiors, replacing the ten generic
 // rooftop buildings: Grand Central Terminal's main concourse, the
@@ -73,6 +74,21 @@ import {releaseStatic} from '../render/release.js'
 // at street level now; kept only so old imports do not break.
 export const CELL_Y = STREET_Y
 export const INTERIOR_LOD = {room: 260, porch: 170, marker: 95, npcDetail: 55}
+// LOD hysteresis, as landmarks.js detailVisible already does for
+// skyline detail: the room/porch/marker ranges were bare thresholds,
+// so a player swinging or hovering with their distance oscillating
+// a few metres about 260/170/95 m toggled the whole room (47-61
+// geometries), porch or guide marker on and off every crossing
+// (measured: 9 toggles in 10 s under a +-3 m, 0.5 Hz oscillation).
+// Approaching still shows at exactly the range above -- first sight
+// and its warming budget are unchanged -- and only leaving holds
+// for a 6% band (15.6/10.2/5.7 m) before culling, tighter than the
+// skyline's 15% because a room is far more geometry than ornament.
+// Pure, for tests.
+export const INTERIOR_LOD_HYSTERESIS = .06
+export function interiorLodVisible(dist, range, wasVisible) {
+  return dist < range * (wasVisible ? 1 + INTERIOR_LOD_HYSTERESIS : 1)
+}
 
 // Placement specs per city. `centre` is the landmark centre,
 // `room` the interior's centre at ground-floor level inside the
@@ -205,6 +221,22 @@ export function roomWorld(cell, u, v) {
   return {x: cell.cx + u * c + v * sn, z: cell.cz - u * sn + v * c}
 }
 
+// The Flatiron's glazed entry gallery (room.gallery: 5.6 m wide,
+// local z = D/2 .. D/2 + galleryLen, roof at floorY + 5.42) is
+// already through the prow street door, so standing in it is
+// inside, not "near the door". The far end is the door plane
+// itself (galleryLen is derived from the door's local v), so the
+// sidewalk just outside stays outside; the width cap keeps a
+// player beside the glass from counting as in. Pure.
+export function inEntryGallery(b, player) {
+  const c = b.cell
+  if (!(b.galleryLen > 0)) return false
+  const {u, v} = roomLocal(c, player)
+  return Math.abs(u) < 2.8 && v > c.D / 2 - 1 &&
+    v < c.D / 2 + b.galleryLen &&
+    player.y > c.floorY - 2 && player.y < c.floorY + 6
+}
+
 // Where a player standing at `player` is relative to the landmarks:
 // inside a room (real ground floor, walked in through the doorway),
 // at its doorway, at a street door, or near one. Pure over building
@@ -232,11 +264,17 @@ export function guideState(buildings, player) {
   for (const b of buildings) {
     const c = b.cell
     const {u, v} = roomLocal(c, player)
-    const inside = Math.abs(u) < c.W / 2 + 1 && v < c.D / 2 + 1 &&
+    const inside = (Math.abs(u) < c.W / 2 + 1 && v < c.D / 2 + 1 &&
       v > -c.D / 2 - 1 &&
-      player.y > c.floorY - 2 && player.y < c.floorY + c.H + 2
+      player.y > c.floorY - 2 && player.y < c.floorY + c.H + 2) ||
+      inEntryGallery(b, player)
     if (inside) {
-      const exitDist = Math.hypot(player.x - b.exit.x, player.z - b.exit.z)
+      // A gallery building's way out is the prow street door at the
+      // gallery's far end, not b.exit (the room doorway into the
+      // lobby): measuring to b.exit told a player who had just
+      // walked the gallery into the lobby to leave for the sidewalk.
+      const exitAt = b.galleryLen > 0 ? b.entry.streetDoor : b.exit
+      const exitDist = Math.hypot(player.x - exitAt.x, player.z - exitAt.z)
       consider(0, exitDist < 5 ? 'exit' : 'inside', b, exitDist)
       continue
     }
@@ -282,9 +320,9 @@ const PBR = {
   marble: {color: new URL('../../art/textures/polyhaven-marble-tiles/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-marble-tiles/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-marble-tiles/roughness.ktx2', import.meta.url).href},
   terrazzo: {color: new URL('../../art/textures/polyhaven-terrazzo-tiles/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-terrazzo-tiles/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-terrazzo-tiles/roughness.ktx2', import.meta.url).href},
   woodFloor: {color: new URL('../../art/textures/polyhaven-wooden-floor-02/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-wooden-floor-02/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-wooden-floor-02/roughness.ktx2', import.meta.url).href},
-  concrete: {color: new URL('../../art/textures/polyhaven-concrete-wall-008/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-concrete-wall-008/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-concrete-wall-008/roughness.ktx2', import.meta.url).href},
-  paving: {color: new URL('../../art/textures/ambientcg-pavingstones036/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/ambientcg-pavingstones036/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/ambientcg-pavingstones036/roughness.ktx2', import.meta.url).href},
-  diamondTile: {color: new URL('../../art/textures/polyhaven-interior-tiles/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/polyhaven-interior-tiles/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/polyhaven-interior-tiles/roughness.ktx2', import.meta.url).href},
+  concrete: {color: new URL('../../art/textures/megascans-smooth-concrete/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/megascans-smooth-concrete/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/megascans-smooth-concrete/roughness.ktx2', import.meta.url).href},
+  paving: {color: new URL('../../art/textures/megascans-asphalt/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/megascans-asphalt/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/megascans-asphalt/roughness.ktx2', import.meta.url).href},
+  diamondTile: {color: new URL('../../art/textures/megascans-subway-tiles/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/megascans-subway-tiles/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/megascans-subway-tiles/roughness.ktx2', import.meta.url).href},
   carpet: {color: new URL('../../art/textures/ambientcg-carpet016/color.ktx2', import.meta.url).href, normal: new URL('../../art/textures/ambientcg-carpet016/normal.ktx2', import.meta.url).href, roughness: new URL('../../art/textures/ambientcg-carpet016/roughness.ktx2', import.meta.url).href},
 }
 const pbrCache = new Map()
@@ -292,19 +330,54 @@ const pbrCache = new Map()
 // arrives after the rooms are registered, so loading re-registers them
 // (render/release.js, idempotent).
 let releaseRoots = []
+// The PBR sets are ~4.4 MB of KTX2 for rooms that draw only inside
+// INTERIOR_LOD.room (260 m) of their centre and porches inside
+// 170 m, yet they were fetched as the rooms were built, before the
+// first frame, from a spawn over a kilometre from the nearest
+// Sunset door. The placeholder textures are registered at build
+// and adopted in place (cloneAdopted families included) once the
+// player first comes within PBR_RANGE of a door: 900 m is a long
+// swing's warning before any room or porch can draw, so nothing
+// visible changes. Pure, for tests.
+export const INTERIOR_PBR_RANGE = 900
+export const interiorPbrDue = doorDist => doorDist < INTERIOR_PBR_RANGE
+// A room group is invisible until INTERIOR_LOD.room, so the loading
+// prime (render/finish.js primeAsync, compileAsync over visible
+// objects) never compiled or uploaded it: the frame that first showed
+// a room paid every program, texture and geometry buffer at once
+// (47-61 geometries, 2.2-4.7 MB of attributes a room, measured).
+// Warming starts this far before the room can draw — a few seconds of
+// swing — and runs in idle slices (load.js warmGroup), so first sight
+// is left with nothing to send. Pure, for tests.
+export const INTERIOR_WARM_MARGIN = 160
+export const interiorWarmDue = (centreDist, lod = 1) =>
+  centreDist < INTERIOR_LOD.room * lod + INTERIOR_WARM_MARGIN
+let pbrStarted = false
+const pbrPending = []
+function loadPbrTex(tex,set,map) {
+  adoptKTX2(tex,PBR[set][map],{srgb:map==='color',repeat:true,anisotropy:8})
+    .then(ok=>{ if(!ok)new T.TextureLoader().load(
+      PBR[set][map].replace(/\.ktx2$/,'.webp'),t=>{tex.image=t.image;tex.needsUpdate=true})
+      for (const root of releaseRoots) releaseStatic(root, {geometry:false}) })
+}
+function startPbr() {
+  if (pbrStarted) return
+  pbrStarted = true
+  for (const pending of pbrPending.splice(0)) loadPbrTex(...pending)
+}
 function pbrTex(set, map, rx, ry) {
   if (typeof document === 'undefined') return null
   const baseKey = `${set}/${map}`, key = `${baseKey}/${rx}/${ry}`
   if (!pbrCache.has(baseKey)) {
     const tex = new T.Texture()
-    adoptKTX2(tex,PBR[set][map],{srgb:map==='color',repeat:true,anisotropy:8})
-      .then(ok=>{ if(!ok)new T.TextureLoader().load(
-        PBR[set][map].replace(/\.ktx2$/,'.webp'),t=>{tex.image=t.image;tex.needsUpdate=true})
-        for (const root of releaseRoots) releaseStatic(root, {geometry:false}) })
+    pbrCache.set(baseKey, tex)
+    // A set first asked for after the trigger (none today: every
+    // material is built with its room) loads at once, as before.
+    if (pbrStarted) loadPbrTex(tex,set,map)
+    else pbrPending.push([tex,set,map])
     tex.wrapS = tex.wrapT = T.RepeatWrapping
     tex.anisotropy = 8
     if (map === 'color') tex.colorSpace = T.SRGBColorSpace
-    pbrCache.set(baseKey, tex)
   }
   if (!pbrCache.has(key)) {
     // Clone shares the source, so three uploads one GPU texture for
@@ -1587,7 +1660,7 @@ function buildPorch(spec, site, threshold, nextId) {
   guide.userData.dynamic = true // chevron bobs
   group.add(guide)
   mergeStatic(group, new Set([guide]))
-  return {group, guide, chevrons, colliders,
+  return {group, guide, guideMat, chevrons, colliders,
     light: {x: threshold.x + ox * 2, y: doorY + 4.6,
       z: threshold.z + oz * 2, dist: 26, decay: 1.6}}
 }
@@ -1682,6 +1755,7 @@ export async function createInteriors(ctx, {motor, respawn, settings = null,
       id: spec.id, type: spec.name, name: spec.name, short: spec.short,
       room: spec.room, role: spec.room,
       group: room.group, sliceGroup, porch: porch.group, guide: porch.guide,
+      guideMat: porch.guideMat,
       chevrons: porch.chevrons, colliders: [...room.colliders, ...porch.colliders],
       cellColliders: room.colliders, porchColliders: porch.colliders,
       centre: {x: site.centre[0], z: site.centre[1]},
@@ -1695,6 +1769,7 @@ export async function createInteriors(ctx, {motor, respawn, settings = null,
       outYaw: room.yaw,
       lights: room.lights, porchLight: porch.light,
       npcs, waypoints: room.waypoints, inside: false, galleryLen,
+      warmed: false, lodOn: {room: false, porch: false, guide: false},
     })
     await tick('interior:' + spec.name)
   }
@@ -1747,6 +1822,7 @@ export async function createInteriors(ctx, {motor, respawn, settings = null,
         for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i)
         return u
       }
+      const staged = []
       for (const b of buildings) {
         for (const p of SLICE_PLACEMENTS[b.id] ?? []) {
           const holder = new T.Group()
@@ -1789,10 +1865,23 @@ export async function createInteriors(ctx, {motor, respawn, settings = null,
               holder.add(mesh)
             }
           }
-          b.sliceGroup.add(holder); ctx.freezeStatic?.(holder)
+          staged.push([b, holder]); ctx.freezeStatic?.(holder)
         }
       }
-      // Slice geometry/bitmaps drop their CPU copies on first draw;
+      // Warm before showing: holders used to join sliceGroup (inside a
+      // possibly visible room) the moment parsing landed, so the next
+      // frame compiled every slice material and uploaded its 29
+      // textures and geometry in one go. Staged apart, registered for
+      // CPU-copy release first (the drop rides the upload), warmed in
+      // idle slices, then added — the rooms are complete without the
+      // slices, so they simply arrive a few idle slices later.
+      const staging = new T.Group()
+      for (const [, holder] of staged) staging.add(holder)
+      releaseStatic(staging)
+      await warmGroup(ctx.renderer, staging, ctx.camera, ctx.scene,
+        'interior-slices')
+      for (const [b, holder] of staged) b.sliceGroup.add(holder)
+      // Slice geometry/bitmaps drop their CPU copies on upload;
       // revisiting reuses the GPU buffers.
       for (const b of buildings) releaseStatic(b.sliceGroup)
       Object.assign(sliceStats, mod.INTERIOR_ASSET_STATS)
@@ -1824,34 +1913,69 @@ export async function createInteriors(ctx, {motor, respawn, settings = null,
     for (const b of buildings) {
       const c = b.cell
       const {u, v} = roomLocal(c, player)
-      const inside = Math.abs(u) < c.W / 2 + 1 && v < c.D / 2 + 1 &&
+      // The entry gallery counts as inside too (inEntryGallery):
+      // sheltered from weather, and the street-door guide marker
+      // hides once the player has walked through that door.
+      const inside = (Math.abs(u) < c.W / 2 + 1 && v < c.D / 2 + 1 &&
         v > -c.D / 2 - 1 &&
-        player.y > c.floorY - 3 && player.y < c.floorY + c.H + 3
+        player.y > c.floorY - 3 && player.y < c.floorY + c.H + 3) ||
+        inEntryGallery(b, player)
       b.inside = inside
       const doorDist = Math.hypot(player.x - b.entry.streetDoor.x,
         player.z - b.entry.streetDoor.z)
       const centreDist = Math.hypot(player.x - c.cx, player.z - c.cz)
       const streetLevel = Math.abs(player.y - b.entry.streetDoor.y) < 12
       // The room shows through the facade glass, so it is drawn
-      // from the sidewalk and culled only past room LOD.
-      b.group.visible = centreDist < INTERIOR_LOD.room * lod &&
-        player.y < c.floorY + c.H + 60
+      // from the sidewalk and culled only past room LOD. The lodOn
+      // latches carry the hysteresis (interiorLodVisible) separately
+      // from `visible`, so the altitude/street-level/inside gates
+      // below still hide at once without resetting the band.
+      b.lodOn.room = interiorLodVisible(centreDist,
+        INTERIOR_LOD.room * lod, b.lodOn.room)
+      b.group.visible = b.lodOn.room && player.y < c.floorY + c.H + 60
+      // Warm before first sight, once (interiorWarmDue): programs,
+      // textures and buffers go up in idle slices while the room is
+      // still culled. Fire-and-forget; warmGroup never rejects, and
+      // spawning already inside the range is no worse than before.
+      if (!b.warmed && interiorWarmDue(centreDist, lod)) {
+        b.warmed = true
+        warmGroup(ctx.renderer, b.group, ctx.camera, ctx.scene,
+          'interior:' + b.id)
+      }
+      if (!pbrStarted && interiorPbrDue(doorDist)) startPbr()
       if (sliceState === 'idle' && doorDist < 80) loadSlices()
-      b.porch.visible = doorDist < INTERIOR_LOD.porch * lod && streetLevel
-      b.guide.visible = doorDist < INTERIOR_LOD.marker && streetLevel && !inside
-      if (b.guide.visible)
+      b.lodOn.porch = interiorLodVisible(doorDist,
+        INTERIOR_LOD.porch * lod, b.lodOn.porch)
+      b.porch.visible = b.lodOn.porch && streetLevel
+      b.lodOn.guide = interiorLodVisible(doorDist,
+        INTERIOR_LOD.marker, b.lodOn.guide)
+      b.guide.visible = b.lodOn.guide && streetLevel && !inside
+      if (b.guide.visible) {
         for (const ch of b.chevrons)
           ch.mesh.position.y = ch.y + Math.sin(elapsed * 3) * .22
+        // A slow breathing pulse on the frame/chevron so the open
+        // doorway reads as the way in from down the sidewalk,
+        // without a brighter static beacon.
+        if (b.guideMat) b.guideMat.opacity = .78 + .18 * Math.sin(elapsed * 2.4)
+      }
       if (inside || doorDist < 38) {
         // Nearest room lights fill the pool; they spill through the
         // glass onto the sidewalk as well as lighting the room.
         const sorted = [...b.lights].sort((p, q) =>
           Math.hypot(p.x - player.x, p.z - player.z) -
           Math.hypot(q.x - player.x, q.z - player.z))
-        for (const place of sorted.slice(0, 4))
-          desiredLights.push({place, intensity: 26 + 30 * lamp})
+        // Intensity eases with the player's distance to each place,
+        // so a light entering/leaving the fixed pool (or the player
+        // crossing the room) fades instead of popping.
+        for (const place of sorted.slice(0, 4)) {
+          const d = Math.hypot(place.x - player.x, place.z - player.z)
+          const fade = Math.min(1, Math.max(.35, 1.15 - d / 55))
+          desiredLights.push({place, intensity: (26 + 30 * lamp) * fade})
+        }
         if (doorDist < 30)
-          desiredLights.push({place: b.porchLight, intensity: 10 + 26 * lamp})
+          desiredLights.push({place: b.porchLight,
+            intensity: (10 + 26 * lamp) *
+              Math.min(1, Math.max(.3, 1.1 - doorDist / 42))})
       }
       // Residents wander while a player can see them (inside, or
       // through the glass from the sidewalk); frozen otherwise.
@@ -1924,7 +2048,8 @@ export async function createInteriors(ctx, {motor, respawn, settings = null,
     return inspection.step(dt, player, input)
   }
   return {step: stepWithInspection, shapes, buildings, inspection, city,
-    loadSlices, sliceStats,
+    loadSlices, sliceStats, loadPbr: startPbr,
+    get pbrStarted() { return pbrStarted },
     get sliceState() { return sliceState },
     get slicesReady() { return slicePromise }}
 }

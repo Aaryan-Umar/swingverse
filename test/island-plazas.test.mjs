@@ -40,12 +40,13 @@ test('a Financial District tile paves the open ground from each kept kerb to the
   assert.ok(r.solid.index.count > buildTile(plain,index.bands).solid.index.count)
 })
 
-test('kerbs() keeps a downtown street to its width where its fronts stand far back', () => {
+test('kerbs() keeps a street to its width where its fronts stand far back, every band', () => {
   const street = {width:12,faces:[30,12]}
   const [left,right] = kerbs(street,{band:0})
   assert.equal(left,6)
   assert.equal(right,12-PAVEMENT)
-  // Elsewhere the kerb follows the fronts.
-  assert.equal(kerbs(street,{band:4})[0],30-PAVEMENT)
+  // Every band keeps its width now (superblock grounds, 2026-12-25):
+  // the open ground is dressed, not bare land lid.
+  assert.equal(kerbs(street,{band:4})[0],6)
   assert.ok(30-PAVEMENT > 6+OPEN)
 })

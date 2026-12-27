@@ -444,7 +444,7 @@ def render(geom, atlas, prefix):
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
         px = (xx - w / 2) / scale + centre[0]
         py = centre[1] - (yy - h / 2) / scale
-        sd = L.lens_sd(np.abs(px) - 37, py - 1628, 1.04)
+        sd = L.lens_sd_across(np.abs(px) - 37, py - 1628)
         head = (np.abs(px) < 92) & (py > 1545) & (py < 1715)
         img[head & (sd < 7.0) & (sd >= -.5)] = FRAME
         img[head & (sd < -.5)] = [.97, .98, 1.0]

@@ -881,7 +881,25 @@ export function movement({table,root,uniforms,feet,eyes}) {
       leg.adjust=null
     }
   }
-  return function update(t,dt,travelSpeed,reset=false,action) {
+  // The acrobat's whole-body turn, for the first-person camera.
+  update.bodyTurn=fly.bodyTurn
+  // Re-read the rig's eyes from the final drawn pose. update()
+  // sets `eyes` mid-pose; the overlay, pose hold and wall
+  // bounds then move the head again, so a camera locked to the
+  // mid-pose eyes sat behind the drawn body at swing speed --
+  // the body going ahead of the cam (Nathan 2026-12-26). The
+  // player calls this last, after every pose layer.
+  const eyeTmp=V()
+  update.refreshEyes=()=>{
+    root.updateMatrixWorld(true)
+    eyeTmp.set(0,.107,.096).applyQuaternion(joints.head.q.clone().invert()).applyMatrix4(joints.head.b.matrixWorld)
+    // A pose layer can leave the head matrix non-finite for a
+    // tick (seen in swing captures): keep the last finite eyes
+    // rather than handing the camera a NaN to fall back from.
+    if(Number.isFinite(eyeTmp.x+eyeTmp.y+eyeTmp.z))eyes.copy(eyeTmp)
+  }
+  return update
+  function update(t,dt,travelSpeed,reset=false,action) {
     const next=action?.mode??'ground'
     feet.act=null
     const inAir=next!=='ground' && next!=='land'

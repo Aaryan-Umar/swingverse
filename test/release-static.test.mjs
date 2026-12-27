@@ -83,6 +83,35 @@ test('skinned, dynamic, rewritten and kept sources stay', () => {
   assert.equal(face.onUpdate, null, 'skinned face texture not registered')
 })
 
+test('a dynamic ancestor protects its whole subtree and shared sources', () => {
+  // Interior residents/subway commuters are animated groups of ordinary
+  // meshes; their shared accessory primitives are read on the CPU when
+  // the next figure is built, so releasing them crashed makeFigure
+  // with a null attribute array in fromBufferAttribute.
+  const root = new T.Group()
+  const sharedGeo = new T.BoxGeometry(1, 1, 1)
+  const image = {tagName: 'IMG', width: 16, height: 16}
+  const map = new T.Texture(image)
+  const material = new T.MeshStandardMaterial({map})
+  const animated = new T.Group()
+  animated.userData.dynamic = true
+  const resident = new T.Mesh(sharedGeo, material)
+  const residentChild = new T.Group()
+  residentChild.add(new T.Mesh(new T.SphereGeometry(.5, 8, 6), material))
+  animated.add(resident, residentChild)
+  const statik = new T.Mesh(sharedGeo, material)
+  root.add(animated, statik)
+  releaseStatic(root)
+  uploadGeometry(sharedGeo)
+  uploadGeometry(residentChild.children[0].geometry)
+  assert.ok(sharedGeo.attributes.position.array,
+    'geometry shared with a dynamic subtree stays')
+  assert.ok(residentChild.children[0].geometry.attributes.position.array,
+    'nested dynamic geometry stays')
+  assert.equal(map.onUpdate, null, 'dynamic texture not registered')
+  assert.equal(map.image, image)
+})
+
 test('a shared image drops only after every sharing texture uploads', () => {
   const image = {tagName: 'IMG', width: 32, height: 32}
   const a = new T.Texture(image)
