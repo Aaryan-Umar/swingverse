@@ -269,7 +269,8 @@ const out = `// Baked Mesh2Motion CC0 clips (scripts/supavoxel-bake.mjs), the
 // library SupaVoxel surfaces; source and licence record:
 // ASSET-LICENCES.md. Per frame: one world-space delta quaternion per
 // bone in SUPAVOXEL_BONES (int16, base64), plus hip delta mm. Same
-// format as mixamo-clips.js; loaded lazily for the Dev Anim lab.
+// format as mixamo-clips.js; lazy-loaded for the default 'hybrid'
+// player mix and the Dev Anim lab (NPCs only under Dev+SupaVoxel).
 export const SUPAVOXEL_BONES = ${JSON.stringify(BONE_MAP.map(([g])=>g))}
 export const SUPAVOXEL_BIND_DIRS = ${JSON.stringify(bindDirs)}
 export const SUPAVOXEL_CLIPS = ${JSON.stringify(clips,null,1)}

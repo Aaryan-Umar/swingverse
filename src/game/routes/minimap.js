@@ -5,7 +5,7 @@
 // the rim, never hidden behind the player's marker. The other players in
 // the city are small pale dots, under the checkpoints and the marker. A 2D
 // canvas, redrawn a dozen times a second; nothing is allocated per redraw.
-import { mapPlaces } from '../../map-places.js'
+import { mapPlaces, getWaypoint } from '../../map-places.js'
 
 const paper = '#ffedcf', ink = '#201b34', cool = '#47d8c7'
 const ground = '#2e2c3a', river = '#26548c', arrow = '#ff7a4a'
@@ -205,9 +205,10 @@ export function minimap(parent,blocks,water,north=[0,1]) {
       c.stroke()
       c.globalAlpha = 1
     }
-    // Explorable buildings (amber diamonds) and subway entrances
-    // (green discs) from the expansion registry, held on the rim
-    // when beyond reach so they always point the way.
+    // Explorable buildings (amber diamonds), subway entrances
+    // (green discs) and helicopters (cyan H discs, republished on
+    // a throttle as they move) from the expansion registry, held
+    // on the rim when beyond reach so they always point the way.
     for (const place of marks ? [] : mapPlaces()) {
       if (place.kind === 'exit' || place.kind === 'landmark') continue
       let x = sx(place.x,place.z)-r, y = sy(place.x,place.z)-r
@@ -218,28 +219,53 @@ export function minimap(parent,blocks,water,north=[0,1]) {
       if (collectible && d > rim) continue
       if (d > rim) { x *= rim/d; y *= rim/d }
       const crime = place.kind === 'crime'
+      const heli = place.kind === 'helicopter'
       const s2 = (place.kind === 'subway' ? 4.6 : crime ? 5.4+Math.sin(now*6)*.8
-        : collectible ? 4.2 : 4)*scale
+        : heli ? 5.2 : collectible ? 4.2 : 4)*scale
       c.beginPath()
-      if (place.kind === 'subway' || crime || collectible) c.arc(r+x,r+y,s2,0,2*Math.PI)
+      if (place.kind === 'subway' || crime || heli || collectible) c.arc(r+x,r+y,s2,0,2*Math.PI)
       else {
         c.moveTo(r+x,r+y-s2); c.lineTo(r+x+s2,r+y)
         c.lineTo(r+x,r+y+s2); c.lineTo(r+x-s2,r+y); c.closePath()
       }
       c.fillStyle = place.kind === 'subway' ? '#2fbf71' : crime ? '#ff2a3c'
+        : heli ? '#38e1ff'
         : place.kind === 'backpack' ? '#ffc24d'
         : place.kind === 'photo' ? '#7fd4ff' : '#ffb03a'
       c.fill()
       c.lineWidth = 1.6*scale
       c.strokeStyle = ink
       c.stroke()
-      if (place.kind === 'subway' || crime || collectible) {
+      if (place.kind === 'subway' || crime || heli || collectible) {
         c.font = `800 ${7*scale}px Barlow,sans-serif`
         c.textAlign = 'center'; c.textBaseline = 'middle'
-        c.fillStyle = crime ? '#fff' : '#06281a'
-        c.fillText(crime ? '!' : place.kind === 'backpack' ? 'B'
+        c.fillStyle = crime ? '#fff' : heli ? ink : '#06281a'
+        c.fillText(crime ? '!' : heli ? 'H' : place.kind === 'backpack' ? 'B'
           : place.kind === 'photo' ? '◉' : 'M',r+x,r+y+.5*scale)
       }
+    }
+    // The picked waypoint (free roam only, as its HUD guide is): a
+    // steady sun ring over its own place marker, held on the rim when
+    // beyond reach like the places above, so the pick stays findable
+    // on the corner map after the big map closes. The atlas pin is
+    // the same sun colour.
+    const wp = marks ? null : getWaypoint()
+    if (wp && Number.isFinite(wp.x) && Number.isFinite(wp.z)) {
+      let x = sx(wp.x,wp.z)-r, y = sy(wp.x,wp.z)-r
+      const d = Math.hypot(x,y), rim = edge-7*scale
+      if (d > rim) { x *= rim/d; y *= rim/d }
+      c.beginPath()
+      c.arc(r+x,r+y,6*scale,0,2*Math.PI)
+      c.lineWidth = 2.2*scale
+      c.strokeStyle = '#ffbd75'
+      c.stroke()
+      c.beginPath()
+      c.arc(r+x,r+y,2.2*scale,0,2*Math.PI)
+      c.fillStyle = '#ffbd75'
+      c.fill()
+      c.lineWidth = 1.2*scale
+      c.strokeStyle = ink
+      c.stroke()
     }
     // You, always pointing up.
     const s = 6*scale

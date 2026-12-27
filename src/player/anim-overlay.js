@@ -4,11 +4,13 @@ import { STRIDE_PRESETS, stridePose } from './stride-settings.js'
 
 // Procedural pose overlay for the free-movement layer, applied additively
 // on top of the movement/acrobat solvers so every suit shell sharing the
-// skeleton (and first-person hands, which are these same bones) inherits
-// it. Deltas are small rotations in character space: +X leans the torso
-// forward / bends a knee, -X raises a limb forward, +Z abducts the left
-// limb, +Y yaws left. When Mixamo clips land they replace these poses
-// slot by slot (see CLIP_SLOTS in free-move.js); the weights stay.
+// skeleton inherits it. That skeleton is the one body both views
+// draw (first person hides only the head), so these poses are
+// exactly the arms/legs seen from the eyes. Deltas are small rotations in character space: +X
+// leans the torso forward / bends a knee, -X raises a limb forward, +Z
+// abducts the left limb, +Y yaws left. Baked clips replace these poses
+// slot by slot (see CLIP_SLOTS in free-move.js); the weights stay. The
+// default source is the best-per-move 'hybrid' mix, not Mixamo alone.
 const X = new T.Vector3(1,0,0), Y = new T.Vector3(0,1,0), Z = new T.Vector3(0,0,1)
 const sat = v => v < 0 ? 0 : v > 1 ? 1 : v
 
@@ -25,13 +27,21 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
   const axis = new T.Vector3()
   const swing = swingPose({mode:'ground'})
   let applied = false, lastFreeTick = -1, freeStale = 0, flipAge = Infinity
+  let firstPerson = false
   let stridePhase = 0, strideAmp = 0
+  // FP realism timers (first person only; TP never reads them):
+  // release finger-flick, landing arm brace, previous mode.
+  let fpPrevMode = null, fpFlickAge = Infinity, fpBrace = 0, fpBraceImpact = 0
+  const fpVec = new T.Vector3(), fpInvRoot = new T.Quaternion()
   // Rotate one bone by `angle` about a character-space axis, composed in
   // world space against the pose the solvers just drew (parent world
   // matrices are from that pose; deltas are small enough that stale
   // parents are indistinguishable, and no per-frame allocation occurs).
   function turn(name,ax,angle) {
-    if (!angle || Math.abs(angle) < .0008) return
+    // Non-finite angle (Infinity from a division upstream) would
+    // NaN the bone quaternion and vanish the whole model
+    // (Nathan 2026-12-26: "sometimes it just disappears").
+    if (!Number.isFinite(angle) || Math.abs(angle) < .0008) return
     const bone = byName.get(name)
     if (!bone?.parent) return
     axis.copy(ax).applyQuaternion(rootQ)
@@ -46,33 +56,57 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
     turn(base+'_l',ax,angleL); turn(base+'_r',ax,angleR)
   }
 
-  // --- Mixamo clips (lazy chunk; procedural poses cover until loaded,
-  // and remain the fallback for slots with no clip yet) ---
-  let clipBones = null, clipData = null, animSource = 'mixamo'
+  // --- Baked clips, Mixamo + Mesh2Motion/SupaVoxel (lazy chunks;
+  // procedural poses cover until loaded, and remain the fallback for
+  // slots with no clip yet). Default 'hybrid' loads both libraries. ---
+  let clipBones = null, clipData = null, animSource = 'hybrid'
   const bindWorld = new Map(), bindPos = new Map()
   root.updateMatrixWorld(true)
   for (const b of bones) {
     bindWorld.set(b.name,b.getWorldQuaternion(new T.Quaternion()))
     bindPos.set(b.name,b.getWorldPosition(new T.Vector3()))
   }
-  function setClips(mod) {
+  // Best-per-move default ('hybrid', Nathan 2026-12-25): Mixamo
+  // locomotion (proven), Mesh2Motion CC0 for the combat set and the
+  // slots Mixamo lacks, Stride shaping on ground/vault/climb. The Dev
+  // Anim lab still compares the three pure sources.
+  // Launcher's Mesh2Motion clip barely moves (measured hand travel
+  // ~2 cm), so the procedural uppercut keeps that slot.
+  const SUPA_SLOTS = new Set(['jab','cross','hook','counter',
+    'finisher','groundPound','airJab','airCross','airKick','webStrike',
+    'backpedal','crouchwalk','swim','slide','wallrun','crawl'])
+  // Clip-time remap: [attack hit progress (combat.js ATTACKS hit/dur),
+  // clip strike-peak progress (measured hand/foot travel per clip)].
+  // Linear attack progress put the hook's peak (clip .7) long after
+  // its hit frame (.41); piecewise mapping lands peak on hit.
+  const CLIP_TIME = {jab:[.375,.3],cross:[.386,.4],hook:[.414,.7],
+    counter:[.36,.55],finisher:[.44,.4],groundPound:[.58,.75],
+    airJab:[.39,.5],airCross:[.4,.4],airKick:[.43,.5],webStrike:[.57,.5]}
+  const clipU = (name,u) => {
+    const m = CLIP_TIME[name]; if (!m) return u
+    const [hit,peak] = m
+    return u <= hit ? peak*u/hit : peak+(1-peak)*(u-hit)/(1-hit)
+  }
+  const libs = {}
+  function buildLib(mod) {
     // Both libraries bake to the same format (mixamo-bake.mjs /
     // supavoxel-bake.mjs); only the export prefix differs.
     const prefix = mod.MIXAMO_CLIPS ? 'MIXAMO' : 'SUPAVOXEL'
-    clipData = {}
+    const data = {}
     for (const [name,c] of Object.entries(mod[prefix+'_CLIPS']))
-      clipData[name] = {...c,quat:decode(c.data),hip:decode(c.hip)}
+      data[name] = {...c,quat:decode(c.data),hip:decode(c.hip),
+        lib:prefix==='MIXAMO'?'mixamo':'supavoxel'}
     const index = new Map(mod[prefix+'_BONES'].map((n,i) => [n,i]))
-    clipBones = []
+    const libBones = []
     const entryByName = new Map()
     for (const bone of bones) {
       if (!index.has(bone.name)) continue
       const entry = {bone,idx:index.get(bone.name),bind:bindWorld.get(bone.name),
         leg:/leg|foot|ball/.test(bone.name),parent:null,
         align:new T.Quaternion(),blended:new T.Quaternion()}
-      clipBones.push(entry); entryByName.set(bone.name,entry)
+      libBones.push(entry); entryByName.set(bone.name,entry)
     }
-    for (const entry of clipBones) {
+    for (const entry of libBones) {
       let p = entry.bone.parent
       while (p && !entryByName.has(p.name)) p = p.parent
       entry.parent = p ? entryByName.get(p.name) : null
@@ -84,10 +118,10 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
     // time the solvers have posed the figure (arms down at idle), and
     // aligning from that pose raised every clip's arms sideways.
     const from = new T.Vector3(), to = new T.Vector3(), dir = new T.Vector3()
-    for (const entry of clipBones) {
+    for (const entry of libBones) {
       // Segment child in baked-bone order (hip->spine_01, spine_03->neck),
       // matching the bake; bone order would pick a leg/shoulder instead.
-      const child = clipBones.filter(e => e.parent === entry)
+      const child = libBones.filter(e => e.parent === entry)
         .sort((a,b) => a.idx-b.idx)[0]
       from.copy(bindPos.get(entry.bone.name))
       if (child) to.copy(bindPos.get(child.bone.name))
@@ -116,36 +150,73 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
         entry.align.setFromUnitVectors(dir.normalize(),
           new T.Vector3(...mixDir).normalize())
     }
+    return {data,bones:libBones}
+  }
+  function refreshClips() {
+    const mix = libs.mixamo, supa = libs.supavoxel
+    if (animSource === 'supavoxel') {
+      clipData = supa?.data ?? null; clipBones = supa?.bones ?? []
+    } else if (animSource === 'hybrid') {
+      if (!mix && !supa) { clipData = null; clipBones = []; return }
+      clipData = {...(mix?.data ?? {})}
+      if (supa) for (const name of SUPA_SLOTS)
+        if (supa.data[name]) clipData[name] = supa.data[name]
+      clipBones = mix?.bones ?? supa.bones
+    } else {
+      clipData = mix?.data ?? null; clipBones = mix?.bones ?? []
+    }
+  }
+  function setClips(mod) {
+    const lib = buildLib(mod)
+    libs[mod.MIXAMO_CLIPS ? 'mixamo' : 'supavoxel'] = lib
+    refreshClips()
   }
   let mixamoMod = clipsOverride || null, supaMod = null
+  function loadSupa() {
+    if (supaMod) { setClips(supaMod); return }
+    import('./supavoxel-clips.js').then(mod => {
+      supaMod = mod; setClips(mod)
+    }).catch(() => {})
+  }
   if (clipsOverride) setClips(clipsOverride)
-  else import('./mixamo-clips.js').then(mod=>{ mixamoMod=mod; if(animSource!=='supavoxel') setClips(mod) }).catch(() => {})
-  // Dev anim lab (Dev Mode only, main.js): 'mixamo' current clips;
-  // 'supavoxel' the Mesh2Motion CC0 clips baked by
-  // scripts/supavoxel-bake.mjs (locomotion, combat and NPC variants),
-  // lazy-loaded on first selection; 'stride' Mixamo clips plus
-  // Stride-style shaping from stride-settings.js below.
+  else import('./mixamo-clips.js').then(mod=>{ mixamoMod=mod; setClips(mod) }).catch(() => {})
+  if (!clipsOverride && animSource === 'hybrid') loadSupa()
+  // Animation source. Default, and what Dev Mode off forces
+  // (main.js), is 'hybrid': the best-per-move mix above. The Dev
+  // Anim lab (Dev Mode only) can instead pick the pure sources to
+  // compare: 'mixamo' Mixamo clips alone; 'supavoxel' the
+  // Mesh2Motion CC0 clips baked by scripts/supavoxel-bake.mjs
+  // (locomotion, combat and NPC variants); 'stride' Mixamo clips
+  // plus Stride-style shaping from stride-settings.js below. The
+  // SupaVoxel chunk lazy-loads for 'hybrid' as well as 'supavoxel'.
   function setSource(source) {
     animSource = source
     clip.name = null; clip.weight = 0
-    if (source === 'supavoxel') {
-      if (supaMod) setClips(supaMod)
-      else {
-        clipData = null // procedural poses cover until the chunk lands
-        import('./supavoxel-clips.js').then(mod => {
-          supaMod = mod
-          if (animSource === 'supavoxel') setClips(mod)
-        }).catch(() => {})
-      }
-    } else if (mixamoMod) setClips(mixamoMod)
+    prev.name = null; prev.weight = 0
+    refreshClips()
+    if (source === 'supavoxel' || source === 'hybrid') loadSupa()
   }
-  const clip = {name:null,time:0,weight:0,rate:1,leg:1,hipY:1}
+  const clip = {name:null,time:0,weight:0,rate:1,leg:1,hipY:1,hold:false}
+  // Outgoing clip of a crossfade (see applyClip). `hold` marks a
+  // combat-clock clip: it freezes on its last sampled pose while
+  // fading instead of free-running and wrapping to frame 0.
+  const prev = {name:null,time:0,weight:0,rate:1,leg:1,hipY:1,hold:false}
   const want = {name:null,weight:0,rate:1,leg:1,hipY:1}
   const qA = new T.Quaternion(), qB = new T.Quaternion()
   const qDesired = new T.Quaternion(), qSolver = new T.Quaternion()
-  function sampleClip(c,time,idx,out) {
-    const pos = ((time % c.dur)+c.dur) % c.dur*c.fps
-    const f0 = Math.floor(pos) % c.frames, f1 = (f0+1) % c.frames
+  function sampleClip(c,time,idx,out,hold=false) {
+    // Held (combat-clock) clips clamp to the last frame instead of
+    // wrapping/interpolating back into frame 0 at the end.
+    // A non-finite clock (catchAge is Infinity until a fast
+    // catch) must never sample: pos NaN made every bone
+    // quaternion NaN and the whole body vanished mid-swing --
+    // in first person, no hand on the web at all (Nathan
+    // 2026-12-26; joints measured NaN in swing, both views).
+    if (!Number.isFinite(time)) time = 0
+    const pos = hold ? Math.max(0,Math.min(time*c.fps,c.frames-1))
+      : (((time % c.dur)+c.dur) % c.dur)*c.fps
+    const f0 = Math.floor(pos) % c.frames
+    const f1 = hold ? Math.min(f0+1,c.frames-1) : (f0+1) % c.frames
     const u = pos-Math.floor(pos)
     // Stride is the baked bone count, which may exceed clipBones if the
     // rig lacks a bone; recover it from the data length.
@@ -166,8 +237,7 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
     // SupaVoxel combat clips are named after the attacks; the clip
     // clock is the attack's own progress (applyClip), and the
     // procedural combat pose below fades out under it.
-    if (animSource === 'supavoxel' && action.combat?.name &&
-        clipData[action.combat.name])
+    if (action.combat?.name && clipData[action.combat.name]?.lib === 'supavoxel')
       set(action.combat.name,.92,1,.85,.8)
     else if (free?.slide > .35 && clipData.slide)
       set('slide',free.slide*.9,1,.9,.85)
@@ -220,53 +290,93 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
   function applyClip(dt,action,free) {
     if (!clipData || !clipBones) return
     const w = desiredClip(action,free)
+    // Crossfade on a clip change: the outgoing clip keeps fading
+    // from its current pose while the incoming one starts at once.
+    // The old single slot first decayed the old clip to <.05 before
+    // swapping (~.25 s from a locomotion weight), so a jab chained
+    // at .21 s never showed its own clip before the cross replaced
+    // it, the hook arrived after its hit frame, and every
+    // locomotion<->combat boundary dipped through the bare solver
+    // pose. Rates only: attack timing/balance are untouched, and the
+    // fade (11/s, the old decay rate) is down to ~.09 by the
+    // shortest chain interval, so dropping an older prev on a
+    // rapid re-change discards only that much weight.
     if (w.name !== clip.name) {
-      clip.weight += (0-clip.weight)*(1-Math.exp(-11*dt))
-      if (clip.weight < .05) {
-        clip.name = w.name; clip.time = 0; clip.weight = Math.max(clip.weight,0)
+      if (w.name && w.name === prev.name) {
+        // Flip back to the clip still fading out: swap slots so its
+        // phase and weight carry on instead of restarting.
+        const held = {...clip}; Object.assign(clip,prev)
+        Object.assign(prev,held)
+      } else {
+        if (clip.name && clip.weight > .01) Object.assign(prev,clip)
+        else { prev.name = null; prev.weight = 0 }
+        clip.name = w.name; clip.time = 0; clip.weight = 0
+        clip.hold = false
       }
-    } else {
-      clip.weight += (w.weight-clip.weight)*(1-Math.exp(-7*dt))
+    }
+    if (clip.name) {
+      // Combat and crossfading clips must read by the hit frame
+      // (~.15 s), so they rise at the fade rate; a lone locomotion
+      // fade-in from nothing keeps the gentler rate.
+      const rise = prev.name || action.combat?.name === clip.name ? 11 : 7
+      clip.weight += (w.weight-clip.weight)*(1-Math.exp(-rise*dt))
       clip.rate = w.rate; clip.leg = w.leg; clip.hipY = w.hipY
     }
-    if (!clip.name || clip.weight < .01) return
-    const c = clipData[clip.name]
-    if (!c) return
-    if (animSource === 'supavoxel' && action.combat?.name === clip.name)
-      clip.time = (action.combat.u || 0)*c.dur
-    else if (clip.name === 'swing') clip.time = action.catchAge || 0
-    else if (clip.name === 'flip') clip.time = flipAge*1.6
-    else if (clip.name === 'land') clip.time = (action.age || 0)*1.1
-    else if (clip.name === 'jump') clip.time = .35+(action.age || 0)*.95
-    else if (clip.name === 'vault' && free?.vaulting) clip.time = .1+free.vault*1.1
-    else if (clip.name === 'roll' && free?.dodge > 0) clip.time = (1-free.dodge)*c.dur
-    else clip.time += dt*clip.rate
-    const hipBone = byName.get('hip')
-    // Snapshot solver worlds before overwriting any local, or a child's
-    // "solver pose" already contains its parent's clip pose.
-    for (const entry of clipBones)
-      entry.bone.getWorldQuaternion(entry.solver ??= new T.Quaternion())
-    for (const entry of clipBones) {
-      const pos = sampleClip(c,clip.time,entry.idx,qDesired)
-      qDesired.premultiply(rootQ).multiply(entry.align).multiply(entry.bind)
-      const weight = clip.weight*(entry.leg ? clip.leg : 1)
-      entry.blended.copy(entry.solver).slerp(qDesired,weight)
-      if (entry.parent) {
-        invParent.copy(entry.parent.blended).invert()
-        entry.bone.quaternion.copy(invParent).multiply(entry.blended)
-      } else {
-        entry.bone.parent.getWorldQuaternion(parentQ)
-        invParent.copy(parentQ).invert()
-        entry.bone.quaternion.copy(invParent).multiply(entry.blended)
-      }
-      if (entry.bone === hipBone) {
-        const f0 = Math.floor(pos) % c.frames
-        hipBone.position.x += c.hip[f0*3]/1000*clip.weight*.6
-        hipBone.position.y += c.hip[f0*3+1]/1000*clip.weight*clip.hipY
-        hipBone.position.z += c.hip[f0*3+2]/1000*clip.weight*.4
-      }
+    if (prev.name) {
+      prev.weight += (0-prev.weight)*(1-Math.exp(-11*dt))
+      if (!prev.hold) prev.time += dt*prev.rate
+      if (prev.weight < .01) { prev.name = null; prev.weight = 0 }
     }
-    applied = true
+    const c = clip.name ? clipData[clip.name] : null
+    if (c) {
+      clip.hold = c.lib === 'supavoxel' &&
+        action.combat?.name === clip.name
+      if (clip.hold)
+        clip.time = clipU(clip.name,action.combat.u || 0)*c.dur
+      else if (clip.name === 'swing') clip.time = Number.isFinite(action.catchAge) ? action.catchAge : (action.age || 0)
+      else if (clip.name === 'flip') clip.time = flipAge*1.6
+      else if (clip.name === 'land') clip.time = (action.age || 0)*1.1
+      else if (clip.name === 'jump') clip.time = .35+(action.age || 0)*.95
+      else if (clip.name === 'vault' && free?.vaulting) clip.time = .1+free.vault*1.1
+      else if (clip.name === 'roll' && free?.dodge > 0) clip.time = (1-free.dodge)*c.dur
+      else clip.time += dt*clip.rate
+    }
+    // Outgoing first, then incoming over it: the second pass
+    // snapshots the first pass's pose as its base, so the result is
+    // solver -> prev (prev.weight) -> clip (clip.weight), a true
+    // crossfade with no solver dead zone in between.
+    for (const state of [prev,clip]) {
+      if (!state.name || state.weight < .01) continue
+      const data = clipData[state.name]
+      if (!data) continue
+      const hipBone = byName.get('hip')
+      // Snapshot solver worlds before overwriting any local, or a
+      // child's "solver pose" already contains its parent's clip pose.
+      const bonesFor = libs[data.lib]?.bones ?? clipBones
+      for (const entry of bonesFor)
+        entry.bone.getWorldQuaternion(entry.solver ??= new T.Quaternion())
+      for (const entry of bonesFor) {
+        const pos = sampleClip(data,state.time,entry.idx,qDesired,state.hold)
+        qDesired.premultiply(rootQ).multiply(entry.align).multiply(entry.bind)
+        const weight = state.weight*(entry.leg ? state.leg : 1)
+        entry.blended.copy(entry.solver).slerp(qDesired,weight)
+        if (entry.parent) {
+          invParent.copy(entry.parent.blended).invert()
+          entry.bone.quaternion.copy(invParent).multiply(entry.blended)
+        } else {
+          entry.bone.parent.getWorldQuaternion(parentQ)
+          invParent.copy(parentQ).invert()
+          entry.bone.quaternion.copy(invParent).multiply(entry.blended)
+        }
+        if (entry.bone === hipBone) {
+          const f0 = Math.floor(pos) % data.frames
+          hipBone.position.x += data.hip[f0*3]/1000*state.weight*.6
+          hipBone.position.y += data.hip[f0*3+1]/1000*state.weight*state.hipY
+          hipBone.position.z += data.hip[f0*3+2]/1000*state.weight*.4
+        }
+      }
+      applied = true
+    }
   }
   function apply(t,dt,action,reset) {
     applied = false
@@ -503,12 +613,13 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
       turn('spine_02',X,-.09); both('upperleg',X,.1)
       both('foot',X,.3); turn('head',X,-.18)
     }
-    // Stride-style shaping (Dev anim lab; stride-settings.js, tuned
-    // ground/vault/climb presets over the Mixamo clips). Additive on
+    // Stride-style shaping (stride-settings.js, tuned
+    // ground/vault/climb presets; part of the default 'hybrid' mix
+    // and of the Dev lab's pure 'stride' source). Additive on
     // top of the clip so footwork stays the clip's; the gait phase
     // advances at the preset's cadence, handling sets how fast the
     // shaping blends in and out.
-    if (animSource === 'stride') {
+    if (animSource === 'stride' || animSource === 'hybrid') {
       const vaulting = !!free?.vaulting
       const climbing = action.mode === 'wall' && !vaulting
       const grounded = loco && (action.mode==='ground'||action.mode==='land')
@@ -524,7 +635,7 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
         const turnIn = loco ? Math.max(-1,Math.min(1,
           loco.dirAngle*loco.strafe+loco.strafeSide*loco.strafe*.6)) : 0
         const p = stridePose(preset,{speed:action.speed||0,
-          turn:turnIn,phase:climbing ? free.climbPhase : stridePhase})
+          turn:turnIn,phase:climbing ? (free?.climbPhase ?? stridePhase) : stridePhase})
         const w = strideAmp*(climbing ? 1-.6*clipOn('climb','climbup','hang')
           : vaulting ? 1-.55*clipOn('vault') : 1)
         if (w > .01) {
@@ -551,14 +662,15 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
     }
     // Combat poses (expansion/combat.js): anticipation winds the
     // shoulder/hip back, strike snaps through with torso rotation,
-    // recovery returns to guard. Same bones in FP and TP.
+    // recovery returns to guard. Poses the TP skeleton here; the
+    // FP sees this same envelope on the real body.
     const cb = action.combat
     if (cb?.name) {
       // Under a SupaVoxel combat clip the procedural pose mostly
       // fades out (a residue keeps the guard hand and weight shift).
-      const clipFade = animSource === 'supavoxel' && clip.name === cb.name
+      const clipFade = clipData?.[clip.name]?.lib === 'supavoxel' && clip.name === cb.name
         ? 1-.85*clip.weight : 1
-      const wind = cb.wind*clipFade, strike = cb.strike*clipFade
+      const wind = (cb.wind||0)*clipFade, strike = (cb.strike||0)*clipFade
       const side = cb.side || 1
       const lead = side > 0 ? '_r' : '_l', off = side > 0 ? '_l' : '_r'
       const punch = (arm,shoulder,elbow,twist) => {
@@ -618,7 +730,7 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
         both('lowerleg',X,1.2*wind+.4*strike); turn('head',X,.3*strike)
       } else if (cb.name==='heal') {
         // Focus heal: both hands press to the chest, head bows --
-        // readable in FP (hands in frame) and TP alike.
+        // readable in TP and FP alike, on the real body.
         both('upperarm',X,-.95*strike); both('lowerarm',X,-2.15*strike)
         turn('spine_02',X,.22*strike); turn('head',X,.34*strike)
         if (hip) hip.position.y-=.05*strike
@@ -666,8 +778,9 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
       // twist/lean/dip per move, so every press rotates hips and
       // shoulders, loads and drives the spine, drops the hips in
       // the coil and steps the off leg in through the strike --
-      // the arm is the last link, not the whole move. Same bones
-      // in FP (hands/shoulders read it) and TP (full silhouette).
+      // the arm is the last link, not the whole move. TP reads the
+      // full silhouette here; FP reads it through the camera motion
+      // and the FP hands are these same hands.
       if (cb.twist!==undefined && !['heal','webShot'].includes(cb.name)) {
         const tw=-side*cb.twist*clipFade, ln=(cb.lean||0)*clipFade
         turn('spine_03',Y,tw*.55); turn('spine_02',Y,tw*.3)
@@ -698,7 +811,206 @@ export function createAnimOverlay(bones,root,clipsOverride=null) {
       turn('head',X,-.14-.1*bob)
       turn('spine_03',Z,.08*bob)
     }
+    // First-person arm carriage: the same real arms, carried a
+    // little forward of the third-person pose so the hands enter
+    // the bottom of the frame at idle/run and the free hand reads
+    // during a swing, the way a runner's hands do. Combat, vault
+    // and swim poses already put the hands where the action is, so
+    // they are left alone; the web arm on a swing is only eased
+    // forward so it enters the top of the frame instead of hiding
+    // behind the eye. Third person never sees any of this.
+    // FP realism timers: finger flick on release, arm brace on a
+    // landing, tracked across modes whether or not a branch below
+    // consumes them this tick.
+    if (firstPerson) {
+      if (fpPrevMode === 'swing' && action.mode !== 'swing') fpFlickAge = 0
+      else fpFlickAge += dt
+      if (fpPrevMode !== 'land' && action.mode === 'land' &&
+          (action.impact || 0) > 5) {
+        fpBrace = 1; fpBraceImpact = Math.min(1,(action.impact || 0)/26)
+      } else fpBrace = Math.max(0,fpBrace-dt*2.4)
+      fpPrevMode = action.mode
+      // Look-down torso lean (spine half; eye half in
+      // first-person.js): fed action.lookPitch when wired, absent
+      // = no lean. The chest tips with the head over the feet.
+      if (Number.isFinite(action.lookPitch)) {
+        const lean = Math.min(1,Math.max(0,(action.lookPitch-.45)/.9))
+        const w = lean*lean*(3-2*lean)
+        turn('spine_02',X,.16*w); turn('spine_01',X,.09*w)
+        turn('neck',X,-.12*w)
+      }
+      // Dodge lean: shoulders and hips roll into the evade over
+      // the dodge envelope, head counter-rolls to keep the eyes
+      // level-ish, arms sweep across. Camera roll is the lens's
+      // half (first-person.js dodgeLean, same envelope).
+      if (free?.dodge > .02) {
+        const side = Math.sign(free.loco?.strafeSide || 1)
+        const w = free.dodge
+        turn('spine_03',Z,-side*.3*w); turn('hip',Z,-side*.16*w)
+        turn('head',Z,side*.18*w)
+        turn('upperarm_l',X,-.7*w); turn('upperarm_r',X,.35*w)
+        if (hip) hip.position.y -= .05*w
+      }
+    } else { fpPrevMode = action.mode; fpFlickAge = Infinity; fpBrace = 0 }
+    if (firstPerson && action.mode === 'wall' && !free?.vaulting) {
+      // FP climb / ledge hang on the real arms. Hand-over-hand:
+      // the reaching hand's fingers open, then curl into the grip
+      // as it plants, alternating on climbPhase; the body sways a
+      // little toward the planted hand. At a near standstill it
+      // reads as a one-hand hang: left hand gripped overhead,
+      // body pendulum-swaying under it, free arm dangling.
+      const ph = free?.climbPhase || 0
+      const moving = (action.speed || 0) > 1.2
+      if (moving) {
+        for (const [arm,reach] of [['_l',Math.sin(ph)],['_r',Math.sin(ph+Math.PI)]]) {
+          const grip = Math.max(0,reach)**2 // planted half of the cycle
+          const open = Math.max(0,-reach)
+          for (const d of ['index','middle','ring','pinky'])
+            for (let k2=1;k2<=3;k2++)
+              turn(d+'_0'+k2+arm,Z,.55*grip-.3*open)
+          turn('thumb_01'+arm,Z,.3*grip)
+        }
+        turn('spine_03',Z,Math.sin(ph)*.07)
+        turn('hip',Z,Math.sin(ph)*.045)
+        turn('spine_02',X,.06)
+      } else {
+        const sway = Math.sin(t*1.35)*.055
+        turn('upperarm_l',X,-.5); turn('lowerarm_l',X,-.25)
+        for (const d of ['index','middle','ring','pinky'])
+          for (let k2=1;k2<=3;k2++) turn(d+'_0'+k2+'_l',Z,.55)
+        turn('spine_03',Z,sway); turn('hip',Z,sway*.7)
+        turn('upperarm_r',X,.25+Math.sin(t*1.35-.6)*.12)
+        turn('head',Z,-sway*.6)
+      }
+    } else if (firstPerson && action.mode !== 'swim' && !free?.vaulting) {
+      if (action.combat?.name) {
+        // FP combat carriage (Nathan 2026-12-26: combat not
+        // immersive in FP; reference video guard fists at the
+        // bottom of the frame, strikes entering frame). The
+        // procedural pose is faded under SupaVoxel clips and
+        // the guard hand sat below the frame, so FP adds its
+        // own guard lift on the real arms: both fists carried
+        // up into the lower frame, the striking arm driven
+        // further forward through the strike envelope. Camera
+        // punch/lean already rides the same envelope
+        // (first-person.js). TP never sees this.
+        const cb2 = action.combat
+        const lead2 = (cb2.side || 1) > 0 ? '_r' : '_l'
+        const off2 = lead2 === '_r' ? '_l' : '_r'
+        // Impact-layer carriage (pose.carriage): air/wall strikes
+        // carry the striking hand inward and lift both hands so
+        // they stay framed; the guard hand stays up through the
+        // strike and settles in recovery.
+        const carry = cb2.carriage || {}
+        const inward = carry.inward || 0, lift = carry.lift || 0
+        const guard = carry.guard ?? .35, fwd = carry.forward || 0
+        turn('upperarm'+off2,X,-.4-.35*guard-.3*lift)
+        turn('lowerarm'+off2,X,-.75)
+        turn('upperarm'+off2,Z,(off2==='_l'?-1:1)*.18*guard)
+        turn('upperarm'+lead2,X,-.35-.55*(cb2.strike||0)-.35*lift-.25*fwd)
+        turn('lowerarm'+lead2,X,-.5+.35*(cb2.strike||0))
+        turn('upperarm'+lead2,Z,(lead2==='_l'?-1:1)*.55*inward)
+        // Fists, not open hands, in the guard.
+        for (const arm of ['_l','_r'])
+          for (const d of ['index','middle','ring','pinky'])
+            for (let k2=1;k2<=3;k2++) turn(d+'_0'+k2+arm,Z,.42)
+      } else if (action.mode === 'swing') {
+        // action.hand > 0 is the LEFT arm (tailor spool side>0
+        // is _l; fiber reel 0). This carriage previously eased
+        // the wrong arm and put the gesture on the free hand,
+        // so the web hand hid behind the eye (Nathan
+        // 2026-12-26: "I don't see my hand while swinging").
+        const web = (action.hand || 1) > 0 ? '_l' : '_r'
+        const freeArm = web === '_l' ? '_r' : '_l'
+        turn('upperarm'+freeArm,X,-2.25); turn('lowerarm'+freeArm,X,-.3)
+        turn('upperarm'+freeArm,Z,freeArm==='_l'?.45:-.45)
+        // The swing torso is prone and the solver raises the
+        // web arm overhead toward the anchor -- behind the eye
+        // in FP, free arm pointing at the ground below frame
+        // (Nathan 2026-12-26: no hand visible swinging; capture
+        // confirmed neither arm in frame). Carriage compensates
+        // the prone pitch: web arm eased down a little from
+        // overhead into the upper frame, free arm raised well
+        // past horizontal so its hand enters the lower frame.
+        turn('upperarm'+web,X,1.2); turn('lowerarm'+web,X,-.18)
+        turn('upperarm'+web,Z,web==='_l'?1.15:-1.15)
+        // The web-shoot gesture on the real finger bones
+        // (Nathan's TASM POV reference): index and pinky
+        // extended, middle and ring pressed to the palm
+        // trigger, thumb tucked -- readable close-up in FP.
+        for (const d of ['index','pinky'])
+          for (let k2=1;k2<=3;k2++) turn(d+'_0'+k2+web,Z,-.34)
+        // Grip tightens with line tension: the trigger fingers
+        // press harder and the thumb locks as the load builds.
+        const load = Math.min(1,Math.max(0,action.tension || 0))
+        for (const d of ['middle','ring'])
+          for (let k2=1;k2<=3;k2++) turn(d+'_0'+k2+web,Z,.52+.3*load)
+        turn('thumb_01'+web,Z,.3+.25*load)
+      } else if (action.move === 'wallrun') {
+        // Wall-run hand brush: the wall-side hand skims the wall
+        // for balance (fingers trailing, light contact pulses at
+        // stride rate), the free arm windmills into frame. Wall
+        // side from action.runWall in character space.
+        let side = 1
+        if (action.runWall) {
+          fpInvRoot.copy(rootQ).invert()
+          fpVec.set(action.runWall.x,0,action.runWall.z)
+            .applyQuaternion(fpInvRoot)
+          side = fpVec.x >= 0 ? 1 : -1
+        }
+        const brush = side > 0 ? '_l' : '_r'
+        const freeArm = brush === '_l' ? '_r' : '_l'
+        const skim = .5+.5*Math.sin(t*7)
+        turn('upperarm'+brush,X,-.35-.3*skim)
+        turn('upperarm'+brush,Z,(brush==='_l'?1:-1)*(.75+.2*skim))
+        turn('lowerarm'+brush,X,-.15)
+        for (const d of ['index','middle','ring','pinky'])
+          for (let k2=1;k2<=3;k2++) turn(d+'_0'+k2+brush,Z,-.18+.22*skim)
+        turn('upperarm'+freeArm,X,-.9+Math.sin(t*7+Math.PI)*.45)
+        turn('lowerarm'+freeArm,X,-.5)
+        turn('spine_03',Z,side*.12)
+      } else if (action.mode === 'ground' || action.mode === 'land') {
+        // Guard carriage on foot: fists up at the bottom of the
+        // frame (reference video), not hanging below it. At a run
+        // the arms swing phase-locked to the stride (the same
+        // stridePhase the bob rides, opposite arm to foot), the
+        // guard relaxing as pace builds.
+        const pace = Math.min(1,Math.max(0,((action.speed || 0)-2.2)/7))
+        const swingArm = Math.sin(stridePhase)*.62*pace
+        both('upperarm',X,-.72+.3*pace+swingArm,-.72+.3*pace-swingArm)
+        both('lowerarm',X,-.82+.25*pace+Math.max(0,swingArm)*.3,
+          -.82+.25*pace+Math.max(0,-swingArm)*.3)
+        both('upperarm',Z,-.16,.16)
+        // Landing brace: both hands reach forward-down to take
+        // the fall, knees dip with the camera spring, then it
+        // all eases back to guard over ~0.4 s.
+        if (fpBrace > .01) {
+          const w = fpBrace*fpBrace*(.4+.6*fpBraceImpact)
+          both('upperarm',X,-.85*w); both('lowerarm',X,.35*w)
+          both('upperleg',X,-.3*w); both('lowerleg',X,.45*w)
+          turn('spine_02',X,.22*w)
+          if (hip) hip.position.y -= .07*w
+        }
+      } else {
+        both('upperarm',X,-.55); both('lowerarm',X,-.45)
+        // Release finger flick: the web hand lets go -- fingers
+        // snap open and trail, then relax -- over ~0.3 s, on the
+        // hand that held the line.
+        if (fpFlickAge < .32) {
+          const web = (action.hand || 1) > 0 ? '_l' : '_r'
+          const u = fpFlickAge/.32
+          const flick = Math.sin(Math.min(1,u*1.15)*Math.PI)
+          turn('upperarm'+web,X,-.5*flick)
+          turn('lowerarm'+web,X,.3*flick)
+          for (const d of ['index','middle','ring','pinky'])
+            for (let k2=1;k2<=3;k2++)
+              turn(d+'_0'+k2+web,Z,-.5*flick*(1-u*.5))
+          turn('thumb_01'+web,Z,-.3*flick)
+        }
+      }
+    }
     return applied
   }
-  return {apply,setSource,get source(){return animSource}}
+  return {apply,setSource,setFirstPerson(on){firstPerson=!!on},
+    get source(){return animSource}}
 }

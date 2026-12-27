@@ -1,8 +1,8 @@
-import {Texture,NoColorSpace,MeshBasicMaterial,InstancedMesh,InstancedBufferAttribute,Scene,PerspectiveCamera} from 'three'
+import {Texture,NoColorSpace,MeshBasicMaterial,Mesh,Points,BoxGeometry,InstancedMesh,InstancedBufferAttribute,Scene,PerspectiveCamera} from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {MeshoptDecoder} from 'meshoptimizer/decoder'
-import {loadPack} from './delivery.js'
-import {perf,idle,SLICE_MS} from './perf.js'
+import {loadPack,wantedParts} from './delivery.js'
+import {perf,idle,SLICE_MS,warmPrograms,warmTextures} from './perf.js'
 import {capped,sized} from './render/budget.js'
 import {adoptKTX2} from './render/ktx2.js'
 
@@ -153,7 +153,10 @@ export async function person(id,progress=()=>{}){
 
 // sheets: the painted sheets' shares on this page (render/budget.js).
 export async function load(progress=()=>{},low=false,targets={},sheets=null){
-  const file=await loadPack(__SCENE_PARTS__,progress)
+  // A painting this city never draws (a null target) is not fetched
+  // either: its block is tagged for it at build time
+  // (scripts/scene-parts.mjs), and its place in the pack stays empty.
+  const file=await loadPack(wantedParts(__SCENE_PARTS__,targets),progress)
   const fetched=perf.span('scene download')
   const size=new DataView(file).getUint32(0,true)
   const {paintings,descriptor}=JSON.parse(new TextDecoder().decode(new Uint8Array(file,4,size)))
@@ -229,4 +232,40 @@ export function warmGeometry(renderer,root,key){
     return list.length
   }
   return idle.enqueue(key??`warm-geometry:${root.uuid??list.length}`,slice)
+}
+
+// Everything first sight of a lazy group would otherwise pay inside one
+// frame, paid ahead in idle slices: its programs compiled, its textures
+// uploaded, its geometry buffers sent. The group may be invisible or not
+// yet in the scene — that is the point — so programs are warmed through
+// a probe scene holding one tiny mesh per unique material (instanced or
+// points where the real object is, so the program key matches), compiled
+// against the page scene's lights (targetScene); compileAsync alone
+// only traverses visible objects. This is the subway's warmGroup,
+// shared: interiors warm a room on approach and their sourced slices
+// before showing them. Call once per key (a second call only repeats
+// the traverse and queueing; uploads are version-gated); never
+// rejects — a failed warm leaves first sight exactly
+// as it was. Resolves to the counts warmed, or false with no renderer.
+export async function warmGroup(renderer,root,camera,targetScene=null,key){
+  if(!renderer||!root?.traverse||!camera)return false
+  const seen=new Map()
+  root.traverse(object=>{
+    if(!object.isMesh&&!object.isPoints)return
+    const kind=object.isPoints?'p':object.isInstancedMesh?'i':'m'
+    for(const material of [object.material??[]].flat())
+      if(material)seen.set(material.uuid+':'+kind,[material,kind])
+  })
+  const probe=new Scene(),box=new BoxGeometry(.01,.01,.01)
+  for(const [material,kind] of seen.values())
+    probe.add(kind==='p'?new Points(box,material)
+      :kind==='i'?new InstancedMesh(box,material,1)
+      :new Mesh(box,material))
+  try{
+    await warmPrograms(renderer,probe,camera,targetScene)
+    const textures=await warmTextures(renderer,root,key?key+':tex':undefined)
+    const geometries=await warmGeometry(renderer,root,key?key+':geo':undefined)
+    return {materials:seen.size,textures,geometries}
+  }catch{return false}
+  finally{box.dispose()}
 }

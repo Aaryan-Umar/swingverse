@@ -6,6 +6,7 @@ import {parseKTX2,withKTX2} from '../render/ktx2.js'
 import {classifyGroundShape, STREET_Y, SIDEWALK_Y} from './streetlife.js'
 import {makeFigure, poseFigure} from './npc-figure.js'
 import {setUndergroundZones} from './subway-zones.js'
+import {createTrainFeel} from './train-feel.js'
 import {bytesFromBase64,warmGeometry} from '../load.js'
 import {warmPrograms,warmTextures} from '../perf.js'
 import {rigLight} from '../render/light-rig.js'
@@ -99,6 +100,93 @@ export function entrancesLocal() {
     ...STATION_U.map((u,i) => ({u,v:ENTRANCE_TOP_V,kind:'station',name:STATION_NAMES[i]})),
     ...EMERGENCY_U.map(u => ({u,v:EMERGENCY_TOP_V,kind:'emergency',name:'Emergency exit'}))
   ]
+}
+
+// Which sourced-asset stages are due, from where the player is.
+// The line is placed around the summit, so a plain horizontal
+// distance trigger fired every stage at spawn: ~14 MB of
+// underground-only GLB/textures downloaded in the first seconds
+// for a player who may never go below. Only the surface entrance
+// dressing is visible from the street, so it alone keeps the
+// wide 700 m trigger; the underground stages wait until the
+// player is low and near an entrance (descending to it, or
+// already below), where the procedural station/train still
+// covers the wait exactly as it did for a slow load. Pure, for
+// tests.
+export function subwayLoadDue({nearEntrance,y,underground}) {
+  const low = underground || y < STREET_Y+30
+  return {
+    entrance: nearEntrance < 700,
+    assets: underground || (low && nearEntrance < 220),
+    metro: underground || (y < STREET_Y+25 && nearEntrance < 180),
+    interior: underground || (y < STREET_Y+20 && nearEntrance < 140),
+  }
+}
+
+// Fetch one sourced-asset file as bytes. A non-OK response is a
+// failure, not a payload: without the check a 404/500 error page
+// was handed to the GLB parser, whose parse error then latched
+// the stage failed for the session. Throwing here lets the stage
+// retry below treat it like any other transient load failure.
+export async function fetchSubwayBytes(url,fetchFn=fetch) {
+  const response = await fetchFn(url)
+  if (!response.ok)
+    throw new Error(`subway asset ${url} ${response.status}`)
+  return response.arrayBuffer()
+}
+
+// Seconds before a failed stage may retry, by consecutive failure
+// count: a brief network blip recovers on the next approach, a
+// genuinely missing file is not re-downloaded every frame (or
+// every few seconds) while the player stands by the entrance.
+export function subwayRetryDelay(failures) {
+  return Math.min(120,5*3**Math.max(0,failures-1))
+}
+
+// One lazy sourced-asset stage (entrance dressing, underground
+// assets, metro slices, train interior): idle -> loading ->
+// ready, or -> failed with a backoff after which start() retries.
+// Failure used to be permanent for the session -- one dropped
+// fetch on approach and the procedural fallback stayed forever.
+// Retries are still gated by subwayLoadDue in step(), so a stage
+// only re-attempts while the player is where it is due, and the
+// attempt itself keeps the existing seamless contract: the
+// procedural shell stays up until the sourced group has warmed,
+// then swaps exactly as on a first load. start(true) is an
+// explicit caller (harness/scripts) asking to retry now, ignoring
+// the backoff; a ready or in-flight stage never re-runs. The
+// promise never rejects -- callers read state, as before.
+export function createSubwayStage(load,{clock=() => performance.now()/1000,
+    warn=(label,err) => console.warn(label,err),label}={}) {
+  let state = 'idle', promise = null, failures = 0, retryAt = 0
+  return {
+    get state() { return state },
+    get promise() { return promise },
+    get failures() { return failures },
+    get retryAt() { return retryAt },
+    canStart() {
+      return state === 'idle' ||
+        (state === 'failed' && clock() >= retryAt)
+    },
+    start(force=false) {
+      if (state === 'loading' || state === 'ready') return promise
+      if (state === 'failed' && !force && clock() < retryAt)
+        return promise
+      state = 'loading'
+      promise = (async () => {
+        try {
+          await load()
+          state = 'ready'; failures = 0
+        } catch (err) {
+          failures++
+          retryAt = clock()+subwayRetryDelay(failures)
+          state = 'failed'
+          warn(label,err)
+        }
+      })()
+      return promise
+    },
+  }
 }
 
 // Pick where the line goes. `sample(x,z)` reports {blocked,sidewalk}
@@ -324,7 +412,10 @@ export function chooseNetwork(sample,summit) {
 // state.dir / state.trackV are where it is actually heading now, and
 // state.station / state.next are actual station indices (next = where
 // the doors will next open), so prompts never have to guess a station
-// from geometry.
+// from geometry. state.dwellLeft (doors open) / state.arriveIn (doors
+// shut, seconds until they next open) carry the announcement timing,
+// so the prompt can warn "doors closing" / "now arriving" from the
+// same clock that moves the train instead of a second timer.
 export const TRAIN_CARS = 4, TRAIN_CAR_LEN = 16.4 // Dekogon car is 15.1 m
 export const TRAIN_LEN = TRAIN_CARS*TRAIN_CAR_LEN
 export const PLATFORM_LEN = 96
@@ -344,7 +435,7 @@ export function trainState(time,dir=1) {
   for (let i=0;i<3;i++) {
     if (t < DWELL) return {u:stops[i],speed:0,doors:true,at:i,
       station:order[i],next:i<2?order[i+1]:order[2],dir:now,trackV,
-      terminus:i===2,turning:false}
+      terminus:i===2,turning:false,dwellLeft:DWELL-t,arriveIn:0}
     t -= DWELL
     if (i === 2) break
     if (t < TRAVEL) {
@@ -352,7 +443,7 @@ export function trainState(time,dir=1) {
       return {u:stops[i]+(stops[i+1]-stops[i])*ease(k),
         speed:(stops[i+1]-stops[i])*easeRate(k)/TRAVEL,
         doors:false,at:-1,station:-1,next:order[i+1],dir:now,trackV,
-        terminus:false,turning:false}
+        terminus:false,turning:false,dwellLeft:0,arriveIn:TRAVEL-t}
     }
     t -= TRAVEL
   }
@@ -365,7 +456,7 @@ export function trainState(time,dir=1) {
   return {u:stops[2]+now*TURN_OUT*along,speed:now*TURN_OUT*rate,
     doors:false,at:-1,station:-1,next:order[2],
     dir:k<.5?now:-now,trackV:trackV*(1-2*ease(k)),
-    terminus:false,turning:true}
+    terminus:false,turning:true,dwellLeft:0,arriveIn:TURN-t}
 }
 // Signal aspect: red while the train on that track is approaching
 // or passing the signal, green once it has cleared.
@@ -408,6 +499,7 @@ export function boardingTrain(local,y,trains){
     if(local.u<lo||local.u>hi)continue
     return {train:train.dir??dir,dir,station,next:state.next??station,
       terminus:state.terminus??state.at>=2,offset:local.u-state.u,
+      dwellLeft:state.dwellLeft??null,
       trackV,platformV:Math.sign(trackV)*6.4}
   }
   return null
@@ -427,7 +519,8 @@ export function rideLocal(ride,state){
   return {u,v:trackV,y:TRAIN_RIDE_Y,doors:!!state.doors,station,
     speed:state.speed,dir,trackV,exitU,platformV:Math.sign(trackV)*6.4,
     next:state.next??station,turning:!!state.turning,
-    terminus:!!state.terminus}
+    terminus:!!state.terminus,
+    dwellLeft:state.dwellLeft??null,arriveIn:state.arriveIn??null}
 }
 // The one-line prompt over the platform: what Jump does right now, and
 // where the train goes next. Pure text so the wording is unit-tested;
@@ -436,38 +529,83 @@ export function rideLocal(ride,state){
 // whichever station centre happens to be nearest the player — beside
 // the rear car, or in the last metres before arrival, nearest-centre
 // names the wrong station. `nearest` only labels the generic prompt.
+// Announcement timing rides the timetable's dwellLeft/arriveIn: the
+// last DOORS_CLOSING_S of a dwell warns before the doors shut on a
+// boarder/alighter, and the last ARRIVING_S of a leg announces the
+// stop while there is still time to get ready to exit. Wording only
+// (no ticking seconds), so the HUD text still swaps once per phase.
+// States without timing (hand-built fixtures) keep the plain wording.
+const DOORS_CLOSING_S=2, ARRIVING_S=3
 export function trainPrompt({ride=null,state=null,boardable=null,nearest='',device='keyboard'}={}){
   const jump=device==='gamepad'?'A':device==='touch'?'Jump button':'Space'
   const view=device==='gamepad'?'View (tap)':device==='touch'?'Pause → View':'V'
   const toward=dir=>dir>0?STATION_NAMES.at(-1):STATION_NAMES[0]
   const name=i=>STATION_NAMES[i]??nearest
+  const closing=left=>left!=null&&left<=DOORS_CLOSING_S
   if(ride&&state){
     const dir=state.dir??ride.dir
     if(state.doors){
       const here=name(stationIndex(state,dir))
       const last=state.terminus??state.at>=2
-      return `K LINE · Doors open at ${here} · Press Jump (${jump}) to EXIT`+
-        (last?` · Terminus — stay on and the train turns around for ${toward(-dir)}`
-          :` · Stay on for ${name(state.next)}`)
+      const stay=last
+        ?` · Terminus — stay on and the train turns around for ${toward(-dir)}`
+        :` · Stay on for ${name(state.next)}`
+      if(closing(state.dwellLeft))
+        return `K LINE · Doors closing at ${here} — Press Jump (${jump}) to EXIT now`+stay
+      return `K LINE · Doors open at ${here} · Press Jump (${jump}) to EXIT`+stay
     }
-    if(state.turning)
+    if(state.turning){
+      if(state.arriveIn!=null&&state.arriveIn<=ARRIVING_S)
+        return `K LINE · Doors reopening at ${name(state.next)} (opposite platform)`+
+          ` — Press Jump (${jump}) when they open to EXIT`
       return `K LINE · Turning around at ${name(state.next)}`+
         ` · Next stop: ${name(state.next)} (opposite platform)`+
         ` · Press Jump (${jump}) at a station to EXIT`
+    }
+    if(state.arriveIn!=null&&state.arriveIn<=ARRIVING_S)
+      return `K LINE · Riding toward ${toward(dir)} · Now arriving: `+
+        `${name(state.next)} — Press Jump (${jump}) when doors open to EXIT`
     return `K LINE · Riding toward ${toward(dir)} · Next stop: `+
       `${name(state.next)} · Press Jump (${jump}) at a station to EXIT`+
       ` · ${view} first person inside the car`
   }
   if(boardable){
     const here=name(boardable.station)
-    if(boardable.terminus)
-      return `K LINE · Train stopped at ${here} · Press Jump (${jump}) to BOARD`+
-        ` · Terminus — turns around for ${toward(-boardable.dir)}`
-    return `K LINE · Train stopped at ${here} · Press Jump (${jump}) to BOARD`+
-      ` · toward ${toward(boardable.dir)} · Next stop: ${name(boardable.next)}`
+    const go=boardable.terminus
+      ?` · Terminus — turns around for ${toward(-boardable.dir)}`
+      :` · toward ${toward(boardable.dir)} · Next stop: ${name(boardable.next)}`
+    if(closing(boardable.dwellLeft))
+      return `K LINE · Doors closing at ${here} — Press Jump (${jump}) to BOARD now`+go
+    return `K LINE · Train stopped at ${here} · Press Jump (${jump}) to BOARD`+go
   }
   return `K LINE · ${STATION_NAMES.join(' — ')} · near ${nearest}`+
     ` · Board a stopped train with Jump (${jump}) · EXIT signs to street`
+}
+// The surface prompt: guidance to the nearest STATION entrance
+// only. The two emergency exits are exits, not the way to a train,
+// and the old nearest-of-all-five wording sent players to
+// "Emergency exit entrance 12 m". Pure over the entrance records
+// ({kind:'station'|'emergency',name,x,z}) and the player, so the
+// wording and the station-only rule are unit-tested. Null past
+// 320 m or high above the street, where the map's rim M discs and
+// a picked waypoint already point the way.
+export function surfacePrompt(entrances,player){
+  if(!player||player.y>=STREET_Y+90)return null
+  let best=null,bestDist=Infinity
+  for(const e of entrances??[]){
+    if(e.kind!=='station')continue
+    const d=Math.hypot(e.x-player.x,e.z-player.z)
+    if(d<bestDist){bestDist=d;best=e}
+  }
+  if(!best||bestDist>=320)return null
+  if(bestDist<=16)
+    return `SUBWAY · ${best.name} entrance here — walk down the stairs `+
+      `between the green globes to ride the K line`
+  if(bestDist<=60)
+    return `SUBWAY · ${best.name} entrance ${Math.round(bestDist)} m — `+
+      `green globes and SUBWAY sign, stairs down to the K line`
+  return `SUBWAY · ${best.name} entrance ${Math.round(bestDist)} m · `+
+    `green M on the map`
 }
 // Which car wears the detailed Sketchfab interior: the rider's car
 // while riding, the car at the player's shoulder while boarding
@@ -1516,9 +1654,13 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
       if (blade) blade.userData.replace = 'entrance'
     }
     // Station name across the sourced sign board at the far end,
-    // facing the street head so it reads on approach. Drawn always:
-    // without the sourced board it floats over the far rail as a
-    // plain station sign.
+    // facing the street head so it reads on approach. Drawn always;
+    // slim posts from the far rail carry it, so without the sourced
+    // board it reads as a mounted sign, not one floating over the
+    // rail (with the board they sit behind it).
+    for (const sd of [-1,1])
+      box(g,u+sd*1.25,Y+1.58,vTop-7.05,.07,1.3,.07,0x1f4634,
+        {rough:.45,metal:.55})
     sign(g,u,Y+2.17,vTop-6.94,2.8,1.45,
       signTexture(['SUBWAY',label],{h:384,
         accent:color===0xf2c230?'#f2c230':'#2fbf71'}),0)
@@ -1668,7 +1810,10 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
       for (let bar=-.75;bar<=.76;bar+=.25)
         box(g,end*(LINE_END-6.5),-30.1,side*5.9+bar,.05,1.25,.05,0x8b939c,
           {rough:.4,metal:.7})
-      sign(g,end*308.42,-29.55,side*5.9,1.5,.5,
+      // On the locked gate itself (LINE_END-6.5), facing the
+      // walkway: this sat at u ±308, ~65 m past the end wall,
+      // buried where no player could ever read it.
+      sign(g,end*(LINE_END-6.42),-29.55,side*5.9,1.5,.5,
         signTexture(['NO ENTRY'],{bg:'#8f1020',accent:'#ffffff',h:160}),
         end>0?-Math.PI/2:Math.PI/2)
     }
@@ -1879,8 +2024,41 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
   // ---- Sourced assets (lazy) -------------------------------------
   const assetGroup = new T.Group(); root.add(assetGroup)
   const assetZones = [] // {group,u} instanced props culled by zone
-  let assetState = 'idle', assetPromise = null
+  let subwayModule = null
+  // A rejected chunk import must not stay cached: both stages
+  // sharing this module would re-await the same rejection on
+  // every retry instead of fetching the chunk again.
+  const subwayAssetsModule = () =>
+    subwayModule ??= import('./subway-assets.js').catch(err => {
+      subwayModule = null; throw err
+    })
   const assetStats = {}
+  let texturesApplied = false
+  // Roll back one failed attempt's additions before the stage
+  // retries: attempts add instanced meshes (and, at the swap,
+  // hide the procedural stand-ins) before the last step that can
+  // fail, so re-running over a partial attempt would duplicate
+  // props/trains/slices over the procedural shell. Detach and
+  // dispose exactly what the attempt added -- geometry/materials
+  // are the parsed scene's own, shared only among its instances;
+  // the shared subwayEnv map is not the attempt's to dispose.
+  function disposeAdded(objects) {
+    const geos = new Set(), mats = new Set()
+    for (const o of objects) {
+      o.removeFromParent()
+      o.traverse(n => {
+        if (n.geometry) geos.add(n.geometry)
+        for (const m of [n.material].flat()) if (m) mats.add(m)
+        if (n.isInstancedMesh) n.dispose()
+      })
+    }
+    for (const g of geos) g.dispose()
+    for (const m of mats) {
+      for (const v of Object.values(m))
+        if (v?.isTexture && v !== subwayEnv) v.dispose()
+      m.dispose()
+    }
+  }
   let trainInstances = null
   const doorOpen = {1:0,'-1':0}
   const trainLights = trains.map(train => {
@@ -2077,18 +2255,58 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
       }
     })
   }
-  function loadAssets() {
-    if (assetPromise) return assetPromise
-    assetState = 'loading'
-    assetPromise = import('./subway-assets.js').then(async mod => {
-      await applyTextures(mod.SUBWAY_TEX)
+  // The surface entrance dressing alone (subway-entrance.bin,
+  // ~0.4 MB): the one sourced piece visible from the street, so
+  // it keeps the wide trigger and the kiosk swap timing it had.
+  // Everything else in the chunk is underground-only and loads
+  // in loadAssets() on the low/near trigger (subwayLoadDue).
+  const entranceStage = createSubwayStage(async () => {
+    const pendingShow = []
+    try {
+      const mod = await subwayAssetsModule()
+      const loader = withKTX2(new GLTFLoader().setMeshoptDecoder(MeshoptDecoder))
+      const bytes = await fetchSubwayBytes(mod.SUBWAY_GLB.entrance)
+      const scene = (await loader.parseAsync(bytes,'')).scene
+      gradeMaterials(scene)
+      const templates = templatesOf(scene,scene.getObjectByName('entrance'))
+      for (const p of placements.entrance ?? []) {
+        if (!p.group) continue
+        for (const m of addInstances(templates,
+          [placementMatrix(p)],p.group)) {
+          m.visible = false; pendingShow.push(m)
+        }
+      }
+      await warmGroup(surface,'subway-entrance')
+      for (const m of pendingShow) m.visible = true
+      for (const mesh of replaceGroups.entrance) mesh.visible = false
+      Object.assign(assetStats,mod.SUBWAY_ASSET_STATS)
+      ctx.freezeStatic?.(root)
+    } catch (err) {
+      disposeAdded(pendingShow)
+      for (const mesh of replaceGroups.entrance) mesh.visible = true
+      throw err
+    }
+  },{label:'subway entrance assets failed to load'})
+  const loadEntrance = (force=false) => entranceStage.start(force)
+  const assetStage = createSubwayStage(async () => {
+    // Underground or not, the surface dressing comes too.
+    loadEntrance()
+    const added = [], zonesBefore = assetZones.length
+    try {
+      const mod = await subwayAssetsModule()
+      // Surface textures apply once: a retry after a later GLB
+      // failure must not re-decode and replace every map.
+      if (!texturesApplied) {
+        await applyTextures(mod.SUBWAY_TEX)
+        texturesApplied = true
+      }
       const loader = withKTX2(new GLTFLoader().setMeshoptDecoder(MeshoptDecoder))
       // Sliced base64 decode (load.js) and one GLB at a time: six
       // synchronous atob+charCodeAt runs back to back, then six
       // parses fighting, was a main-thread block measured in
       // hundreds of milliseconds on the approach to an entrance.
       const parse = async (url,name) => {
-        const bytes = await (await fetch(url)).arrayBuffer()
+        const bytes = await fetchSubwayBytes(url)
         return (await loader.parseAsync(bytes,'')).scene
       }
       const trainScene = await parse(mod.SUBWAY_GLB.train,'train')
@@ -2096,8 +2314,8 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
       const tunnelScene = await parse(mod.SUBWAY_GLB.tunnel,'tunnel')
       const stationScene = await parse(mod.SUBWAY_GLB.station,'station')
       const gatesScene = await parse(mod.SUBWAY_GLB.gates,'gates')
-      const entranceScene = await parse(mod.SUBWAY_GLB.entrance,'entrance')
-      const partScenes = [propsScene,stationScene,gatesScene,entranceScene]
+      // The entrance GLB is loadEntrance()'s, on its own trigger.
+      const partScenes = [propsScene,stationScene,gatesScene]
       for (const scene of [trainScene,tunnelScene,...partScenes])
         gradeMaterials(scene)
       // Train: one InstancedMesh per body/door primitive, 8 cars.
@@ -2107,7 +2325,7 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
           const im = new T.InstancedMesh(t.geometry,t.material,
             TRAIN_CARS*2)
           im.frustumCulled = false
-          assetGroup.add(im)
+          assetGroup.add(im); added.push(im)
           // Interior-only primitives (chairs, poles, floor,
           // ceiling, ads) hide in the one car wearing the detailed
           // Sketchfab interior, or its benches share the carriage
@@ -2121,12 +2339,12 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
       // Props + station parts, instanced per kind and split into
       // zones along the line, so one station's columns/validators
       // (~232k tris whole-line) do not submit from the other end.
-      const pendingShow = []
       const zoneUs = entrancesLocal().map(e => e.u)
       const zoneOf = u => zoneUs.reduce((best,z) =>
         Math.abs(u-z) < Math.abs(u-best) ? z : best,zoneUs[0])
       const zoneGroups = new Map(zoneUs.map(u => {
         const group = new T.Group(); assetGroup.add(group)
+        added.push(group)
         assetZones.push({group,u})
         return [u,group]
       }))
@@ -2136,18 +2354,9 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
         const templates = templatesOf(scene,scene.getObjectByName(kind))
         const byZone = new Map()
         for (const p of list) {
-          // Group-pinned placements (surface entrances) instance
-          // into their kiosk group so surface culling applies.
-          if (p.group) {
-            // Surface entrance dressing: held invisible until the
-            // warm below has compiled/uploaded it, so its first
-            // drawn frame is not the frame it appears in.
-            for (const m of addInstances(templates,
-              [placementMatrix(p)],p.group)) {
-              m.visible = false; pendingShow.push(m)
-            }
-            continue
-          }
+          // Group-pinned placements are the surface entrances,
+          // instanced by loadEntrance() into their kiosk groups.
+          if (p.group) continue
           const z = zoneOf(p.u)
           if (!byZone.has(z)) byZone.set(z,[])
           byZone.get(z).push(p)
@@ -2175,23 +2384,29 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
             new T.Quaternion().setFromAxisAngle(
               new T.Vector3(0,1,0),Math.PI/2),
             new T.Vector3(1,1,len/count/31)))
-        addInstances(tunnelTemplates,matrices,seg.group)
+        added.push(...addInstances(tunnelTemplates,matrices,seg.group))
       }
       // Warm everything this chunk brought (and the re-textured
       // station surfaces) before any of it is shown or swapped in.
       await warmGroup(root,'subway-assets')
-      for (const m of pendingShow) m.visible = true
-      for (const group of Object.values(replaceGroups))
-        for (const mesh of group) mesh.visible = false
+      // The entrance replace group is loadEntrance()'s to hide:
+      // if that load failed, the procedural rails stay.
+      for (const [kind,group] of Object.entries(replaceGroups))
+        if (kind !== 'entrance')
+          for (const mesh of group) mesh.visible = false
       Object.assign(assetStats,mod.SUBWAY_ASSET_STATS)
       ctx.freezeStatic?.(root)
-      assetState = 'ready'
-    }).catch(err => {
-      assetState = 'failed'
-      console.warn('subway assets failed to load',err)
-    })
-    return assetPromise
-  }
+    } catch (err) {
+      disposeAdded(added)
+      assetZones.length = zonesBefore
+      trainInstances = null
+      for (const [kind,group] of Object.entries(replaceGroups))
+        if (kind !== 'entrance')
+          for (const mesh of group) mesh.visible = true
+      throw err
+    }
+  },{label:'subway assets failed to load'})
+  const loadAssets = (force=false) => assetStage.start(force)
   // ---- Detailed train interior + station slices (lazy) ----------
   // Separate chunk from the subway assets: it is only needed once
   // the player is underground, and only ONE car wears it (the one
@@ -2200,56 +2415,53 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
   const interiorGroup = new T.Group(); interiorGroup.visible = false
   const sliceGroup = new T.Group(); sliceGroup.visible = false
   root.add(interiorGroup,sliceGroup)
-  let interiorState = 'idle', interiorPromise = null
   let interiorDoors = [], lastInteriorPlacement = null
   const interiorStats = {}
-  function loadTrainInterior() {
-    if (interiorPromise) return interiorPromise
-    interiorState = 'loading'
-    interiorPromise = import('./train-interior-assets.js')
-      .then(async mod => {
-        const loader = withKTX2(new GLTFLoader().setMeshoptDecoder(MeshoptDecoder))
-        const bytes = await (await fetch(mod.TRAIN_INTERIOR_GLB)).arrayBuffer()
-        const scene = (await loader.parseAsync(bytes,'')).scene
-        gradeMaterials(scene)
-        for (const node of [...scene.children]) {
-          if (node.name === 'interior' ||
-              node.name.startsWith('intDoor')) {
-            node.traverse(o => { if (o.isMesh) o.frustumCulled = false })
-            interiorGroup.add(node)
-            if (node.name.startsWith('intDoor'))
-              interiorDoors.push({obj:node,baseX:node.position.x,
-                sign:node.name.endsWith('p') ? 1 : -1})
-          } else if (node.name.startsWith('slice')) {
-            const list = slicePlacements[node.name] || []
-            if (list.length)
-              addInstances(templatesOf(scene,node),
-                list.map(placementMatrix),sliceGroup)
-          }
-        }
-        await warmGroup(interiorGroup,'train-interior')
-        await warmGroup(sliceGroup,'station-slices')
-        for (const leaf of interiorDoors) leaf.obj.userData.dynamic = true
-        for (const node of interiorGroup.children)
-          if (!node.userData.dynamic) ctx.freezeStatic?.(node,{includeRoot:true})
-        ctx.freezeStatic?.(sliceGroup)
-        Object.assign(interiorStats,mod.TRAIN_INTERIOR_STATS)
-        interiorState = 'ready'
-      }).catch(err => {
-        interiorState = 'failed'
-        console.warn('train interior failed to load',err)
-      })
-    return interiorPromise
-  }
-  // ---- Metro-station slices (lazy, interior-assets chunk) -------
-  let metroState = 'idle', metroPromise = null
-  const metroStats = {}
-  function loadMetroSlices() {
-    if (metroPromise) return metroPromise
-    metroState = 'loading'
-    metroPromise = import('./interior-assets.js').then(async mod => {
+  const interiorStage = createSubwayStage(async () => {
+    const added = [], doorsBefore = interiorDoors.length
+    try {
+      const mod = await import('./train-interior-assets.js')
       const loader = withKTX2(new GLTFLoader().setMeshoptDecoder(MeshoptDecoder))
-      const bytes = await (await fetch(mod.INTERIOR_ASSETS_GLB)).arrayBuffer()
+      const bytes = await fetchSubwayBytes(mod.TRAIN_INTERIOR_GLB)
+      const scene = (await loader.parseAsync(bytes,'')).scene
+      gradeMaterials(scene)
+      for (const node of [...scene.children]) {
+        if (node.name === 'interior' ||
+            node.name.startsWith('intDoor')) {
+          node.traverse(o => { if (o.isMesh) o.frustumCulled = false })
+          interiorGroup.add(node); added.push(node)
+          if (node.name.startsWith('intDoor'))
+            interiorDoors.push({obj:node,baseX:node.position.x,
+              sign:node.name.endsWith('p') ? 1 : -1})
+        } else if (node.name.startsWith('slice')) {
+          const list = slicePlacements[node.name] || []
+          if (list.length)
+            added.push(...addInstances(templatesOf(scene,node),
+              list.map(placementMatrix),sliceGroup))
+        }
+      }
+      await warmGroup(interiorGroup,'train-interior')
+      await warmGroup(sliceGroup,'station-slices')
+      for (const leaf of interiorDoors) leaf.obj.userData.dynamic = true
+      for (const node of interiorGroup.children)
+        if (!node.userData.dynamic) ctx.freezeStatic?.(node,{includeRoot:true})
+      ctx.freezeStatic?.(sliceGroup)
+      Object.assign(interiorStats,mod.TRAIN_INTERIOR_STATS)
+    } catch (err) {
+      disposeAdded(added)
+      interiorDoors.length = doorsBefore
+      throw err
+    }
+  },{label:'train interior failed to load'})
+  const loadTrainInterior = (force=false) => interiorStage.start(force)
+  // ---- Metro-station slices (lazy, interior-assets chunk) -------
+  const metroStats = {}
+  const metroStage = createSubwayStage(async () => {
+    const added = []
+    try {
+      const mod = await import('./interior-assets.js')
+      const loader = withKTX2(new GLTFLoader().setMeshoptDecoder(MeshoptDecoder))
+      const bytes = await fetchSubwayBytes(mod.INTERIOR_ASSETS_GLB)
       const scene = (await loader.parseAsync(bytes,'')).scene
       gradeMaterials(scene)
       const names = Object.keys(mod.INTERIOR_ASSET_STATS.slices)
@@ -2262,19 +2474,18 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
       }
       for (const [kind,nodes] of Object.entries(bySlice)) {
         const templates = nodes.flatMap(node => templatesOf(scene,node))
-        addInstances(templates,metroPlacements[kind].map(placementMatrix),
-          sliceGroup)
+        added.push(...addInstances(templates,
+          metroPlacements[kind].map(placementMatrix),sliceGroup))
       }
       await warmGroup(sliceGroup,'metro-slices')
       ctx.freezeStatic?.(sliceGroup)
       Object.assign(metroStats,mod.INTERIOR_ASSET_STATS)
-      metroState = 'ready'
-    }).catch(err => {
-      metroState = 'failed'
-      console.warn('metro slices failed to load',err)
-    })
-    return metroPromise
-  }
+    } catch (err) {
+      disposeAdded(added)
+      throw err
+    }
+  },{label:'metro slices failed to load'})
+  const loadMetroSlices = (force=false) => metroStage.start(force)
   const _m = new T.Matrix4(), _m2 = new T.Matrix4(), _q = new T.Quaternion(),
     _p = new T.Vector3(), _s = new T.Vector3(1,1,1),
     _yAxis = new T.Vector3(0,1,0),
@@ -2322,8 +2533,11 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     hud = document.createElement('div')
     hud.id = 'expansion-subway'
     hud.setAttribute('aria-hidden','true')
+    // max-width: the long train prompt must wrap inside the screen
+    // on a phone, not in the half-width shrink-to-fit box a
+    // left:50% fixed chip otherwise gets.
     hud.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);'+
-      'z-index:6;font:700 12px/1.35 system-ui,sans-serif;letter-spacing:.08em;color:#fff;'+
+      'z-index:6;max-width:min(640px,92vw);font:700 12px/1.35 system-ui,sans-serif;letter-spacing:.08em;color:#fff;'+
       'text-shadow:0 1px 4px #000c;pointer-events:none;text-align:center;display:none;'+
       'background:rgba(8,12,16,.55);padding:6px 14px;border-radius:99px;border:1px solid #2fbf7188'
     document.body.append(hud)
@@ -2342,6 +2556,15 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     return {light,...e}
   })
   let elapsed = 0, hurtCooldown = 0, ride = null, lastBoardable = null
+  // Speed feel (train-feel.js): sway/shake/roll/field for the lens
+  // and the amount the sound cue spends on tunnel wind, published on
+  // ctx for the lens (built before the expansion) and read back
+  // through the getter below for the listener. Updated in step()
+  // from the ridden train's timetable speed; position pinning and
+  // boarding above are untouched, so the ride stays seamless.
+  const trainFeel = createTrainFeel()
+  ctx.trainFeel = trainFeel.state
+  let hudText = null // last prompt shown; see the HUD block in step()
   const entrances = entrancesLocal().map(e => ({...e,...localToWorld(net,e.u,e.v)}))
   const stations = STATION_U.map((u,i) => ({name:STATION_NAMES[i],u,
     ...localToWorld(net,u,0),entrance:entrances[i]}))
@@ -2390,28 +2613,33 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     depthFactor += clamp(depthTarget-depthFactor,-dt*2.2,dt*2.2)
     // ambient always visible (stable light count), intensity fades
     ambient.intensity = .30*depthFactor
-    // Lazy-load the sourced assets in sequence, well before the
-    // stairwell: the station chunk from 700 m out (a swing's worth
-    // of warning), then the metro slices, then the train interior
-    // only once the player is close or below. All three used to
-    // trigger together at 420 m -- ~5.7 MB of chunk parse, decode
-    // and GLB work landing on the approach, then first-draw
-    // compile/upload at the entrance itself. The procedural
+    // Lazy-load the sourced assets in sequence (subwayLoadDue):
+    // the surface entrance dressing from 700 m out, then the
+    // underground stages only once the player is low and near an
+    // entrance or already below -- the line sits around the
+    // summit, so horizontal distance alone fired ~14 MB of
+    // underground-only downloads at spawn. The procedural
     // station covers every wait; each stage warms before showing.
+    // A failed stage retries here once its backoff has elapsed
+    // and it is due again -- never in the background, and the
+    // sequence holds: metro waits for the assets stage to settle
+    // (ready or failed), interior for metro, on retries as on
+    // first loads.
     const nearEntrance = Math.min(...entrances.map(e =>
       Math.hypot(e.x-player.x,e.z-player.z)))
-    if (assetState === 'idle' && (underground || nearEntrance < 700))
-      loadAssets()
-    if (metroState === 'idle' &&
-        (assetState === 'ready' || assetState === 'failed') &&
-        (underground || nearEntrance < 420))
+    const due = subwayLoadDue({nearEntrance,y:player.y,underground})
+    if (entranceStage.canStart() && due.entrance) loadEntrance()
+    if (assetStage.canStart() && due.assets) loadAssets()
+    if (metroStage.canStart() &&
+        (assetStage.state === 'ready' || assetStage.state === 'failed') &&
+        due.metro)
       loadMetroSlices()
-    if (interiorState === 'idle' &&
-        (metroState === 'ready' || metroState === 'failed') &&
-        (underground || nearEntrance < 240))
+    if (interiorStage.canStart() &&
+        (metroStage.state === 'ready' || metroStage.state === 'failed') &&
+        due.interior)
       loadTrainInterior()
     sliceGroup.visible = underground &&
-      (interiorState === 'ready' || metroState === 'ready')
+      (interiorStage.state === 'ready' || metroStage.state === 'ready')
     dust.visible = lightCones.visible = underground
     assetGroup.visible = underground
     for (const zone of assetZones)
@@ -2465,7 +2693,7 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     // procedural cars otherwise; doors slide at platforms, headlight
     // spotlight + interior glow on the detailed train.
     const detailed = trains.map(train =>
-      assetState === 'ready' && underground &&
+      assetStage.state === 'ready' && underground &&
       Math.abs(local.u-train.state.u) < 152)
     trains.forEach((train,ti) => {
       train.state = trainState(elapsed,train.dir)
@@ -2487,13 +2715,17 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
       if (detailed[ti]) {
         spot.position.set(front,TRACK_Y+2.2,v)
         spot.target.position.set(front+train.state.dir*55,TRACK_Y+.8,v)
-        spot.intensity = 520
+        // Fade in over the last stretch of the detailed range
+        // instead of popping on at full strength at 152 m: the
+        // headlight beam should grow out of the tunnel dark.
+        const fade = clamp((152-Math.abs(local.u-train.state.u))/42,0,1)
+        spot.intensity = 520*fade*fade
         glow.position.set(train.state.u+train.state.dir*TRAIN_CAR_LEN/2,
           TRACK_Y+2.6,v)
-        glow.intensity = 20
+        glow.intensity = 20*fade
       }
     })
-    if (assetState === 'ready') updateTrainInstances(detailed)
+    if (assetStage.state === 'ready') updateTrainInstances(detailed)
     // Boarding / riding / alighting. Jump is the one-button verb the
     // interiors' lift already taught. While riding, position is pinned
     // to the car (O(1), no extra colliders or draws); map places and
@@ -2528,6 +2760,19 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
         local.u = at.u; local.v = at.v
       }
     }
+    // Speed feel follows the ridden train's own speed (the same
+    // state that pins the rider), decaying to nothing once the ride
+    // ends -- alighting is at a dwell, so it is already still. The
+    // axis is the line's u direction, fixed for the whole ride
+    // (including the crossover, where the heading flips at zero
+    // speed) so the sway never mirrors mid-car.
+    const feelTrain = ride
+      ? trains.find(t=>t.dir===(ride.train??ride.dir)) : null
+    trainFeel.update(dt,{riding:!!feelTrain,
+      speed:feelTrain?.state.speed??0,
+      turning:!!feelTrain?.state.turning,
+      reducedShake:settings?.reducedShake===true,
+      axisX:Math.cos(net.yaw),axisZ:-Math.sin(net.yaw)})
     // Detailed interior follows the boarded/ridden car; its door
     // leaves slide with the same doorOpen the Dekogon leaves use,
     // and the train's existing glow light moves inside with the
@@ -2536,7 +2781,7 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
     lastInteriorPlacement = trainInteriorPlacement(
       {ride,boardable,trains,local})
     interiorGroup.visible = underground &&
-      interiorState === 'ready' && !!lastInteriorPlacement
+      interiorStage.state === 'ready' && !!lastInteriorPlacement
     if (interiorGroup.visible) {
       const at = lastInteriorPlacement
       interiorGroup.position.set(at.u,PLATFORM_Y,at.v)
@@ -2579,9 +2824,14 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
         if (Math.abs(local.v-st.trackV) > 1.75) continue
         const span = trainCarSpan(st)
         if (local.u < span.min || local.u > span.max) continue
-        if (Math.abs(st.speed) > 7) { kill?.('train'); hurtCooldown = 2 }
-        else if (Math.abs(st.speed) > .5) {
-          hurt?.(18,'train'); hurtCooldown = 1
+        // Source for the directional damage arc: the train's front,
+        // where the hit came from, in world coords.
+        const front = localToWorld(net,
+          st.u+st.dir*(TRAIN_LEN/2),st.trackV)
+        if (Math.abs(st.speed) > 7) {
+          kill?.('train',front); hurtCooldown = 2
+        } else if (Math.abs(st.speed) > .5) {
+          hurt?.(18,'train',front); hurtCooldown = 1
         }
       }
     }
@@ -2643,24 +2893,20 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
       pigeon.group.rotation.y = Math.atan2(Math.cos(t),-Math.sin(t*1.3))
       pigeon.group.position.y = MEZZ_Y+Math.abs(Math.sin(elapsed*9+pigeon.phase))*.02
     }
-    // HUD marker / line map.
+    // HUD marker / line map. Text only swaps when the wording
+    // does: a fresh text node every frame restyles the page.
     if (hud) {
+      let text = null
       if (underground) {
         const nearest = STATION_NAMES[STATION_U.reduce((best,u,i) =>
           Math.abs(local.u-u)<Math.abs(local.u-STATION_U[best])?i:best,0)]
-        hud.style.display = ''
-        hud.textContent = trainPrompt({ride,boardable,nearest,
+        text = trainPrompt({ride,boardable,nearest,
           device:input?.device,state:ride?trains.find(t=>t.dir===(ride.train??ride.dir))?.state:null})
-      } else {
-        let best = null, bestDist = Infinity
-        for (const e of entrances) {
-          const d = Math.hypot(e.x-player.x,e.z-player.z)
-          if (d < bestDist) { bestDist = d; best = e }
-        }
-        if (best && bestDist < 320 && player.y < STREET_Y+90) {
-          hud.style.display = ''
-          hud.textContent = `SUBWAY · ${best.name} entrance ${Math.round(bestDist)} m`
-        } else hud.style.display = 'none'
+      } else text = surfacePrompt(entrances,player)
+      if (text !== hudText) {
+        hudText = text
+        hud.style.display = text ? '' : 'none'
+        if (text) hud.textContent = text
       }
     }
     return {underground,local}
@@ -2680,20 +2926,23 @@ export async function createSubway(ctx,{motor,settings,hurt,kill,respawn,tick=as
   // upload; lazy asset groups register in warmGroup as they land.
   releaseStatic(root)
 
-  return {step,shapes,net,stations,entrances,trains,loadAssets,
+  return {step,shapes,net,stations,entrances,trains,loadAssets,loadEntrance,
+    get entranceState() { return entranceStage.state },
+    get entranceReady() { return entranceStage.promise },
     loadTrainInterior,interiorStats,slicePlacements,
     loadMetroSlices,metroStats,metroPlacements,
-    get metroState() { return metroState },
-    get metroReady() { return metroPromise },
+    get metroState() { return metroStage.state },
+    get metroReady() { return metroStage.promise },
     placement:entrancePlacement(sample,net),
     auditEntrances:(step=.25) => auditEntrances(sample,net,step),
     mergeStats,assetStats,placements,
-    get assetState() { return assetState },
-    get assetsReady() { return assetPromise },
+    get assetState() { return assetStage.state },
+    get assetsReady() { return assetStage.promise },
     get elapsed() { return elapsed },
     get ride() { return ride }, get boardable() { return lastBoardable },
-    get interiorState() { return interiorState },
-    get interiorReady() { return interiorPromise },
+    get feel() { return trainFeel.state },
+    get interiorState() { return interiorStage.state },
+    get interiorReady() { return interiorStage.promise },
     get interiorPlacement() { return lastInteriorPlacement },
     get interiorVisible() { return interiorGroup.visible }}
 }

@@ -76,6 +76,32 @@ test('trees stand by the kerbs, clear of the buildings and the corners (the lamp
   })
 })
 
+test('benches stand on ordinary pavements facing the street, clear of trees and footprints, with a seat to land on',() => {
+  const t = block()
+  const r = dressTile(t,upper), again = dressTile(t,upper)
+  assert.ok(r.kinds.bench?.length,'a bench on the block: '+(r.kinds.bench?.length ?? 0)/8)
+  assert.deepEqual([...r.kinds.bench],[...again.kinds.bench],'the same every time')
+  const trees = []
+  each(r.kinds.tree,([x,,z]) => trees.push([x,z]))
+  each(r.kinds.bench,([x,y,z,yaw]) => {
+    assert.ok(Math.abs(y-STREET) < 1e-4)
+    assert.ok(!t.rings.some(rings => inside(rings,x,z)),'outside every footprint')
+    // Just past a kerb, facing the roadway (the model's +z, turned by yaw).
+    const fromAvenue = Math.abs(z-65), fromStreet = Math.abs(x-120)
+    assert.ok(Math.min(Math.abs(fromAvenue-15),Math.abs(fromStreet-6)) < 1.3,'by a kerb')
+    const fx = Math.sin(yaw), fz = Math.cos(yaw)
+    assert.ok(Math.abs(z+fz*2-65) < fromAvenue || Math.abs(x+fx*2-120) < fromStreet,'facing the street')
+    for (const [tx,tz] of trees) assert.ok(Math.hypot(x-tx,z-tz) >= 1.7,'clear of the trees')
+    // The seat collides: a shape about half a metre up at the bench.
+    let seat = false
+    for (let k = 0; k < r.shapes.length; k += 8) {
+      const [sx,sy,sz] = r.shapes.subarray(k,k+3)
+      if (Math.hypot(sx-x,sz-z) < .6 && Math.abs(sy-(STREET+.23)) < .1) seat = true
+    }
+    assert.ok(seat,'a seat collider')
+  })
+})
+
 test('the dresser hands the seam world matrices and tints by kind',() => {
   const t = block()
   const {instances,colliders} = dresser(t,{bands,STREET,heightAt:h => h})
@@ -236,7 +262,8 @@ test('downtown, a street keeps its own width by an open plaza, and the plaza get
   let walkers = 0
   for (let o = 0; o < r.kinds.walk.length; o += 8) walkers += r.kinds.walk[o+5]
   assert.ok(walkers > 60,walkers+' walkers')
-  // Uptown the same frontage keeps the kerb at the fronts and no plaza.
+  // Uptown the same frontage keeps its width and gets grounds
+  // dressing (trees/benches/lamps), but no downtown plaza furniture.
   const up = dressTile(t,upper)
   assert.ok(!up.kinds.bollard && !up.kinds.planter)
 })

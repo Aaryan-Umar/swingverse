@@ -9,6 +9,13 @@ import { startOrb, inside as inOrb } from './courses/start.js'
 
 // Leave the course for this long, this far past the next checkpoint, and the run ends.
 const strayTime = 3.5, strayRoom = 170, quietTime = 80, fadeTime = 2.6
+// A pass this far from a checkpoint's centre, gone by it, is called missed
+// (the HUD's note, routes/hud.js, stays up for missedTime). One call per
+// checkpoint in that time: swinging back and forth across its plane is one
+// miss, not a string of them. No step of flight covers more than missedSpeed
+// metres a second (the movement caps far below it), so a longer step is a
+// teleport or a warp, and must not read as flying past anything.
+const missedRoom = 140, missedTime = 2.5, missedSpeed = 200
 // Seconds of play the title card stays, unless the player moves first.
 export const titleTime = 4.5
 
@@ -57,7 +64,14 @@ export function createRoutes(ctx, own = chosen) {
   const course = plan.map(([x,y,z,r,kind='column',top=Infinity],i)=>{
     // Rings stand upright: the way through is level.
     const [nx,nz] = facing(i), ny = 0
+    // The way in, from the start or the checkpoint before: a sphere gone
+    // by across the plane this points through its centre is missed, as a
+    // ring flown by outside its rim is. The last checkpoint is the finish,
+    // and is named so where the HUD points at it (routes/hud.js).
+    const [px,py,pz] = i ? plan[i-1] : [start.x,start.y,start.z]
+    const way = Math.hypot(x-px,y-py,z-pz) || 1
     return {point:new Vector3(x,y,z),x,y,z,r,nx,ny,nz,kind,top,ground:kind === 'ring' || kind === 'sphere' ? -6 : y,
+      ux:(x-px)/way,uy:(y-py)/way,uz:(z-pz)/way,label:i === plan.length-1 ? 'Finish' : undefined,
       span:i ? Math.hypot(x-plan[i-1][0],z-plan[i-1][2]) : Math.hypot(x-start.x,z-start.z)}
   })
   // Free roam after a finish: no course at all until a restart.
@@ -78,7 +92,7 @@ export function createRoutes(ctx, own = chosen) {
 
   function clear(state='idle') {
     Object.assign(run,{state,mark:0,t:run.t||0,elapsed:0,passed:-Infinity,left:-Infinity,missed:-Infinity,
-      splits:[],best,record:false,motor:null})
+      missedMark:-1,splits:[],best,record:false,motor:null})
     away = 0
   }
 
@@ -89,7 +103,10 @@ export function createRoutes(ctx, own = chosen) {
     moved = false
     run.roaming = false
   }
-  // Free roam after a finish: the course is off, and only a reset brings it back.
+  // Free roam after a finish, or once a called-off run has faded: the
+  // course is off, and only a reset brings it back. `roaming` is what lets
+  // the HUD guide to a picked map waypoint (routes/hud.js), as the corner
+  // map already draws it, so a strayed run must land here too.
   function roam() {
     clear()
     run.roaming = true
@@ -110,12 +127,22 @@ export function createRoutes(ctx, own = chosen) {
   const inside = p=>start.orb ? inOrb(start,p)
     : Math.hypot(p.x-start.x,p.z-start.z) < start.r && p.y > start.y-8
 
+  // Gone by the checkpoint `off` metres from its centre, in a step of
+  // `step` metres over `dt`: say so at once, so the turn back starts now.
+  function missed(off,step,dt) {
+    if (off >= missedRoom || step > dt*missedSpeed || run.state !== 'run') return
+    if (run.missedMark === run.mark && run.t-run.missed < missedTime) return
+    run.missed = run.t
+    run.missedMark = run.mark
+    news.push({type:'missed'})
+  }
+
   // Where along this step, from 0 to 1, the body passed the checkpoint,
   // or -1. A ring is flown through: across its plane, inside its rim and a
   // little grace. A column is entered at any height, seen from above; a low
   // one only beneath the deck or track it stops under. The finish is a
   // landing on its roof.
-  function passing(ring,p,motor) {
+  function passing(ring,p,motor,dt) {
     if (ring.kind === 'sphere') {
       // A sphere is entered from any side: the nearest the body's middle
       // came to its centre along this step, within its shell and a little grace.
@@ -123,7 +150,18 @@ export function createRoutes(ctx, own = chosen) {
       const dx = p.x-last.x, dy = p.y-last.y, dz = p.z-last.z
       const d2 = dx*dx+dy*dy+dz*dz
       const s = d2 ? Math.max(0,Math.min(1,-(ax*dx+ay*dy+az*dz)/d2)) : 1
-      return Math.hypot(ax+dx*s,ay+dy*s,az+dz*s) <= ring.r+margin ? s : -1
+      if (Math.hypot(ax+dx*s,ay+dy*s,az+dz*s) <= ring.r+margin) return s
+      // Not entered, but gone by it: across the plane the way in points
+      // through its centre, either way, as a ring is flown by. This is
+      // every course there is: the cities' checkpoints and a player's
+      // orbs are all spheres, so without it no miss was ever called.
+      const a = ax*ring.ux+ay*ring.uy+az*ring.uz
+      const b = a+dx*ring.ux+dy*ring.uy+dz*ring.uz
+      if (a !== b && a*b <= 0) {
+        const at = a/(a-b)
+        missed(Math.hypot(ax+dx*at,ay+dy*at,az+dz*at),Math.sqrt(d2),dt)
+      }
+      return -1
     }
     if (ring.kind === 'ring') {
       // The body's middle is a metre above its feet.
@@ -139,9 +177,8 @@ export function createRoutes(ctx, own = chosen) {
         ctx.actor?.pace?.reward(1-Math.min(1,off/ring.r))
         return s
       }
-      // Through the ring's plane but outside it: say so at once, so the
-      // turn back starts now. Either way through counts.
-      if (off < 140 && run.state === 'run') { run.missed = run.t; news.push({type:'missed'}) }
+      // Through the ring's plane but outside it. Either way through counts.
+      missed(off,Math.hypot(p.x-last.x,p.y-last.y,p.z-last.z),dt)
       return -1
     }
     if (ring.kind === 'finish') {
@@ -197,7 +234,7 @@ export function createRoutes(ctx, own = chosen) {
       }
       return
     }
-    if (run.state === 'left' && t-run.left > fadeTime) clear()
+    if (run.state === 'left' && t-run.left > fadeTime) roam()
     if (run.state === 'ready' && !inside(p)) {
       clear('run')
       run.passed = t
@@ -206,7 +243,7 @@ export function createRoutes(ctx, own = chosen) {
     if (run.state === 'run') {
       run.elapsed += dt
       const ring = course[run.mark]
-      const s = passing(ring,p,motor)
+      const s = passing(ring,p,motor,dt)
       if (s >= 0 && s <= 1) {
         run.splits.push(Math.max((run.splits.at(-1)||0)+1,Math.round((run.elapsed-dt*(1-s))*100)))
         run.passed = t

@@ -2,7 +2,8 @@
 // library SupaVoxel surfaces; source and licence record:
 // ASSET-LICENCES.md. Per frame: one world-space delta quaternion per
 // bone in SUPAVOXEL_BONES (int16, base64), plus hip delta mm. Same
-// format as mixamo-clips.js; loaded lazily for the Dev Anim lab.
+// format as mixamo-clips.js; lazy-loaded for the default 'hybrid'
+// player mix and the Dev Anim lab (NPCs only under Dev+SupaVoxel).
 export const SUPAVOXEL_BONES = ["hip","spine_01","spine_02","spine_03","neck","head","shoulder_l","upperarm_l","lowerarm_l","hand_l","shoulder_r","upperarm_r","lowerarm_r","hand_r","upperleg_l","lowerleg_l","foot_l","ball_l","upperleg_r","lowerleg_r","foot_r","ball_r"]
 export const SUPAVOXEL_BIND_DIRS = {"hip":[0,0.9683,0.2497],"spine_01":[0,0.9925,0.1225],"spine_02":[0,0.9995,-0.0319],"spine_03":[0,0.9762,-0.217],"neck":[0,0.8797,0.4755],"head":[0,-1,0],"shoulder_l":[0.7667,0.1034,-0.6336],"upperarm_l":[0.9996,-0.0053,-0.0265],"lowerarm_l":[0.9997,-0.0188,0.0168],"hand_l":[0,-1,0],"shoulder_r":[-0.7667,0.1034,-0.6336],"upperarm_r":[-0.9996,-0.0053,-0.0265],"lowerarm_r":[-0.9997,-0.0188,0.0168],"hand_r":[0,-1,0],"upperleg_l":[0,-0.999,0.0439],"lowerleg_l":[0,-0.9878,-0.1558],"foot_l":[0,-0.4562,0.8899],"ball_l":[0,-1,0],"upperleg_r":[0,-0.999,0.0439],"lowerleg_r":[0,-0.9878,-0.1558],"foot_r":[0,-0.4562,0.8899],"ball_r":[0,-1,0]}
 export const SUPAVOXEL_CLIPS = {

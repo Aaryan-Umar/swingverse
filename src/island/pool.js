@@ -34,6 +34,12 @@ export function pool(count,start = count,make = () => new Worker(new URL('./work
   // page asks for the same message (run()) and takes them over.
   const early = new Map()
   let serial = 0
+  // Workers let go as surplus while idle (retire(keep), below) start again
+  // on their own when work queues past those kept: a job a fresh worker
+  // could take at once (not pinned to one kept, room in its gate) starts
+  // one, up to count. Never armed by retire() letting every worker go, so
+  // a phone's staggered regrowth (regrowth) is not undone by its queue.
+  let respawn = false
   function add() {
     const worker = make()
     worker.busy = null
@@ -87,6 +93,12 @@ export function pool(count,start = count,make = () => new Worker(new URL('./work
       worker.busy = job
       waiting.set(job.message.id,job)
       worker.postMessage(job.message)
+    }
+    // Work still queued that a fresh worker could take: start one (above).
+    if (respawn && workers.length < count &&
+        queue.some(j => (j.pin == null || j.pin >= workers.length) && (!j.gate || fits(j)))) {
+      add()
+      deal()
     }
   }
   function queued(message,{priority = () => 0,part,pin = null,gate = null,like = null} = {}) {
@@ -155,15 +167,20 @@ export function pool(count,start = count,make = () => new Worker(new URL('./work
       deal()
       return workers.length >= count
     },
-    // Let every worker go, if none has work; jobs wait for grow().
-    retire() {
+    // Let every worker go, if none has work; jobs wait for grow(). With
+    // keep, the first keep stay (worker 0, which the far jobs are pinned
+    // to, stays warm) and the surplus go; they start again on their own
+    // when work queues past those kept (respawn, above).
+    retire(keep = 0) {
       if (queue.length || workers.some(w => w.busy)) return false
-      for (const w of workers) w.terminate()
-      workers.length = 0
+      if (keep > 0) respawn = true
+      for (const w of workers.slice(keep)) w.terminate()
+      workers.length = Math.min(keep,workers.length)
       return true
     },
     // Let every worker go now, and every job with them.
     close() {
+      respawn = false
       early.clear()
       const left = [...waiting.values()]
       for (const job of [...queue.splice(0),...left]) job.reject(new Error('closed'))

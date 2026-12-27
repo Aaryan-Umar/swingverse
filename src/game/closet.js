@@ -29,7 +29,7 @@ export const open = (set,won) => !set.unlock || won.has(set.unlock)
 // V2; Black Symbiote, like the original Symbiote, to Symbiote V2 --
 // the only Symbiote shown with Dev Mode off.
 const successors = {homecoming:'homecomingv2',upgraded:'ffhv2',across:'acrossv2',
-  iron:'ironv2',classic:'classicv2',symbiote:'symbiotev2','black-symbiote':'symbiotev2'}
+  iron:'ironv2',classic:'classicv2',symbiote:'symbiotev2','black-symbiote':'symbiotev2',homecomingv3:'homecomingv2',ironv3:'ironv2',classicv3:'classicv2',integrated:'ironv2',acrossv3:'acrossv2',symbiotev3:'symbiotev2'}
 export const v2Successor = id => outfit(successors[id] ?? 'ffhv2')
 
 // The stored record, made safe: known ids or none, and known unlocks.
@@ -43,9 +43,15 @@ export function parse(text) {
   // the rope was white: any other color there was a pick, and stays.
   const rope = [value.rope, value.web !== 'silver' && value.web].find(id => typeof id === 'string' && web(id))
   const line = rope ?? null
-  const won = Array.isArray(value.won) ? value.won.filter(w=>w in asks) : []
+  // Own keys only: `w in asks` also passes inherited names
+  // ('toString', 'constructor'), which would then be kept forever.
+  const won = Array.isArray(value.won) ? value.won.filter(w=>Object.hasOwn(asks,w)) : []
+  // Unlocks whose set has been worn since it opened: the rest are
+  // "new" in the customizer, so a level/race unlock can be found
+  // again after its toast has gone.
+  const seen = Array.isArray(value.seen) ? value.seen.filter(w=>Object.hasOwn(asks,w)) : []
   const who = typeof value.person === 'string' && person(value.person) ? value.person : null
-  return {outfit:id,rope:line,won:[...new Set(won)],person:who}
+  return {outfit:id,rope:line,won:[...new Set(won)],seen:[...new Set(seen)],person:who}
 }
 
 const browser = {
@@ -66,6 +72,7 @@ export function closet({store = browser, best = ()=>null, devMode = ()=>false,
   try { text = store.get(closetKey) } catch { /* Storage blocked: the defaults. */ }
   const saved = parse(text)
   const won = new Set(saved.won)
+  const seen = new Set(saved.seen)
   let fastest = null
   try { fastest = best() } catch { /* No record to read. */ }
   for (const w of earned(fastest)) won.add(w)
@@ -95,8 +102,12 @@ export function closet({store = browser, best = ()=>null, devMode = ()=>false,
   // The default person is not written down, so a record from before people
   // stays the same; anyone else picked (Rook included) is, so they stick.
   // Nor is an outfit or a rope color nobody picked.
+  // Already wearing an unlockable set means it was found (records
+  // from before `seen` existed); it is not new.
+  if (worn.unlock && open(worn,wonNow())) seen.add(worn.unlock)
   const keep = () => {
     const record = {won:[...won]}
+    if (seen.size) record.seen = [...seen]
     if (picked) record.outfit = worn.id
     if (dyed) record.rope = line.id
     if (who !== fallback) record.person = who.id
@@ -104,7 +115,8 @@ export function closet({store = browser, best = ()=>null, devMode = ()=>false,
   }
   // Write back only what this browser has learnt since: no key for a player
   // who never changes or earns anything.
-  if (migrated || won.size > saved.won.length || (saved.outfit && saved.outfit !== worn.id)) keep()
+  if (migrated || won.size > saved.won.length || seen.size > saved.seen.length ||
+      (saved.outfit && saved.outfit !== worn.id)) keep()
 
   return {
     get worn() { return worn },
@@ -133,15 +145,20 @@ export function closet({store = browser, best = ()=>null, devMode = ()=>false,
       return line
     },
     get won() { return new Set(won) },
-    // Every set, in order, with whether it is open and what it asks.
-    get list() { const now=wonNow(); return visibleOutfits(outfits,devMode()).map(set=>({set,open:open(set,now),ask:set.unlock ? asks[set.unlock] : ''})) },
+    // Every set, in order, with whether it is open, what it asks,
+    // and whether it opened since it was last worn (`fresh`).
+    get list() { const now=wonNow(); return visibleOutfits(outfits,devMode()).map(set=>({set,open:open(set,now),ask:set.unlock ? asks[set.unlock] : '',fresh:!!set.unlock && open(set,now) && !seen.has(set.unlock)})) },
     // Choose a set. A locked one changes nothing and says what it asks.
     choose(id) {
       const set = outfit(id)
       if (!set) return {set:worn}
       if (set.dev && !devMode()) return {set:worn,locked:'Turn on Dev Mode'}
       if (!open(set,wonNow())) return {set:worn,locked:asks[set.unlock]}
-      if (set !== worn || !picked) {
+      // Wearing it is finding it: the new marker clears, and stays
+      // cleared across visits.
+      const fresh = !!set.unlock && !seen.has(set.unlock)
+      if (fresh) seen.add(set.unlock)
+      if (set !== worn || !picked || fresh) {
         worn = set
         picked = true
         keep()

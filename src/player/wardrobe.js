@@ -117,21 +117,88 @@ export const outfits = [
   {id:'ffhv2', name:'Far From Home V2', jacket:0xc01622, lining:0x101014, trousers:0x171748, shoes:0xb5121b,
     suit:{mask:0xc01622, trim:'dark', arms:0x14141a, side:0x14141a, web:0x0c0c10, emblem:0xd8d8de, back:0xf4f4f6,
       gloves:0x14141a, hood:0x14141a, legWeb:false, stripe:null, material:'fabric', webStyle:'fine', baked:'ffhv2'}},
+  // FFH V3 proof (scripts/suit-bake/v3-ffh.py): deeper crimson /
+  // charcoal, fine webbing, tall narrow back spider, wider black
+  // side panels, smaller slanted lenses (layers.js method 29).
+  // Dev Mode only until Nathan approves it over V2, which stays
+  // the visible default; a worn V3 migrates to V2 with Dev off.
+  {id:'ffhv3', dev:true, name:'Far From Home V3', jacket:0xa8121e, lining:0x14141a, trousers:0x17174a, shoes:0xa8121e,
+    suit:{mask:0xa8121e, trim:'dark', arms:0x1a1a20, side:0x1a1a20, web:0x0c0c10, emblem:0xd8d8de, back:0xf4f4f6,
+      gloves:0x1a1a20, hood:0x1a1a20, legWeb:false, stripe:null, material:'fabric', webStyle:'fine', baked:'ffhv3'}},
   {id:'homecomingv2', name:'Homecoming V2', jacket:0xb5121b, lining:0x14141c, trousers:0x1d3f96, shoes:0xb5121b,
     suit:{mask:0xb5121b, trim:'dark', arms:0xb5121b, side:0x1d3f8f, web:0x101014, emblem:0x101014, back:0xb5121b,
       gloves:0xb5121b, hood:0xb5121b, legWeb:false, stripe:null, material:'fabric', webStyle:'fine', baked:'homecomingv2'}},
+  // Homecoming V3 proof (scripts/suit-bake/v3-homecoming.py):
+  // deeper red / teal-blue, compact chest spider, diagonal black
+  // shoulder/forearm bands, wrist web-shooter cuff, side cartridge
+  // clusters, black panel piping (layers.js method 30 mild grade).
+  // Dev Mode only until Nathan approves it over V2, which stays
+  // the visible default; a worn V3 migrates to V2 with Dev off.
+  {id:'homecomingv3', dev:true, name:'Homecoming V3', jacket:0x9e1420, lining:0x14141c, trousers:0x17456e, shoes:0x9e1420,
+    suit:{mask:0x9e1420, trim:'dark', arms:0x9e1420, side:0x17456e, web:0x101014, emblem:0x101014, back:0x9e1420,
+      gloves:0x9e1420, hood:0x9e1420, legWeb:false, stripe:null, material:'fabric', webStyle:'fine', baked:'homecomingv3'}},
   {id:'classicv2', name:'Classic V2', jacket:0xc1272d, lining:0x1d4e6e, trousers:0x1d4e70, shoes:0xc1272d,
     suit:{mask:0xc1272d, trim:'dark', arms:0xc1272d, side:0x1d4e6e, web:0x14141c, emblem:0x14141c, back:0xc1272d,
       gloves:0xc1272d, hood:0xc1272d, legWeb:false, stripe:null, material:'fabric', webStyle:'bold', baked:'classicv2'}},
+  // Classic V3 proof (scripts/suit-bake/v3-classic.py, reference
+  // image-9ed0052b): deep crimson/steel-teal, fine black webbing,
+  // curved tapered spiders, wide teal inner-arm panels, mesh blue
+  // (layers.js method 32 mild grade). Dev Mode only until Nathan
+  // approves it over V2, which stays the visible default; a worn
+  // V3 migrates to V2 with Dev Mode off.
+  {id:'classicv3', dev:true, name:'Classic V3', jacket:0xa01c26, lining:0x1a4660, trousers:0x1a4660, shoes:0xa01c26,
+    suit:{mask:0xa01c26, trim:'dark', arms:0xa01c26, side:0x1a4660, web:0x14141c, emblem:0x14141c, back:0xa01c26,
+      gloves:0xa01c26, hood:0xa01c26, legWeb:false, stripe:null, material:'fabric', webStyle:'fine', baked:'classicv3'}},
   {id:'acrossv2', name:'Across V2', jacket:0x0c0e18, lining:0xd90429, trousers:0x0d0f1a, shoes:0x0c0e18,
     suit:{mask:0x0c0e18, trim:'red', arms:0x0c0e18, side:0x0c0e18, web:0x1a1c26, emblem:0xe8112d, back:0xe8112d,
       gloves:0x0c0e18, hood:0x0c0e18, legWeb:false, stripe:0xe8112d, material:'fabric', webStyle:'spray', baked:'acrossv2'}},
+  // Across V3 proof (scripts/suit-bake/v3-across.py, references
+  // image-9c48ba0b front / image-28190af2 back / image.png mask):
+  // lifted charcoal blue-black with Fabric085 texture, fine red
+  // webbing, spindly spray emblem in broken arcs, smaller deltoid
+  // wedges with black webbing (layers.js method 34 mild grade,
+  // red lens frame). Dev Mode only until Nathan approves it over
+  // V2, which stays the visible default; a worn V3 migrates to
+  // V2 with Dev Mode off.
+  {id:'acrossv3', dev:true, name:'Across V3', jacket:0x161a2a, lining:0xc01628, trousers:0x141828, shoes:0x161a2a,
+    suit:{mask:0x161a2a, trim:'red', arms:0x161a2a, side:0x161a2a, web:0x5c0a14, emblem:0xd81a2e, back:0xd81a2e,
+      gloves:0x161a2a, hood:0x161a2a, legWeb:false, stripe:0xd81a2e, material:'fabric', webStyle:'spray', baked:'acrossv3'}},
   {id:'ironv2', name:'Iron Spider V2', jacket:0xa8121c, lining:0xe8b34b, trousers:0x14213d, shoes:0xa8121c,
     suit:{mask:0xa8121c, trim:'gold', arms:0x14213d, side:0x14213d, web:0xe8b34b, emblem:0xf0b84a, back:0xf0b84a,
       gloves:0xa8121c, hood:0xa8121c, legWeb:false, stripe:0xe8b34b, metallic:true, scale:1.1, material:'metal', webStyle:'etched', baked:'ironv2'}},
+  // Iron Spider V3 proof (scripts/suit-bake/v3-iron.py, reference
+  // image-9c7551dd): solid metallic-gold spider with long columns
+  // to gold waist blocks, red shoulders/abs/boots, textured
+  // slate-navy panels, black knee pads (layers.js method 31 mild
+  // grade, standard angular lens/black frame). Dev Mode only
+  // until Nathan approves it over V2, which stays the visible
+  // default; a worn V3 migrates to V2 with Dev Mode off.
+  {id:'ironv3', dev:true, name:'Iron Spider V3', jacket:0x9e1420, lining:0xc9973f, trousers:0x1a2c4e, shoes:0x9e1420,
+    suit:{mask:0x9e1420, trim:'gold', arms:0x1a2c4e, side:0x1a2c4e, web:0xc9973f, emblem:0xd9a441, back:0xd9a441,
+      gloves:0x1a2c4e, hood:0x9e1420, legWeb:false, stripe:0xd9a441, metallic:true, scale:1.1, material:'metal', webStyle:'etched', baked:'ironv3'}},
+  // Integrated suit (scripts/suit-bake/v3-integrated.py, reference
+  // image-db03d83c): NEW suit, large solid-gold chest spider with
+  // columns into a gold waist band, red mask/traps/centre strip/
+  // boots, black arms/legs (layers.js method 33 mild grade,
+  // standard angular lens/black frame). Dev Mode only until
+  // Nathan approves it; a worn Integrated migrates to Iron
+  // Spider V2 (closest visible suit) with Dev Mode off.
+  {id:'integrated', dev:true, name:'Integrated Suit', jacket:0x9e1420, lining:0xc9973f, trousers:0x101014, shoes:0x9e1420,
+    suit:{mask:0x9e1420, trim:'gold', arms:0x101014, side:0x101014, web:0xc9973f, emblem:0xd9a441, back:0xd9a441,
+      gloves:0x101014, hood:0x9e1420, legWeb:false, stripe:0xd9a441, metallic:true, scale:1.1, material:'metal', webStyle:'etched', baked:'integrated'}},
   {id:'symbiotev2', name:'Symbiote V2', jacket:0x0a0a0e, lining:0xf2f2f2, trousers:0x090a10, shoes:0x0c0c10,
     suit:{mask:0x0a0a0e, trim:'white', arms:0x0a0a0e, side:0x0a0a0e, web:null, emblem:0xf4f4f6, back:0xf4f4f6,
       gloves:0x0a0a0e, hood:0x0a0a0e, legWeb:false, stripe:null, scale:1.45, material:'gloss', webStyle:'none', baked:'symbiotev2'}},
+  // Symbiote V3 proof (scripts/suit-bake/v3-symbiote.py): glossy
+  // black living suit, large white spider wrapping chest/back,
+  // larger angular frameless lenses (layers.js method 35 mild
+  // grade + lens gate), wet sheen, no webbing. Dev Mode only
+  // until Nathan approves it over V2, which stays the ONLY
+  // default Symbiote; a worn V3 migrates to V2 with Dev off.
+  // Black Symbiote below stays Dev-only too; nothing deleted.
+  {id:'symbiotev3', dev:true, name:'Symbiote V3', jacket:0x0a0a0e, lining:0xf2f2f2, trousers:0x090b12, shoes:0x0c0c10,
+    suit:{mask:0x0a0a0e, trim:'white', arms:0x0a0a0e, side:0x0a0a0e, web:null, emblem:0xf4f4f6, back:0xf4f4f6,
+      gloves:0x0a0a0e, hood:0x0a0a0e, legWeb:false, stripe:null, scale:1.45, material:'gloss', webStyle:'none', baked:'symbiotev3'}},
   // Black Symbiote: glossier and plainer than Symbiote/V2, no webbing
   // anywhere. EMBLEMBLACK (scale>1.6 below) draws the reference spider
   // in layers.js: solid white body collarbone-to-waist, thick chevron

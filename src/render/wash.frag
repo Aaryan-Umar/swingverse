@@ -1,6 +1,6 @@
 uniform float time, wind, paint, night, coverage, cutoff;
 uniform vec3 sun;
-uniform vec4 tone, grade, weather, storm, day;
+uniform vec4 tone, grade, weather, storm, day, extra;
 uniform float real;
 uniform sampler2D strokeSheet;
 #ifdef MEMBRANE
@@ -13,6 +13,9 @@ uniform sampler2D card;
 uniform highp sampler2DArray weave;
 #endif
 uniform vec4 lantern[6], flare[6];
+uniform sampler2D planarTex;
+uniform float planarAmt;
+uniform vec2 viewport;
 uniform int lightCount;
 varying vec3 vPoint, vForm, vTint, vSurface, vBoard;
 varying vec2 vCard;
@@ -145,12 +148,20 @@ void main(){
   // Blue skylight, red brick bounce, the reflected blue of the street.
   vec3 irradiance=mix(vec3(.478,.343,.452),vec3(.54,.713,.876),openSky);
   irradiance=mix(irradiance,vec3(.212,.246,.505)+vec3(.086,.106,.19)*openSky,night);
+  // Comic daytime (see sky.js): the sunset ambient — violet shade,
+  // pink bounce, orange sun — is wrong under a high sun. By elevation
+  // it becomes blue skylight and a warm-white sun, so noon in Comic
+  // reads as noon; at sunset comicDay is 0 and nothing changes.
+  float comicDay=smoothstep(.06,.50,day.x)*(1.-real);
+  irradiance=mix(irradiance,
+    mix(vec3(.42,.50,.62),vec3(.52,.68,.92),openSky)*1.12,comicDay);
   irradiance*=mix(vec3(.768,.779,.897),vec3(1.),above);
   float bounced=clamp(-sunDot*.35+.38,0.,1.);
   vec3 bounce=mix(vec3(.046,.019,.042),vec3(.013,.098,.158),smoothstep(-6.,7.,p.y)*bounced);
   vec3 ambient=base*irradiance+bounce*(.48+base*.7);
-  ambient+=vec3(.064,.009,.026)*max(0.,n.x)*(.52+.48*above)*(1.-night);
+  ambient+=vec3(.064,.009,.026)*max(0.,n.x)*(.52+.48*above)*(1.-night)*(1.-comicDay);
   vec3 sunColor=mix(vec3(.902,.617,.39),vec3(.917,.52,.221),P);
+  sunColor=mix(sunColor,vec3(1.04,.93,.78),comicDay);
   vec3 direct=brightness*(base+.067)*sunColor;
   float geometric=max(0.,dot(N,normalize(eye+sun)));
   float radial=dot(n,normalize(eye+sun));
@@ -160,7 +171,7 @@ void main(){
   float tap=spec*mix(specular,mix(ribbon*.72,specular,.52)+kiss*.18,P);
   vec3 skyglaze=vec3(.163,.277,.431)*spec*(.125+openSky+.24*night)*(.38+rim);
   float rose=pow(peak,6.);
-  vec3 solar=vec3(1.56,.767,.34)*bright*max(solid,silk*.82);
+  vec3 solar=mix(vec3(1.56,.767,.34),vec3(1.45,1.28,1.02),comicDay)*bright*max(solid,silk*.82);
   vec3 glints=solar*(1.545*tap+rim*rim*(.062+spec*.45+rose*.29));
 #if defined(CARD) && !defined(CARD_TRANSPARENT)
   if(k==8)glints*=smoothstep(.62,1.,mark.a);
@@ -264,6 +275,7 @@ void main(){
     float west=dot(az,normalize(sun.xz))*.5+.5;
     west*=west;
     vec3 low=mix(mix(vec3(.46,.47,.90),vec3(1.42,.60,.34),west),vec3(.15,.19,.46)+vec3(.34,.10,.05)*west,night);
+    low=mix(low,vec3(.52,.70,.95),comicDay*.75);
     vec3 high=mix(vec3(.20,.24,.58),vec3(.05,.07,.21),night);
     float steps=floor(atan(ray.x,ray.z)*7.+floor(p.y*.035)*1.7);
     float skyline=-.1+.2*fract(sin(steps*12.9898)*43758.5453);
@@ -275,6 +287,49 @@ void main(){
     mirror+=(.5*low+.1)*(.22*smoothstep(.72,.8,bars)+.12*smoothstep(-.96,-.9,-bars)*step(bars,-.9));
     float glance=1.-clamp(dot(eye,N),0.,1.);
     float amount=grade.z*(.5+.4*glance*glance)*mix(1.,.55,smoothstep(160.,520.,dist));
+    // PC grade (full quality + Real, extra.w): glass towers
+    // mirror sky and city like the reference -- stronger
+    // fresnel reflection, per-tower tint variation, sharper
+    // reflected skyline steps and a sun glint path. Same
+    // shader, no extra passes; lower levels unchanged.
+    if(extra.w>.001){
+      // Environment-probe reflection, adapted from the
+      // marginsystems threejs-game-rendering optics guidance
+      // (MIT): a plausible reflected world -- sky gradient,
+      // cloud bands, a reflected skyline with lit windows and
+      // mullion streaks -- instead of a flat tint. Analytic
+      // probe, no extra pass or draw calls; a planar mirror
+      // pass over a whole city is not perf-viable here.
+      float tower=fract(sin(dot(floor(p.xz/23.),vec2(12.9898,78.233)))*43758.5453);
+      vec3 tint=mix(vec3(.82,.92,1.08),vec3(1.06,.97,.88),tower);
+      float fres=.35+.65*pow(glance,2.2);
+      mirror*=tint*(1.15+.5*fres);
+      // Cloud bands in the reflected sky, drifting slowly.
+      float cloudBand=sin(ray.y*22.+sin(atan(ray.x,ray.z)*3.+time*.01)*1.7);
+      mirror+=vec3(.10,.11,.12)*smoothstep(.25,.9,cloudBand)
+        *smoothstep(.03,.3,ray.y)*(1.-night*.75);
+      // Lit windows in the reflected skyline blocks.
+      vec2 winGrid=vec2(atan(ray.x,ray.z)*46.,ray.y*90.);
+      vec2 winCell=floor(winGrid);
+      float winHash=fract(sin(dot(winCell,vec2(12.9898,78.233)))*43758.5453);
+      float winLit=step(.86,winHash)*blocks
+        *step(abs(fract(winGrid.x)-.5),.3)*step(abs(fract(winGrid.y)-.5),.32);
+      mirror+=vec3(1.,.72,.42)*winLit*(.12+.55*night);
+      // Vertical mullion streaks slide across the pane as we pass.
+      float mullion=smoothstep(.92,1.,sin(page.x*2.4+eye.x*1.3));
+      mirror*=1.-.18*mullion;
+      mirror+=solar*pow(max(0.,dot(ray,sun)),24.)*.8;
+      mirror+=solar*pow(max(0.,dot(ray,sun)),180.)*1.6;
+      amount=min(1.,amount*(1.35+.45*fres));
+      // Planar reflection: the actual mirrored city (render/planar.js),
+      // sampled screen-space; the analytic probe stays as the fallback
+      // where the planar pass is shed or the sample is empty sky.
+      if(planarAmt>.001){
+        vec2 suv=gl_FragCoord.xy/max(viewport,vec2(1.));
+        vec3 planar=texture2D(planarTex,vec2(suv.x,1.-suv.y)).rgb;
+        mirror=mix(mirror,planar*1.25,planarAmt*.62*fres);
+      }
+    }
     lit=mix(lit,mirror*(.74+.52*w.a),amount)+glints*.35*amount;
   }
   if(tone.x>.001&&mesh.z<.5){
@@ -320,15 +375,51 @@ void main(){
   if(real>.001){
     vec3 physBase=mix(base,vec3(gray(base)),.16);
     vec3 skyLight=mix(vec3(.16,.19,.30),vec3(.42,.50,.62),smoothstep(-.2,.75,day.x));
+    // Real sunset was starved: at elevation 0 skyLight is ~(.19,.23,.34),
+    // roofs get no direct sun (facing~0), and the grade below multiplied
+    // by .87 — shade and rooftops went near-black. A warm dusk ambient,
+    // a stronger raking direct and a grade lift, all keyed to duskAmt
+    // (1 at sunset, 0 by mid-morning and at midnight), restore the
+    // golden-hour light without touching noon or night.
+    float duskAmt=1.-smoothstep(.02,.42,abs(day.x+.03));
+    skyLight+=vec3(.22,.12,.05)*duskAmt*(1.-storm.y*.5);
     skyLight*=1.-.28*storm.y; // overcast sky gives less, greyer light
     skyLight=mix(skyLight,vec3(gray(skyLight)),storm.y*.45);
     vec3 sunLight=mix(vec3(1.05,.55,.30),vec3(1.02,.94,.84),smoothstep(0.,.65,day.x));
     vec3 phys=physBase*(skyLight*(.35+.75*openSky)
-        +bright*facing*sunLight*1.25*(1.-.40*storm.y))
+        +bright*facing*sunLight*(1.25+.60*duskAmt)*(1.-.40*storm.y))
       +glints*(.65+weather.w*.9)+lampPool+fresnel*.7;
+    if(extra.w>.001){
+      // Six-direction light probe, adapted from the
+      // marginsystems threejs-game-rendering lighting recipe
+      // (MIT): hemisphere samples reduced to directional
+      // irradiance by squared normal components. The bake in
+      // the recipe is static; here the six probe colours are
+      // analytic and keyed to sun elevation, so bounce tracks
+      // the dynamic day/night cycle -- sky from above, street
+      // bounce from below, warm toward the sun, cool opposite.
+      float dayAmt=smoothstep(-.04,.38,day.x);
+      vec3 probeUp=mix(vec3(.10,.14,.30),vec3(.34,.46,.66),dayAmt);
+      probeUp=mix(probeUp,vec3(.03,.05,.13),night);
+      vec3 probeDown=mix(vec3(.16,.10,.08),vec3(.30,.27,.24),dayAmt);
+      probeDown=mix(probeDown,vec3(.05,.05,.08),night);
+      vec3 probeSun=mix(vec3(.62,.30,.14),vec3(.55,.48,.38),dayAmt)
+        *(1.-storm.y*.55)*(1.-night*.85);
+      vec3 probeAnti=mix(vec3(.20,.22,.40),vec3(.34,.42,.56),dayAmt);
+      probeAnti=mix(probeAnti,vec3(.04,.06,.14),night);
+      vec2 sunAz=sun.xz*inversesqrt(dot(sun.xz,sun.xz)+.0001);
+      float towardSun=dot(normalize(n.xz+vec2(.0001)),sunAz)*.5+.5;
+      vec3 probeSide=mix(probeAnti,probeSun,towardSun*towardSun);
+      vec3 n2=n*n;
+      vec3 probe=probeUp*max(n.y,0.)*n2.y+probeDown*max(-n.y,0.)*n2.y
+        +probeSide*(n2.x+n2.z);
+      // Bounce replaces part of the flat ambient rather than
+      // stacking on it, so shade gains direction, not brightness.
+      phys+=physBase*(probe-skyLight*.55)*.85*shadow;
+    }
     lit=mix(lit,phys,real*.84);
     lit*=1.-.26*weather.w*(1.-glass)*(1.-snowAmt*.85);
-    lit*=mix(1.,.80+.40*smoothstep(-.25,.8,day.x),real);
+    lit*=mix(1.,.80+.40*smoothstep(-.25,.8,day.x)+.22*duskAmt,real);
   }
   // Wet ground and puddles on up-facing surfaces (streets and roofs in
   // both cities, both styles). weather.w is accumulated wetness, so
@@ -381,6 +472,24 @@ void main(){
         // Puddle surface also mirrors the lightning flash.
         vec3 pool=skyRefl*(.35+.65*grazing)+sunGlint*vec3(1.,.72,.45)
           +lampPool*1.6+splash*.17+vec3(.45,.52,.78)*storm.z*grazing;
+        if(extra.w>.001){
+          // Wet-street mirror (optics guidance: reflected weight
+          // rises at grazing angles, ripples bend the image):
+          // reflected tower silhouettes and lamp streaks,
+          // wobbled by the splash rings.
+          float az=atan(refl.x,refl.z);
+          float towerStep=floor(az*9.+floor(p.x*.02));
+          float towerH=.12+.3*fract(sin(towerStep*12.9898)*43758.5453);
+          float silhouette=1.-smoothstep(towerH-.02,towerH+.02,eye.y);
+          pool=mix(pool,pool*.45+vec3(.05,.06,.10),silhouette*.55*grazing);
+          float streak=pow(max(0.,sin(az*36.+splash*6.)),18.);
+          pool+=vec3(1.,.7,.42)*streak*(.10+.5*night)*grazing;
+          if(planarAmt>.001){
+            vec2 suv=gl_FragCoord.xy/max(viewport,vec2(1.));
+            vec3 planar=texture2D(planarTex,vec2(suv.x,1.-suv.y)).rgb;
+            pool=mix(pool,planar*1.3,planarAmt*.7*grazing);
+          }
+        }
         lit=mix(lit,pool,clamp(puddle*(.30+.62*grazing),0.,.88));
       }
     }

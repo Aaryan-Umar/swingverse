@@ -65,6 +65,50 @@ test('LT chords cover flips, dance, leaderboard, hide, walk; bare buttons keep j
   } finally { r.restore() }
 })
 
+test('LT then LB crouches for the slide; LB then LT strafes uncrouched',()=>{
+  const r=rig()
+  try{
+    // Sprinting (LT held), then LB: crouch presses, so parkour slides.
+    r.set(6); r.frame(); assert.equal(r.pad.run,true)
+    r.set(4); r.frame()
+    assert.equal(r.pad.crouch,true); assert.equal(r.pad.run,true)
+    r.set(4,false); r.set(6,false); r.frame(); assert.equal(r.pad.crouch,false)
+    // LB held first, then LT: strafe facing at a sprint, no crouch.
+    r.set(4); r.frame(); assert.equal(r.pad.crouch,true)
+    r.set(6); r.frame()
+    assert.equal(r.pad.crouch,false); assert.equal(r.pad.strafe,true); assert.equal(r.pad.run,true)
+    // Letting LT go while LB stays down is the crouch again.
+    r.set(6,false); r.frame(); assert.equal(r.pad.crouch,true)
+    r.set(4,false); r.frame(); assert.equal(r.pad.crouch,false)
+  } finally { r.restore() }
+})
+
+test('LT+D-pad is the radio (U/M); bare D-pad still emotes',()=>{
+  const r=rig()
+  try{
+    r.chord(6,12); r.chord(6,13)
+    assert.ok(r.invoked.includes('openRadio'))
+    assert.ok(r.invoked.includes('toggleMusic'))
+    assert.equal(r.pad.emote,null)
+    r.press(12); assert.equal(r.pad.emote,'wave')
+  } finally { r.restore() }
+})
+
+test('paused, LT+D-pad is still the radio, so the chord that opened the tuner closes it; bare D-pad navigates',()=>{
+  const r=rig({paused:true})
+  try{
+    // Opening the tuner pauses the game: without this the documented
+    // chord only moved focus once the tuner (or pause menu) was up.
+    r.chord(6,12); r.chord(6,13)
+    assert.deepEqual(r.invoked.filter(a=>a==='openRadio'||a==='toggleMusic'),
+      ['openRadio','toggleMusic'])
+    assert.deepEqual(r.nav,[])
+    r.press(12); r.press(13)
+    assert.deepEqual(r.nav,[-2,2])
+    assert.equal(r.invoked.filter(a=>a==='openRadio').length,1)
+  } finally { r.restore() }
+})
+
 test('paused: left stick navigates with repeat, right stick scrolls, X is map-clear step',()=>{
   const r=rig({paused:true})
   try{

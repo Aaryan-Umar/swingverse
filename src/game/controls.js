@@ -4,6 +4,7 @@ import { gamepad } from './input/gamepad.js'
 import { switches, arrows } from './dances.js'
 import { MAP_KEY } from './routes/plot.js'
 import { isCtrlChord } from './input/chord.js'
+import { menuStep } from './input/menu-nav.js'
 
 const shortcuts = {
   KeyP:'togglePause', Escape:'togglePause', Slash:'togglePause',
@@ -25,6 +26,9 @@ const directions = new Set([
   'Digit1','Digit2','Digit3','Digit4'
 ])
 const emoteKeys = {Digit1:'wave',Digit2:'point',Digit3:'selfie',Digit4:'thumbs'}
+// The touch Emote button has no direction to pick with: it cycles the
+// four in the 1-4 order, and while a dance plays it is the next dance.
+const emoteCycle = ['wave','point','selfie','thumbs']
 
 // A quick tap between simulation steps must still get one full tick, even
 // during frame drops. Overlapping hands/keys count as one continuous hold.
@@ -58,8 +62,8 @@ export function controls(canvas, config) {
   // `assist` is the view that follows by itself, `haptics` the pulse
   // under a pressed button, and `multiplayer` others in the city.
   const state = { paused:false, sound:false, music:false, night:false, hide:false, boundary:false, summit:false,
-    board:false, quality:'auto', assist:false, view:'third', haptics:false, multiplayer:false, health:true, dancing:false,
-    weather:'auto', sky:'cycle', traffic:'full', people:'full', style:'real', devMode:false, animLab:'mixamo', freezeHitches:0, freezeCopied:false }
+    board:false, quality:'auto', qualityLevel:'full', qualityScale:1, qualityEffort:0, assist:false, view:'third', haptics:false, multiplayer:false, health:true, dancing:false, paint:false,
+    weather:'auto', sky:'cycle', traffic:'full', people:'full', style:'real', hood:false, devMode:false, devStats:false, animLab:'hybrid', expressiveLenses:false, fpCam:'body', freezeHitches:0, freezeCopy:'idle' }
   // The saved settings, so the first frame does not announce them.
   state.sound = !!config.sound?.on
   state.music = !!config.sound?.music
@@ -71,10 +75,16 @@ export function controls(canvas, config) {
   const flipFront = button(), flipBack = button(), dodge = button()
   const attack = button(), webShot = button(), heavy = button()
   const throwProp = button(), gadget = button(), tripWeb = button()
+  const emoteButton = button(), danceButton = button()
+  const crouchButton = button(), walkButton = button()
+  // The touch Walk button toggles, as a pad's LT+click does: a thumb
+  // cannot hold C and steer the stick with the same hand.
+  let walkToggle = false
   let prevRun = false, flipFrontWas = false, flipBackWas = false
   let gripWins = false
-  const held = {jump, grip, dive, flipFront, flipBack, dodge, attack, webShot, heavy, throwProp, gadget, tripWeb}
-  let emoteQueued = null
+  const held = {jump, grip, dive, flipFront, flipBack, dodge, attack, webShot, heavy, throwProp, gadget, tripWeb,
+    emote:emoteButton, dance:danceButton, crouch:crouchButton, walk:walkButton}
+  let emoteQueued = null, emoteNext = 0
   const ui = overlay(on, state, invoke, !!config.haptics?.able)
   const pointer = pointers(on, canvas, state, held, ui, invoke, role=>config.haptics?.tap(role))
   const pad = gamepad(on, state, held, ui, invoke)
@@ -128,6 +138,20 @@ export function controls(canvas, config) {
       held.dive.set('ControlRight', false)
       return
     }
+    // Paused, the arrows walk the menu as the D-pad does (menu-nav.js):
+    // Tab is the leaderboard, so without this only Shift+Tab moved the
+    // focus, backwards. A page that claims the arrows itself has
+    // already stopped or prevented this event (the Customizer, the
+    // radio dial), and typing, the big map and the race card keep
+    // theirs. Held down, the walk repeats as the D-pad's does.
+    const step = menuStep(code, {paused:state.paused, viewing:ui.viewing, typing,
+      modified:e.ctrlKey || e.metaKey || e.altKey})
+    if (step) {
+      e.preventDefault()
+      ui.activity('keys')
+      ui.navigate(step)
+      return
+    }
     if (code === 'Space' && e.target.matches?.('button')) return
     if (!command && (state.paused || !actions[code] && !directions.has(code))) return
     e.preventDefault()
@@ -161,6 +185,12 @@ export function controls(canvas, config) {
     flipBack.reset()
     dodge.reset(); attack.reset(); webShot.reset(); heavy.reset()
     throwProp.reset(); gadget.reset(); tripWeb.reset()
+    emoteButton.reset(); danceButton.reset()
+    crouchButton.reset(); walkButton.reset()
+    // As a pad's walk toggle goes in pad.reset(): pausing, losing
+    // focus or hiding the tab leaves no pace set behind the menu.
+    walkToggle = false
+    ui.press('walk',false)
     emoteQueued = null
     prevRun = false
     gripWins = false
@@ -168,12 +198,23 @@ export function controls(canvas, config) {
     pad.reset()
   }
 
+  // The switches: the fields seeded as booleans above. Only these are
+  // coerced in sync; everything else the game sends -- named choices,
+  // counts, and any field added later -- passes through as it is.
+  // This was once a pass-through list of choice names, and fpCam was
+  // missing from it, so it was coerced to true and its pause row
+  // showed no A/B/C value at all while cycling (Nathan, 2026-12-25).
+  // Naming the switches instead means a new choice can never be
+  // silently booleanised by forgetting to list it here.
+  const switches = new Set(Object.keys(state).filter(key => typeof state[key] === 'boolean'))
   function sync(next) {
     let dirty = false
-    for (const key in state) {
+    // Every field the game sends, not only the ones seeded above: a
+    // setting added to the menu (Stats was) must not be silently dropped
+    // here and leave its switch showing the seeded value forever.
+    for (const key of new Set([...Object.keys(state),...Object.keys(next)])) {
       if (next[key] === undefined) continue
-      // Every option is a switch except the graphics mode, which has a name.
-      const value = ['quality','weather','sky','traffic','people','style','view','animLab','freezeHitches'].includes(key) ? next[key] : !!next[key]
+      const value = switches.has(key) ? !!next[key] : next[key]
       if (value === state[key]) continue
       state[key] = value
       dirty = true
@@ -203,8 +244,33 @@ export function controls(canvas, config) {
     const runDown = runNow && !prevRun
     prevRun = runNow
     const front = flipFront.tick(), backFlip = flipBack.tick()
-    const flipNow = front && !flipFrontWas ? 'front' : backFlip && !flipBackWas ? 'back' : null
+    let flipNow = front && !flipFrontWas ? 'front' : backFlip && !flipBackWas ? 'back' : null
     flipFrontWas = front; flipBackWas = backFlip
+    // The touch Front flip / Back flip buttons are these same held
+    // buttons, so they keep F/B's ground jobs too: face the
+    // checkpoint / hood up or down. (F/B themselves never reach
+    // here on the ground; keyboard() sends them straight there.)
+    if (flipNow && !config.airborne?.()) {
+      invoke(flipNow === 'front' ? 'face' : 'toggleHood')
+      flipNow = null
+    }
+    // The touch Emote and Dance buttons act on the press, as G and
+    // 1-4 do; holding either does not repeat it.
+    const emoteWas = emoteButton.value, danceWas = danceButton.value
+    if (emoteButton.tick() && !emoteWas) {
+      if (config.dancing) invoke('nextDance')
+      else emoteQueued = emoteCycle[emoteNext++ % emoteCycle.length]
+    }
+    if (danceButton.tick() && !danceWas) invoke('dance')
+    // The touch Walk button toggles on the press and stays lit while
+    // it is on. pointers.js unlights every button as its thumb lifts,
+    // so the lift puts the toggle's own state back on the button.
+    const walkWas = walkButton.value, walkNow = walkButton.tick()
+    if (walkNow && !walkWas) {
+      walkToggle = !walkToggle
+      ui.press('walk',true)
+    } else if (!walkNow && walkWas) ui.press('walk',walkToggle)
+    const crouchNow = crouchButton.tick()
     const emoteNow = emoteQueued || pad.emote; emoteQueued = null; pad.emote = null
     const atkWas = attack.value, webWas = webShot.value, heavyWas = heavy.value
     const atkNow = attack.tick(), webNow = webShot.tick(), heavyNow = heavy.tick()
@@ -213,8 +279,8 @@ export function controls(canvas, config) {
     const tripWas = tripWeb.value, tripNow = tripWeb.tick()
     return {
       x:x/length, y:y/length,
-      walk:keys.has('KeyC') || pad.walk,
-      crouch:keys.has('KeyX') || pad.crouch,
+      walk:keys.has('KeyC') || pad.walk || walkToggle,
+      crouch:keys.has('KeyX') || pad.crouch || crouchNow,
       dodge:dodge.tick(),
       strafe:keys.has('AltLeft') || keys.has('AltRight') || pad.strafe,
       emoteHold:keys.has('KeyY'),

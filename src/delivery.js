@@ -17,8 +17,20 @@ export function context(path,iv){
   return {name:'AES-GCM',iv,additionalData:new TextEncoder().encode(path)}
 }
 
+// The parts worth fetching: a part tagged `when` holds a painting
+// only one city draws, and a null target is that city saying it never
+// draws it (src/load.js). Its bytes stay a zero-filled gap in the
+// reassembled pack, at the offsets everything after it expects.
+export function wantedParts(parts,targets={}){
+  return parts.filter(p=>!p.when||targets[p.when]!==null)
+}
+
 export async function loadPack(parts,progress){
-  const file=new ArrayBuffer(parts.reduce((sum,p)=>sum+p.length,0))
+  // Sized to the pack's end, not the fetched bytes: a skipped part
+  // (wantedParts) leaves a gap the later parts still land after.
+  // Progress counts fetched bytes, so it reaches its share either way.
+  const total=parts.reduce((sum,p)=>sum+p.length,0)
+  const file=new ArrayBuffer(parts.reduce((end,p)=>Math.max(end,p.offset+p.length),0))
   const tab=__EDGE__?await identity():null
   let read=0,next=0
   async function load(){
@@ -36,7 +48,7 @@ export async function loadPack(parts,progress){
       if(data.length!==length)throw new Error('Incomplete scene resource')
       new Uint8Array(file,offset,length).set(data)
       read+=length
-      progress(.71*read/file.byteLength)
+      progress(.71*read/total)
     }
   }
   await Promise.all([load(),load(),load()])

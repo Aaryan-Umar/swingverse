@@ -5,6 +5,7 @@ import sharp from 'sharp'
 import { framed, fullGame, newTab, plainClick, tabKey, guardLink } from './src/card.js'
 import { count as phrases } from './src/sound/phrases.js'
 import { headersFile, uploadable } from './worker/files.js'
+import { splitPack, optionalPaintings } from './scripts/scene-parts.mjs'
 
 // How links to the game look when shared. Crawlers read only the static
 // HTML and need absolute URLs, so the page head is written for one address:
@@ -229,16 +230,16 @@ export default defineConfig(({command,mode})=>{
   }
   // Each pack is served in blocks named by its hash: the scene, and one
   // per person besides Rook, fetched only when that person is chosen.
-  const step=4*1024*1024, blocks=[]
-  function split(pack){
-    const slug=hash(pack).slice(0,16), parts=[]
-    for(let offset=0;offset<pack.length;offset+=step){
-      parts.push({url:'./scene/'+slug+'-'+parts.length,offset,length:Math.min(step,pack.length-offset)})
-    }
+  // A painting only one city draws is its own block, fetched only by
+  // that city (scripts/scene-parts.mjs).
+  const blocks=[]
+  function split(pack,optional){
+    const parts=splitPack(pack,optional)
     blocks.push([pack,parts])
     return parts
   }
-  const parts=split(readFileSync('out/pack.bin'))
+  const scenePack=readFileSync('out/pack.bin')
+  const parts=split(scenePack,optionalPaintings(scenePack))
   const people=Object.fromEntries((existsSync('out/people') ? readdirSync('out/people') : [])
     .filter(f=>f.endsWith('.bin')).sort().map(f=>[f.slice(0,-4),split(readFileSync('out/people/'+f))]))
   const card=readFileSync(site.image)

@@ -9,6 +9,7 @@ import { works } from './street/works.js'
 import { cafes } from './street/cafes.js'
 import { cycles } from './street/cycles.js'
 import { handbills } from './street/handbills.js'
+import { edgeYards } from './street/edgeYards.js'
 
 export function street(ctx) {
   const edges=sidewalks(ctx.borough), lights=optics()
@@ -19,6 +20,8 @@ export function street(ctx) {
   works(ctx,edges)
   cycles(ctx)
   lamps(ctx,edges,lights)
+  // Before the fleet: the edge yards park their lorries in its reserve.
+  edgeYards(ctx)
   const cars=fleet(ctx,edges,lights)
   handbills(ctx,edges,print,lights.traffic)
   // Catch lamps paired along the lower chord of the elevated line.

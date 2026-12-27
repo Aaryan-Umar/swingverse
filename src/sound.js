@@ -325,11 +325,29 @@ export function createSound({act = null} = {}) {
       master.gain.value = 0
       master.gain.setTargetAtTime(1,now,.068)
       master.connect(ctx.destination)
+      // A limiter on the whole mix, before the master gain: a cast at
+      // the ear over full wind and the score can sum past full scale,
+      // and this holds those peaks under it. The threshold is high
+      // (-2 dB, hard knee, 20:1) so nothing quieter is touched, and
+      // the 2 dB of headroom covers the attack's overshoot, there
+      // being no lookahead. The master gain stays last, so the fade
+      // in and out and muting silence whatever the limiter lets
+      // through, and stopping still disconnects the one node. A
+      // browser with no compressor gets the mix as it was.
+      const limiter = ctx.createDynamicsCompressor?.()
+      if (limiter) {
+        limiter.threshold.value = -2
+        limiter.knee.value = 0
+        limiter.ratio.value = 20
+        limiter.attack.value = .002
+        limiter.release.value = .15
+        limiter.connect(master)
+      }
       mix = {}
       for (const part in on) {
         const level = ctx.createGain(), pair = ctx.createChannelMerger(2)
         level.gain.value = part === 'music' ? +playsScore() : +on[part]
-        level.connect(master)
+        level.connect(limiter ?? master)
         pair.connect(level)
         mix[part] = {level,pair}
       }

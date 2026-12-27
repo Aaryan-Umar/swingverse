@@ -1,9 +1,18 @@
 import * as T from 'three'
 
 export function firmament(ctx,sky){
+  // Photographic HDRI (Poly Haven qwantani_dusk_2_puresky, CC0, 4K
+  // equirect tonemapped to art/sky-hdri.webp): blended into the Real
+  // sky on the PC grade, rotated so its dusk glow sits on the true
+  // sun azimuth. Lazy-loaded; until it arrives (or if it fails) the
+  // procedural sky stands alone.
+  const hdri={value:null}
+  new T.TextureLoader().load(new URL('../../art/sky-hdri.webp',import.meta.url).href,t=>{
+    t.colorSpace=T.SRGBColorSpace;t.wrapS=T.RepeatWrapping;hdri.value=t
+  },undefined,()=>{})
   const mat=new T.ShaderMaterial({
     name:'Hour of the swifts',
-    uniforms:{...ctx.u,night:ctx.u.dusk,dye:{value:sky},leeward:{value:ctx.art.east??sky}},
+    uniforms:{...ctx.u,night:ctx.u.dusk,dye:{value:sky},leeward:{value:ctx.art.east??sky},hdri,hdriOn:{value:0}},
     vertexShader:`
       varying vec3 direction;
       void main(){
@@ -16,8 +25,9 @@ export function firmament(ctx,sky){
       }`,
     fragmentShader:`
       uniform float time,night,paint,real;
-      uniform vec4 weather,storm,day;
-      uniform sampler2D dye,leeward;
+      uniform vec4 weather,storm,day,extra;
+      uniform sampler2D dye,leeward,hdri;
+      uniform float hdriOn;
       uniform vec3 sun;
       varying vec3 direction;
       float skySeed(vec3 p) {
@@ -89,7 +99,14 @@ export function firmament(ctx,sky){
         float height=asin(clamp(ray.y,-1.,1.));
         float glowDir=dot(east,normalize(sun.xz));
         float west=smoothstep(-.29,.66,glowDir);
-        float starward=dot(ray,normalize(vec3(sun.x,.156,sun.z)));
+        // Comic daytime: the painting is a sunset. As the sun climbs
+        // (day.x is its elevation) the comic sky must become a daytime
+        // sky and its disc must climb with the true sun — left alone,
+        // noon kept a pink horizon and a sun disc pinned at y=.156
+        // while the light came from overhead, which read as broken.
+        float comicDay=smoothstep(.06,.50,day.x);
+        vec3 comicSunDir=normalize(mix(normalize(vec3(sun.x,.156,sun.z)),sun,comicDay));
+        float starward=dot(ray,comicSunDir);
         float h=smoothstep(-.12,.94,height);
         // The two paintings meet along a soft crescent that follows the sun.
         // Let the highest cirrus slide just a little faster than the cloud bank.
@@ -125,10 +142,20 @@ export function firmament(ctx,sky){
           (.35+.45*west)*vec3(.089,-.043,-.054)*horizonLight);
         air+=.83*blush*(.94-.34*key);
         air=mix(air,evening,night);
+        if(comicDay>.001){
+          // A printed daytime sky over the same painting: cyan-cream
+          // horizon (still warm toward the sun), saturated blue zenith,
+          // and the painting's own cloud shapes lifted to white.
+          vec3 dayHorizon=mix(vec3(.76,.87,.91),vec3(.93,.83,.65),west*.38);
+          vec3 daySky=mix(dayHorizon,vec3(.19,.45,.86),smoothstep(-.02,.72,height));
+          float dayCloud=clamp(clouds*1.5+.16,0.,1.)*(1.-smoothstep(.48,1.05,height));
+          daySky=mix(daySky,vec3(.97,.98,.99),dayCloud*.72);
+          air=mix(air,daySky,comicDay*(1.-night));
+        }
         float disc=1.-smoothstep(.000115,.000148,1.-starward);
-        vec3 sunset=exp((starward-1.)*19.)*vec3(.223,.117,.068)
+        vec3 sunset=(exp((starward-1.)*19.)*vec3(.223,.117,.068)
           +exp((starward-1.)*85.)*vec3(.406,.195,.055)
-          +exp((starward-1.)*570.)*vec3(.531,.34,.116);
+          +exp((starward-1.)*570.)*vec3(.531,.34,.116))*mix(1.,.30,comicDay);
         air+=(sunset+disc*vec3(1.88,1.70,1.27))*(1.-night);
         if(real>.001){
           // Real sky: exponential height falloff (a linear smoothstep ramp
@@ -221,11 +248,47 @@ export function firmament(ctx,sky){
           overcast=mix(overcast,vec3(.025,.035,.07),nightAmt);
           physical=mix(physical,overcast,cover*(.30+.28*rainAmt));
           physical+=twilight(ray,height)*nightAmt*(1.-cover*.85);
+          if(extra.w>.001){
+            // PC sky (High+Real): the photographic-HDRI role from
+            // the polyhaven-sky skill, played procedurally so no
+            // 4K binary joins the bundle -- a second finer cloud
+            // deck with sun-lit edges, a sun corona, and city
+            // glow at the horizon, all aligned to the true sun.
+            vec2 deck2=ray.xz/(up+.18);
+            float fine=cloudFbm(vec3(deck2*2.6+vec2(time*.004,time*.0013),9.1));
+            float fineAmt=smoothstep(.58,.92,fine)*smoothstep(.02,.16,up)
+              *(.16+.4*cover)*(1.-nightAmt*.85)*(1.-rainAmt*.6);
+            vec3 fineCol=mix(vec3(.88,.62,.52),vec3(.96,.97,.99),dayAmt);
+            fineCol+=vec3(.5,.22,.07)*az*duskAmt;
+            physical=mix(physical,fineCol,clamp(fineAmt,0.,.6));
+            float corona=exp((cosSun-1.)*7.)*.16+exp((cosSun-1.)*34.)*.22;
+            physical+=corona*sunTint*sunUp*(1.-storm.y*.8);
+            float cityGlow=exp(-up*9.)*(.10+.30*nightAmt);
+            physical+=vec3(.45,.34,.22)*cityGlow*(1.-cover*.5);
+            // Photographic HDRI blended over the procedural deck: the
+            // equirect is rotated so its dusk glow (brightest at
+            // u=0.604) tracks the true sun azimuth, weighted strongest
+            // at dusk, fading at noon/night and under storm cover so
+            // the dynamic cycle and weather still own the sky.
+            if(hdriOn>.5){
+              float sunAz=atan(sun.x,sun.z);
+              float rot=sunAz-0.654;
+              float ca=cos(rot),sa=sin(rot);
+              vec3 hr=vec3(ca*ray.x-sa*ray.z,ray.y,sa*ray.x+ca*ray.z);
+              vec2 huv=vec2(atan(hr.x,hr.z)/6.28318+.5,
+                .5-asin(clamp(hr.y,-1.,1.))/3.14159);
+              vec3 photo=texture2D(hdri,huv).rgb;
+              float w=extra.w*(.25+.75*duskAmt)*(1.-nightAmt*.8)
+                *(1.-cover*.75)*(1.-rainAmt*.6);
+              physical=mix(physical,photo*1.15,clamp(w,0.,.8));
+            }
+          }
           air=mix(air,physical,real);
         }
         // Below the horizon: comic violet, or a neutral ground haze in Real.
         vec3 below=mix(vec3(.26,.227,.446)*(1.-.68*night),
           vec3(.30,.33,.38)*(.25+.75*smoothstep(-.25,.6,day.x)),real);
+        below=mix(below,vec3(.52,.64,.77),comicDay*(1.-real)*(1.-night));
         air=mix(air,below,1.-smoothstep(-.16,.012,height));
         // Weather fog in the sky itself: the horizon dissolves into the
         // same colour wash.frag fogs the city toward (horizon palette
@@ -263,6 +326,7 @@ export function firmament(ctx,sky){
       }`,
     side:T.BackSide,depthWrite:false
   })
+  ctx.tick(()=>{mat.uniforms.hdriOn.value=hdri.value?1:0})
   const shell=new T.Mesh(new T.SphereGeometry(10,40,22),mat)
   shell.name='Evening sky'
   shell.frustumCulled=false

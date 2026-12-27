@@ -442,7 +442,8 @@ export function createOwnSim({cars,positions,shared,detailedCap=64,
         const nativeSpeed = speed[id]
         const react = nativeReaction({gap,across,
           speed:s ? s.speed : nativeSpeed,playerHeight,
-          wid:dims.w,len:dims.len,wasInLane:!!s?.inLane})
+          wid:dims.w,len:dims.len,wasInLane:!!s?.inLane,
+          playerVy:player.vy||0})
         if (s) s.inLane = react.inLane
         let obstacleGap = react.obstacleGap, obstacleSpeed = 0
         let stopGap = STOP_GAP, clearBehind = Infinity
@@ -463,7 +464,8 @@ export function createOwnSim({cars,positions,shared,detailedCap=64,
         // minus the honking. Followers queue behind via the leader
         // rule once this car is held.
         const pedGap = pedObstacle({x:pose.x,z:pose.z,dx:pose.dx,
-          dz:pose.dz,len:dims.len,wid:dims.w},shared.crossers)
+          dz:pose.dz,len:dims.len,wid:dims.w,
+          speed:s ? s.speed : nativeSpeed},shared.crossers)
         if (pedGap < obstacleGap) {
           obstacleGap = pedGap; obstacleSpeed = 0; stopGap = 2.4
         }

@@ -8,7 +8,11 @@ and deliberately not done.)
 ## GitHub Actions CI
 
 `.github/workflows/ci.yml` runs on every push and pull request, with no
-secrets:
+secrets. That covers both long-lived branches: `main` (stable — only
+promoted, playtested builds) and `feat/spidermiles-world-expansion`
+(testing — where the expansion is developed and playtested first;
+see README, "Branches"). CI passing on the testing branch is one of
+the gates for promotion to `main`, not a deployment by itself:
 
 - **Unit tests** — Node 24, `npm ci`, `npm run test:activity`
   (`test/*.test.mjs`). The browser suites (`npm test` and friends) need
@@ -26,7 +30,11 @@ secrets:
 The `deploy` job runs only when all of these are true:
 
 1. It is started by hand (Actions → CI → Run workflow) — never on push
-   or pull request.
+   or pull request. The branch chosen for the run is the build that
+   ships: run it from `main` for the stable deployment. Running it
+   from `feat/spidermiles-world-expansion` deploys a testing build,
+   and because there is one `swing` Worker it replaces the stable
+   build at the same address until `main` is deployed again.
 2. The repository variable `ENABLE_CI_DEPLOY` is set to `true`
    (Settings → Secrets and variables → Actions → Variables).
 3. These repository secrets exist (same settings page → Secrets). The
@@ -35,21 +43,22 @@ The `deploy` job runs only when all of these are true:
      Workers on the account (Cloudflare dashboard → My Profile → API
      Tokens; the "Edit Cloudflare Workers" template fits).
    - `CLOUDFLARE_ACCOUNT_ID` — the account that owns the `swing` Worker.
-   - `SWINGVERSE_ASSETS_URL` — a URL serving a `.tar.gz` of the real
-     generated files the repo does not hold: `pack.bin` and
-     `people/*.bin` (the contents of `out/` from a machine that has the
-     character model, e.g. `tar -czf assets.tar.gz -C out pack.bin people`).
-     Host it somewhere private; anyone with the URL can download the
-     character packs. The job refuses a `pack.bin` under 1 MB, so a stub
-     can never be deployed over the live game.
 
-The job then generates the score (`npm run sound`, ffmpeg is preinstalled
-on the runner), builds `out/edge`, and deploys with the same wrangler
+The job then downloads the real assets with `npm run assets` (the
+MediaFire bundle, checksum-verified; a failed download stops the job
+so a stub can never be deployed over the live game — note the
+uploaded bundle is stale as of 2026-12-26 for the testing branch's
+newer Dev-only suit files, see `docs/cloning.md` 2a), builds
+`out/edge`, and deploys with the same wrangler
 version as `npm run deploy`. It is attached to the `production`
 environment, so required reviewers can be added there if wanted.
 
 Until that is set up, deploys stay as they are: `npm run deploy` from a
-machine with the model.
+machine with the model, from `main` for the stable build or from
+`feat/spidermiles-world-expansion` for a testing build. None of this
+is needed to recreate the deployment: a basic workers.dev deploy
+needs no secrets, variables or bindings at all — see
+`docs/cloning.md`.
 
 ## In-game error reporting
 

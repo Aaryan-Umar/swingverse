@@ -14,7 +14,7 @@ import './atlas.css'
 import { band, colours } from './minimap.js'
 import { project, unproject, matrix, fit, keep, zoom, pan, named, place, ranks, measureBar, runs, onward, squares, CELL, mapKey, goWords, howWords } from './plot.js'
 import { mapName, cityName } from '../../map.js'
-import { mapPlaces, setWaypoint } from '../../map-places.js'
+import { mapPlaces, setWaypoint, isPickableMapPlace, mapPlaceLabelLines, MAP_PLACES_LEGEND } from '../../map-places.js'
 import { createProgression } from '../../progression.js'
 import { perf } from '../../perf.js'
 
@@ -300,8 +300,11 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
     if (!roam || !v || !trip) return
     // Picking a building/subway marker guides to it (HUD arrow +
     // distance in free roam) and pins its exact spot for Go here.
+    // A helicopter marker is not pickable: it moves, so a pick
+    // would guide to where the ship was (map-places.js).
     let best = null, bestDist = 22
     for (const place of mapPlaces()) {
+      if (!isPickableMapPlace(place)) continue
       const [px,py] = project(v,place.x,place.z)
       const d = Math.hypot(px-x,py-y)
       if (d < bestDist) { bestDist = d; best = place }
@@ -607,9 +610,11 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
     c.globalAlpha = 1
   }
 
-  // Explorable buildings and subway entrances (expansion registry):
-  // amber diamonds and green M discs with names, always drawn so
-  // they are easy to travel to — pick one and confirm to go there.
+  // Explorable buildings, subway entrances and helicopters
+  // (expansion registry): amber diamonds, green M discs and cyan
+  // H discs with names, always drawn so they are easy to find —
+  // pick a building or station and confirm to go there; follow
+  // the H, which moves with its ship, to swing from it.
   function places() {
     const list = mapPlaces()
     if (!list.length) return
@@ -618,15 +623,17 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
       const [x,y] = project(v,place.x,place.z)
       if (x < -40 || y < -40 || x > size[0]+40 || y > size[1]+40) continue
       const subway = place.kind === 'subway', exit = place.kind === 'exit', crime = place.kind === 'crime'
+      const heli = place.kind === 'helicopter'
       const collectible = place.kind === 'backpack' || place.kind === 'photo'
-      const s = subway||crime ? 9 : exit||collectible ? 6.5 : 8
+      const s = subway||crime||heli ? 9 : exit||collectible ? 6.5 : 8
       c.beginPath()
-      if (subway || exit || crime || collectible) c.arc(x,y,s,0,2*Math.PI)
+      if (subway || exit || crime || heli || collectible) c.arc(x,y,s,0,2*Math.PI)
       else {
         c.moveTo(x,y-s); c.lineTo(x+s,y); c.lineTo(x,y+s); c.lineTo(x-s,y)
         c.closePath()
       }
       c.fillStyle = subway ? '#2fbf71' : exit ? '#f2c230' : crime ? '#ff2a3c'
+        : heli ? '#38e1ff'
         : place.kind === 'backpack' ? '#ffc24d'
         : place.kind === 'photo' ? '#7fd4ff'
         : place.kind === 'landmark' ? '#7fd4ff' : '#ffb03a'
@@ -636,28 +643,46 @@ export function atlas({ host, view, race, routes=()=>race, camera, motor, low=fa
       c.stroke()
       c.textAlign = 'center'
       c.textBaseline = 'middle'
-      if (subway || crime || collectible) {
+      if (subway || crime || heli || collectible) {
         c.font = "800 10px Barlow,sans-serif"
-        c.fillStyle = crime ? '#fff' : '#06281a'
-        c.fillText(crime ? '!' : place.kind === 'backpack' ? 'B'
+        c.fillStyle = crime ? '#fff' : heli ? ink : '#06281a'
+        c.fillText(crime ? '!' : heli ? 'H' : place.kind === 'backpack' ? 'B'
           : place.kind === 'photo' ? '◉' : 'M',x,y+.5)
       }
       // Collectibles are many: their names wait for a close zoom,
-      // where the marker is a destination rather than clutter.
+      // where the marker is a destination rather than clutter. A
+      // crime's briefing rides under its name (mapPlaceLabelLines),
+      // smaller and shrunk to the sheet like the legend, so the
+      // marker briefs the fight before it is picked.
       if (!exit && (!collectible || v.s > .12)) {
-        c.font = "700 12px Barlow,sans-serif"
         if ('letterSpacing' in c) c.letterSpacing = '0px'
         c.lineWidth = 3.5
         c.strokeStyle = 'rgba(20,15,40,.85)'
-        c.strokeText(place.name,x,y+s+9)
-        c.fillStyle = paper
-        c.fillText(place.name,x,y+s+9)
+        mapPlaceLabelLines(place).forEach((line,i)=>{
+          let px = i ? 10 : 12
+          c.font = `700 ${px}px Barlow,sans-serif`
+          const w = c.measureText(line).width
+          if (w > size[0]-16) {
+            px = Math.max(8,px*(size[0]-16)/w)
+            c.font = `700 ${px}px Barlow,sans-serif`
+          }
+          c.strokeText(line,x,y+s+9+i*13)
+          c.fillStyle = i ? '#ffd98a' : paper
+          c.fillText(line,x,y+s+9+i*13)
+        })
       }
     }
-    // Legend, bottom centre clear of the scale bar.
-    const label = '◆ landmark    ● subway    ● crime    ● backpack    ● photo spot — pick a marker to travel'
-    c.font = "700 12px Barlow,sans-serif"
-    const w = c.measureText(label).width+24
+    // Legend, bottom centre clear of the scale bar, shrunk to fit
+    // a narrow sheet rather than clipped at both ends.
+    const label = MAP_PLACES_LEGEND
+    let px = 12
+    c.font = `700 ${px}px Barlow,sans-serif`
+    let w = c.measureText(label).width+24
+    if (w > size[0]-16) {
+      px = Math.max(8.5,px*(size[0]-16)/w)
+      c.font = `700 ${px}px Barlow,sans-serif`
+      w = c.measureText(label).width+24
+    }
     const x = size[0]/2-w/2, y = size[1]-34
     c.beginPath()
     c.roundRect(x,y,w,22,11)

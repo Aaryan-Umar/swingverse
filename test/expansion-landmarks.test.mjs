@@ -63,6 +63,8 @@ test('landmarks: merged geometry stays inside the perf budget', () => {
   const empty = buildLandmarks('manhattan')
   assert.equal(empty.tris, 0)
   assert.equal(empty.drawCalls, 0)
+  // No placements, no materials: the PBR sets are not fetched.
+  assert.equal(empty.materials, null)
 })
 
 test('landmarks: colliders cover the major masses at street datum', () => {

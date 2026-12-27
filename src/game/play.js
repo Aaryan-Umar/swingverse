@@ -124,6 +124,7 @@ export async function play(ctx,asset,first,tick=async()=>{}){
     // The solids the drawn figure may not enter, as the motor sees them now.
     motor.limits.gather(p)
     actor.limits=motor.limits
+    motor.action.lookPitch=lens.pitch
     actor.update(t,first?0:beat,motor.runSpeed,first,motor.action)
     if(!first&&Math.abs(p.y)<3.1&&actor.feet.contact)
       ctx.footfall?.(actor.feet,Math.min(1.,.3+motor.runSpeed*.113),t)
@@ -168,10 +169,15 @@ export async function play(ctx,asset,first,tick=async()=>{}){
     // Climbing the face of an awning can carry the body well away
     // from the wall. The view and the rig must share that displacement.
     actor.root.position.copy(motor.position).add(standoff(motor.position,motor.action,beat))
+    twilight+=Math.min(beat,Math.max(-beat,+state.night-twilight))
+    // Animate the actor BEFORE the lens: first person locks the
+    // eye to the rig's eyes, so the camera must read this tick's
+    // pose, not last tick's -- reading it before animate() was
+    // the body drifting in front of a stationary camera at swing
+    // speed. The boom only gains the same one-tick freshness.
+    animate()
     lens.update(beat,input,actor.root.position,routes.target)
     routes.step(t,beat,motor,input)
-    twilight+=Math.min(beat,Math.max(-beat,+state.night-twilight))
-    animate()
   }
 
   function listen(){
@@ -180,11 +186,21 @@ export async function play(ctx,asset,first,tick=async()=>{}){
     return {t,scoreTime:t+ctx.scoreOffset,x,y,z,yaw:lens.yaw,wind:u.wind.value,foot:actor.feet.contact,
       paused:state.paused,speed:mode==='ground'||mode==='land'||mode==='swim'?motor.runSpeed:motor.velocity.length(),
       mode,age,hand,tension,impact,vy:motor.velocity.y,act:actor.feet.act,peak:actor.pace.peak,
+      pullQuality:motor.action.pullQuality,pullAge:motor.action.pullAge,
       corners:(motor.action.cornerLeft?1:0)|(motor.action.cornerRight?2:0),
       water:motor.action.water,splash:motor.action.splash,
       immersion:motor.action.immersion,splashAge:motor.action.splashAge,stroke:actor.feet.stroke??0,
       crossing:ctx.crossing===true,borough:ctx.borough===true,placed:ctx.placedSounds!==false,
-      mark:routes.mark}
+      mark:routes.mark,fp:lens.viewBlend??0,
+      // FP realism audio hooks: heartbeat under low health,
+      // wet-street footstep slap (sound/scene.js).
+      health:expansion.health?expansion.health.hp/100:1,
+      wet:expansion.atmosphere?.current?.wet??0,
+      // Tunnel wind aboard the subway, from the train's speed.
+      // Depth-gated like the lens, so a ride ended by teleport or a
+      // race cannot leave tunnel wind playing on the surface.
+      train:motor.position.y<-18.6
+        ? expansion.subway.feel?.amount??0 : 0}
   }
 
   function render(dt,hide=false){
@@ -216,7 +232,7 @@ export async function play(ctx,asset,first,tick=async()=>{}){
     next.root.rotation.copy(actor.root.rotation)
     next.setHood?.(actor.hoodUp)
     next.wear(actor.outfit)
-    scene.remove(actor.root);actor.viewmodel?.group.parent?.remove(actor.viewmodel.group)
+    scene.remove(actor.root)
     scene.add(next.root)
     actor=ctx.actor=next
     playing=id

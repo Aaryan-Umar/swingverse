@@ -54,10 +54,14 @@ export const hoodState = (worn,up) =>
 // suit, or stopping, supersedes a pending one: a stale load landing
 // late never brings its hologram back. Re-starting the very load
 // already showing (mouseover bubbles within a card) is a no-op.
+// Equipping reveals at once once the suit has actually landed (the
+// minimum hold and materialize are for browsing, not for a choice
+// already made); a suit still loading keeps its placeholder until
+// it lands, so the reveal never shows the fallback as the choice.
 export function previewHologram({onChange = ()=>{}, minShow = 350,
     materialize = 420, now = ()=>Date.now(),
     setTimeout:setT = setTimeout, clearTimeout:clearT = clearTimeout} = {}) {
-  let token = 0, timer = null, state = 'idle', name = '', current = null
+  let token = 0, timer = null, state = 'idle', name = '', current = null, landed = false
   const set = (next, nextName = name) => {
     state = next; name = nextName; onChange(state, name)
   }
@@ -69,11 +73,13 @@ export function previewHologram({onChange = ()=>{}, minShow = 350,
       const mine = ++token
       clear()
       current = load ?? null
+      landed = false
       if (!load || load.cached || !load.ready) { set('idle', nextName); return }
       const began = now()
       set('loading', nextName)
       const done = () => {
         if (mine !== token) return
+        landed = true
         const wait = Math.max(0, minShow-(now()-began))
         timer = setT(() => {
           if (mine !== token) return
@@ -83,7 +89,44 @@ export function previewHologram({onChange = ()=>{}, minShow = 350,
       }
       Promise.resolve(load.ready).then(done, done)
     },
-    stop() { token++; clear(); current = null; set('idle', '') },
+    stop() { token++; clear(); current = null; landed = false; set('idle', '') },
+    // The choice is made: drop the placeholder now if the actual
+    // suit is already on the figure (landed, or materializing over
+    // it); while it is still loading, leave the placeholder to be
+    // replaced by the suit when it lands.
+    reveal() {
+      if (state !== 'materializing' && !(state === 'loading' && landed)) return
+      token++; clear(); current = null; landed = false; set('idle', name)
+    },
+  }
+}
+
+// Who may swap the figure once their model lands (main.js previewPerson,
+// cast, restorePreview). A person's pack can take seconds the first time,
+// and browsing does not wait for it: hover Kai, then Tam, an outfit, or
+// close the panel, and Kai's late arrival must not swap in over the newer
+// choice -- or into the game after the panel closed, leaving someone
+// playing who was never equipped. Each intent begins a token; only the
+// latest may land. An equip ('cast') is the one exception: closing the
+// panel ('restore') or browsing elsewhere ('cancel', via
+// cancelPreviewPerson) supersedes a preview, not a choice already made,
+// so the latest equip still lands after either -- but a newer preview or
+// equip supersedes it, and an older equip never lands over a newer one.
+export function characterGate() {
+  let seq = 0, latest = null, latestCast = 0
+  return {
+    begin(kind) {
+      const token = {kind, seq:++seq}
+      latest = token
+      if (kind === 'cast') latestCast = token.seq
+      return token
+    },
+    cancel() { latest = {kind:'cancel', seq:++seq} },
+    current(token) {
+      return token === latest ||
+        (token.kind === 'cast' && token.seq === latestCast &&
+          (latest.kind === 'restore' || latest.kind === 'cancel'))
+    },
   }
 }
 
@@ -111,21 +154,24 @@ export function torso(set) {
 }
 
 // One card a set: torso swatch, name, its kind (Suit or Jacket), the
-// equipped check, and for a locked set its lock and what it asks. Suits
+// equipped check, a NEW badge on a set unlocked since it was last
+// worn (closet `fresh`), and for a locked set its lock and what it
+// asks. Suits
 // come first under their heading, then jackets under theirs, all in the
 // one grid; the headings are not cards, so arrow navigation walks the
 // cards alone. Locked sets stay focusable, to say so.
 export function markup(list, worn) {
   let headed = null
-  return orderedOutfits(list).map(({set,open,ask})=>{
+  return orderedOutfits(list).map(({set,open,ask,fresh})=>{
     const kind = kindOf(set)
     const head = kind === headed ? '' :
       `<h4 class="cz-group">${kind}s</h4>`
     headed = kind
-    const label = set.name+', '+kind+(open ? '' : ', locked: '+ask)
+    const label = set.name+', '+kind+(open ? (fresh ? ', newly unlocked' : '') : ', locked: '+ask)
     return head+`<button type="button" class="swatch card" data-outfit="${set.id}" data-kind="${kind.toLowerCase()}" aria-pressed="${set.id === worn}"`+
       `${open ? '' : ' aria-disabled="true"'} aria-label="${label}" title="${label}" style="${vars(set)}">`+
       torso(set)+`<b>${set.name}</b><span class="kind">${kind}</span>${set.id === worn ? check : ''}`+
+      `${fresh ? '<span class="new" aria-hidden="true">NEW</span>' : ''}`+
       `${open ? '' : lock+`<small>${ask}</small>`}</button>`
   }).join('')
 }
@@ -162,8 +208,10 @@ export function tabStep(at, by) {
 // `wardrobe` (main.js): list/worn/choose for outfits, people/person/cast
 // for characters, webs/web/dye for rope, hood/toggleHood, style/
 // toggleStyle, rotate(angle) for the preview, preview(set)/previewPerson
-// (id)/previewWeb(id) to try a look on without equipping, restorePreview
-// () to put the equipped look back, and framePreview(on) to frame the
+// (id)/previewWeb(id) to try a look on without equipping,
+// cancelPreviewPerson() when browsing moves off characters (a preview
+// still loading must not land), restorePreview() to put the equipped
+// look back, and framePreview(on) to frame the
 // camera on the figure while the screen is open. `name`, where there is
 // one, is the username section, kept in Extras.
 export function outfitPanel({wardrobe, name = null}) {
@@ -293,7 +341,7 @@ export function outfitPanel({wardrobe, name = null}) {
   function paintDetail() {
     const nameEl = $('.cz-detail-name'), art = $('.cz-detail-art')
     const status = $('.cz-detail-status'), state = $('.cz-detail-state'), equip = $('.cz-equip')
-    let title = '', locked = null, unavailable = null
+    let title = '', locked = null, unavailable = null, fresh = false
     if (selected.kind === 'outfit') {
       const entry = entryOf(selected.id) || entryOf(wardrobe.worn.id)
       if (!entry) return
@@ -301,6 +349,7 @@ export function outfitPanel({wardrobe, name = null}) {
       art.innerHTML = torso(entry.set)
       art.style.cssText = vars(entry.set)
       locked = entry.open ? null : entry.ask
+      fresh = !!entry.fresh
     } else if (selected.kind === 'person') {
       const p = wardrobe.people.find(x=>x.id === selected.id) || wardrobe.person
       title = p.name
@@ -322,7 +371,7 @@ export function outfitPanel({wardrobe, name = null}) {
     }
     nameEl.textContent = title
     const isEquipped = equipped()
-    status.textContent = locked ? 'Locked' : 'Ready'
+    status.textContent = locked ? 'Locked' : fresh ? 'Newly unlocked' : 'Ready'
     status.classList.toggle('locked',!!locked)
     state.innerHTML = locked ? `<span class="cz-locked">${locked}</span>` :
       unavailable ? `<span class="cz-locked">${unavailable}</span>` :
@@ -350,8 +399,14 @@ export function outfitPanel({wardrobe, name = null}) {
       const prog = sec.querySelector('.cz-progress')
       if (!prog) continue
       if (sec.dataset.section === 'characters') prog.textContent = wardrobe.people.length+' characters'
-      else prog.textContent = wardrobe.list.filter(o=>o.open).length+' / '+
-        wardrobe.list.length+' unlocked'
+      else {
+        // The new count is the signpost: a fresh unlock can sit
+        // below the fold (both level outfits are jackets, after
+        // every suit), so the header says there is one to find.
+        const fresh = wardrobe.list.filter(o=>o.fresh).length
+        prog.textContent = wardrobe.list.filter(o=>o.open).length+' / '+
+          wardrobe.list.length+' unlocked'+(fresh ? ' · '+fresh+' new' : '')
+      }
     }
   }
 
@@ -359,7 +414,7 @@ export function outfitPanel({wardrobe, name = null}) {
   // states, summary and detail follow every paint.
   function paint() {
     const worn = wardrobe.worn.id
-    const key = wardrobe.list.map(o=>o.set.id+(o.open ? '' : '-')).join()+'|'+wardrobe.people.map(p=>p.id).join()
+    const key = wardrobe.list.map(o=>o.set.id+(o.open ? (o.fresh ? '!' : '') : '-')).join()+'|'+wardrobe.people.map(p=>p.id).join()
     if (key !== drawn) {
       drawn = key
       const focused = document.activeElement?.dataset
@@ -441,6 +496,9 @@ export function outfitPanel({wardrobe, name = null}) {
       kind === 'web' ? node.querySelector(`[data-web="${id}"]`) : null
     card?.classList.add('focused')
     if (kind === 'outfit') {
+      // Browsing outfits supersedes a character preview still loading:
+      // its late arrival must not swap the figure mid-browse.
+      wardrobe.cancelPreviewPerson?.()
       const entry = entryOf(id)
       if (entry?.open) {
         // The hologram holds the preview until this suit's own load
@@ -454,14 +512,17 @@ export function outfitPanel({wardrobe, name = null}) {
       wardrobe.previewPerson?.(id).then(who=>{
         if (asked === id && who && who.id !== id) tell('That character could not load',true)
       })
-    } else if (kind === 'web') { hologram.stop(); wardrobe.previewWeb?.(id) }
-    else hologram.stop()
+    } else if (kind === 'web') { hologram.stop(); wardrobe.cancelPreviewPerson?.(); wardrobe.previewWeb?.(id) }
+    else { hologram.stop(); wardrobe.cancelPreviewPerson?.() }
     paintDetail()
   }
 
   function equip() {
     if (selected.kind === 'outfit') {
       const {set,locked} = wardrobe.choose(selected.id)
+      // Equipping a suit that has already landed shows the actual
+      // suit at once, not the rest of its hologram hold/materialize.
+      if (!locked) hologram.reveal()
       if (locked) tell(set.name+' · '+locked,true)
       else tell('Wearing '+set.name+' '+kindOf(set)+' — the only outfit worn')
     } else if (selected.kind === 'person') {

@@ -1,10 +1,10 @@
-import { Vector3,MathUtils } from 'three'
+import { Vector3,Quaternion,MathUtils } from 'three'
 import {clearance} from './clearance.js'
 import {near,share,foot,patience,before,behind,facing as wallward,pace,quicken,
   side,tight,roomy,step,reach,toward,escape,hurry,steep,over} from './follow.js'
 import {undergroundAt} from '../expansion/subway-zones.js'
 import {expansionSettings} from '../expansion/settings.js'
-import {createFirstPerson,eyeAt,wrapAngle,fpNear,TP_NEAR} from './first-person.js'
+import {createFirstPerson,eyeAt,wrapAngle,fpNear,coupleFpYaw,TP_NEAR,VIEWS} from './first-person.js'
 
 const {clamp,smoothstep}=MathUtils,{sin,cos,abs,min,max,exp}=Math
 const approach=(a,b,rate,dt)=>b+(a-b)*exp(-rate*dt)
@@ -14,8 +14,8 @@ const rays=[[1,0],[-1,0],[0,1],[0,-1],[.707,.707],[-.707,.707],[.707,-.707],[-.7
 // the race's mark takes.
 const lowest=-1.02,highest=1.275,faceTime=.3
 // First person looks further both ways: up at the anchor, down at the
-// body and feet below.
-const fpLowest=-1.45,fpHighest=1.52
+// the body's own legs and feet below.
+const fpLowest=-1.45,fpHighest=1.38
 
 // The yaw and pitch that put a point in the middle of the picture from an eye.
 export function bearing(eye,point){
@@ -78,19 +78,47 @@ export function createLens(camera,motor,ctx={}){
   // `lens.viewBlend`, `lens.eye` -- the lens is its only writer.
   const viewSettings=ctx.viewSettings??expansionSettings
   const fp=createFirstPerson(viewSettings)
+  // The Eyes Open intro always plays third person, whatever view was
+  // saved: while held, the effective view is the boom (real body
+  // drawn, third-person field/near/alignment target) and the chosen
+  // view waits here, still kept in the settings untouched, until
+  // releaseHeldView() at the handoff to play. Null when not held.
+  let heldView=null
   const eye=new Vector3(),eyeOffset=new Vector3(),eyeGoal=new Vector3(),boomPos=new Vector3()
-  let eyeReady=false,lateralAccel=0
+  let eyeReady=false,lateralAccel=0,prevPitch=0,pitchRate=0
+  const invQuat=new Quaternion()
   const prevVel=new Vector3()
   if(ctx&&typeof ctx==='object')ctx.firstPerson??=fp.state
   // `assist` is the player's choice to have the view follow by itself.
   const lens={look,reset,update,yaw:0,pitch:0,focus:5.24,flight:0,speed:0,assist:false,
     fp:fp.state,eye,
     get view(){return fp.mode},
+    // The chosen view: while the intro holds the boom this is the
+    // view waiting for the handoff, which is what the pause menu
+    // and Controls switches show and flip.
+    get chosenView(){return heldView??fp.mode},
     get firstPerson(){return fp.first},
     get viewBlend(){return fp.blend},
     setView(mode,options){return setView(mode,options)},
-    toggleView(){return setView(fp.first?'third':'first')}}
+    holdThirdPerson(){return holdThirdPerson()},
+    releaseHeldView(){return releaseHeldView()},
+    // While held, toggling flips the view waiting for the handoff,
+    // never the third-person picture on screen.
+    toggleView(){return setView((heldView??fp.mode)==='first'?'third':'first')}}
   function setView(mode,{instant=false}={}){
+    if(heldView!==null){
+      // A choice made during the intro is kept for the handoff;
+      // the picture stays third person until then.
+      if(!VIEWS.includes(mode))return heldView
+      heldView=mode
+      if(viewSettings.view!==mode){
+        if(typeof viewSettings.set==='function')viewSettings.set('view',mode)
+        else viewSettings.view=mode
+      }
+      fp.setView('third',{instant:true})
+      pitch=lens.pitch=clamp(pitch,lowest,highest)
+      return heldView
+    }
     const was=fp.mode
     fp.setView(mode,{instant})
     if(fp.mode===was&&!instant)return fp.mode
@@ -103,6 +131,30 @@ export function createLens(camera,motor,ctx={}){
     tip=heed=regard=duck=facing=0
     if(!fp.first)pitch=lens.pitch=clamp(pitch,lowest,highest)
     return fp.mode
+  }
+  // Hold the boom for the Eyes Open intro: remember the saved/chosen
+  // view, put the effective view on the boom at once, and recompute
+  // the pose now so the body clip, field, near plane and
+  // the camera the intro arcs onto are all third person's, exactly
+  // as a saved-third-person load has them. The kept setting is not
+  // written, so closing the page mid-intro loses nothing.
+  function holdThirdPerson(){
+    if(heldView!==null)return heldView
+    heldView=VIEWS.includes(viewSettings.view)?viewSettings.view:fp.mode
+    fp.setView('third',{instant:true})
+    tip=heed=regard=duck=facing=0
+    pitch=lens.pitch=clamp(pitch,lowest,highest)
+    update(0,{})
+    return heldView
+  }
+  // The intro is complete and play is handed over: step into the
+  // waiting view with the usual blend from the boom (a waiting
+  // third person simply stays). Called no earlier than that.
+  function releaseHeldView(){
+    if(heldView===null)return fp.mode
+    const target=heldView
+    heldView=null
+    return setView(target)
   }
 
   function reset(state={}){
@@ -131,8 +183,12 @@ export function createLens(camera,motor,ctx={}){
 
     lastYaw=yaw
     shield=0
-    // A respawn is no place for a transition: arrive in the chosen view.
-    fp.setView(viewSettings.view??fp.mode,{instant:true})
+    // A respawn is no place for a transition: arrive in the chosen
+    // view -- unless the intro is holding the boom, when the chosen
+    // view still waits for the handoff and the respawn is third
+    // person like the rest of the animation.
+    if(heldView!==null&&VIEWS.includes(viewSettings.view))heldView=viewSettings.view
+    fp.setView(heldView!==null?'third':viewSettings.view??fp.mode,{instant:true})
     eyeReady=false
     lateralAccel=0;prevVel.set(0,0,0)
     lead=.37
@@ -169,6 +225,18 @@ export function createLens(camera,motor,ctx={}){
     }
     const from=pitch
     yaw+=dx
+    // First-person head/body yaw coupling, applied as the look
+    // lands -- before the motor steps and the actor animates --
+    // so the body is already turned when the frame draws: on
+    // the ground it turns with the camera past neck range, in
+    // the air the look clamps off the body's facing. Turning
+    // round can never face the hollow back of the own torso.
+    if(fp.first&&!ctx.actor?.dancing){
+      const a=motor.action
+      const grounded=(a.mode==='ground'||a.mode==='land')&&!a.wall
+      const coupled=coupleFpYaw(yaw,motor.yaw,{grounded})
+      yaw=coupled.yaw;motor.yaw=coupled.bodyYaw
+    }
     pitch=clamp(pitch+dy,low,high)
     if(pointer){
       heldYaw+=pointer.dx
@@ -274,8 +342,13 @@ export function createLens(camera,motor,ctx={}){
   // `mark` is where a race leads next, or nothing: a point to keep in view.
   function update(dt,input={},p=motor.position,mark){
     const {velocity:v,action:a}=motor
-    // A view chosen elsewhere (the pause menu's switch) is taken up here.
-    if(viewSettings.view&&viewSettings.view!==fp.mode)fp.setView(viewSettings.view)
+    // A view chosen elsewhere (the pause menu's switch) is taken up
+    // here -- while the intro holds the boom it only changes the
+    // view waiting for the handoff, never the picture.
+    if(heldView!==null){
+      if(VIEWS.includes(viewSettings.view))heldView=viewSettings.view
+      if(fp.mode!=='third'||fp.blend!==0)fp.setView('third',{instant:true})
+    }else if(viewSettings.view&&viewSettings.view!==fp.mode)fp.setView(viewSettings.view)
     const instant=dt===0
     if(instant)heldYaw=heldPitch=0
     else {
@@ -365,6 +438,14 @@ export function createLens(camera,motor,ctx={}){
         const guide=smoothstep(yawRest,.56,1.45)*smoothstep(planar,5,15)
         yaw+=clamp(turn*1.85,-1.42,1.42)*guide*dt
       }
+    }
+    // Couple again after the assists: the body turning with its
+    // travel (swing arc, wall curve) drags a clamped look round
+    // with it, and a mark turn cannot leave the neck range.
+    if(fp.first&&!ctx.actor?.dancing){
+      const coupled=coupleFpYaw(yaw,motor.yaw,{grounded:!aerial&&!swim&&!a.wall})
+      yaw=coupled.yaw;motor.yaw=coupled.bodyYaw
+      lens.yaw=yaw
     }
     // The aim's own heading, and the one the eye draws this tick.
     const cosAim=cos(yaw),sinAim=sin(yaw),aimForward=-v.z*cosAim-v.x*sinAim
@@ -958,7 +1039,16 @@ export function createLens(camera,motor,ctx={}){
     const reserve=4.35*dt
     reframe+=clamp(delta*dt,min(0,change-reserve),max(0,change+reserve))
     if(reframe<.0001)reframe=0
-    camera.rotation.set(-angle+reframe,drawYaw,roll,'YXZ')
+    // Subway speed feel (expansion/train-feel.js, published by the
+    // subway on ctx): the car's sway and roll, tied to the train's
+    // speed. The roll is about the car's long axis, so it signs by
+    // how much of that axis the view looks along -- full facing
+    // along the car either way, none looking across it. Gated on
+    // depth so a stale amount can never sway the surface camera if
+    // a ride ends by teleport or a race starts.
+    const tf=p.y<-18.6?ctx.trainFeel:null
+    const tfRoll=tf?tf.roll*(-sin(drawYaw)*tf.axisX-cos(drawYaw)*tf.axisZ):0
+    camera.rotation.set(-angle+reframe,drawYaw,roll+tfRoll,'YXZ')
     const widen=smoothstep(1-push,.12,.88)*18
     const portraitLens=(1-smoothstep(zoom,1.16,2.97))*(1.-flight)*(1.-portrait)
     const framing=44+15*portrait+flight*7.4+quick*7.2+widen+11.3*rush+1.8*load-7.5*portraitLens+3.3*sprint
@@ -966,10 +1056,10 @@ export function createLens(camera,motor,ctx={}){
     // First person, blended over the boom's pose above. The boom keeps
     // running underneath -- its state stays warm for the step back, and
     // the blend is the whole transition -- so the cost is this arithmetic.
-    // The body is clipped in its own shader once the blend is mostly
-    // in (layers.js fpBody): head/chest/shoulders/upper arms are not
-    // drawn, forearms/hands/pelvis/legs/feet are -- a real first-person
-    // body, not a camera parked inside a hollow shell.
+    // The actual rigged body is drawn in every A/B/C variant, head
+    // kinds discarded in its own shader once the blend is mostly
+    // in (layers.js fpBody=1): arms from the real shoulders, chest
+    // and legs looking down, equipped suit throughout.
     if(dt>0){
       // The sideways pull in the world, not the view's frame: turning
       // the head alone must not lean it.
@@ -978,63 +1068,81 @@ export function createLens(camera,motor,ctx={}){
     }
     prevVel.copy(v)
     const wallNormal=a.runWall||a.wall
+    if(dt>0)pitchRate=approach(pitchRate,clamp((drawPitch-prevPitch)/dt,-12,12),10,dt)
+    prevPitch=drawPitch
     const fpEase=fp.update(instant?0:dt,{speed,planar,vy:v.y,mode:a.mode,move:a.move,
       grounded:!aerial&&!swim,wall:!!a.wall,tension:a.tension??0,lateral,forward,
       lateralAccel,inputX:input.x??0,handRest,impact:a.impact??0,load:sag,
       catchSpeed:a.catchSpeed??0,yawRate:panRate,
+      // The body's turn (flip/barrel/twist/tumble) and the combat
+      // pose envelope, so the camera goes round and shoulders with
+      // the body; lookRate feeds the motion-blur ask.
+      turn:ctx.actor?.bodyTurn??null,combat:a.combat??null,
+      lookRate:Math.hypot(panRate,pitchRate),lookYawRate:panRate,lookPitchRate:pitchRate,
+      // FP realism hooks: look-down torso lean + dodge lean roll.
+      lookPitch:drawPitch,dodge:ctx.actor?.free?.dodge??0,
+      dodgeSide:(input.x??0)<0?-1:1,
       wallSide:wallNormal?clamp(-(wallNormal.x*cy-wallNormal.z*sy),-1,1):0})
+    const fpCam=viewSettings.fpCam??'body'
+    // Real body drawn in FP, head hidden (layers.js); A/B/C alike.
     ctx.actor?.setFirstPersonBody?.(fpEase>.08?1:0)
     let wantFov=framing,fpNearPlane=0
     if(fpEase>0){
+      // The eye is the rig's own eyes, exact, read after the actor
+      // animated this tick (play.js orders animate before the
+      // lens): one shared transform, so swing momentum can never
+      // carry the body in front of a stationary camera, and a
+      // flip carries the eye round with the head.
       eyeAt(eyeGoal,p,ctx.actor?.eyes,{swim,wall:!!a.wall||a.move==='wallrun'})
-      // Off a wall the face is close to, and never inside the masonry
-      // the rig leans into: one short cast keeps the eye in the room.
-      if(wallNormal)eyeGoal.addScaledVector(wallNormal,.16)
       // A few centimetres in front of the rig's eyes, toward where
-      // the player is looking: the kept forearms and legs sit at a
-      // natural arm's/leg's length instead of filling the frame,
-      // and the cast below keeps that offset out of walls.
-      // Momentum lead: at swing speed the pose drives forward
-      // into a lagging eye (Nathan's screenshot), so the eye
-      // leads along the velocity as well as the look, putting
-      // the kept limbs back at arm's length. The cast below
-      // still keeps the whole offset out of walls.
-      const lead=.07+.17*fp.state.momentum
-      eyeGoal.x+=-sin(drawYaw)*lead
-      eyeGoal.z+=-cos(drawYaw)*lead
-      const vPlanar=Math.hypot(v.x,v.z)
-      if(vPlanar>4){
-        const vLead=.2*fp.state.momentum
-        eyeGoal.x+=v.x/vPlanar*vLead
-        eyeGoal.z+=v.z/vPlanar*vLead
-      }
-      eyeGoal.y+=.015
-      boomPos.copy(p);boomPos.y+=1.62
-      const eyeAway=boomPos.distanceTo(eyeGoal)
-      if(eyeAway>.02){
-        const clear=cast(boomPos,eyeGoal,.12)
-        if(clear<eyeAway)eyeGoal.lerpVectors(boomPos,eyeGoal,clear/eyeAway)
+      // the player is looking, so the eye sits ahead of the hidden
+      // head rather than inside the neck seal; one short cast
+      // keeps that lead out of a wall the face is pressed to, and
+      // only ever shortens the lead -- it never pulls the eye
+      // back toward the body base.
+      const lead=fpCam==='bodycam'?.18:.07
+      boomPos.copy(eyeGoal)
+      // Lead along the body's own forward, not the look: looking
+      // sideways, a look-ward lead pushed the eye into the
+      // shoulder; body-ward it stays ahead of the chest seal.
+      eyeGoal.x+=sin(motor.yaw)*lead
+      eyeGoal.z+=cos(motor.yaw)*lead
+      eyeGoal.y+=fpCam==='bodycam'?-.12:.02
+      if(wallNormal)eyeGoal.addScaledVector(wallNormal,.05)
+      const leadAway=boomPos.distanceTo(eyeGoal)
+      if(leadAway>.02){
+        const clear=cast(boomPos,eyeGoal,.05)
+        if(clear<leadAway)eyeGoal.lerpVectors(boomPos,eyeGoal,Math.max(0,clear)/leadAway)
       }
       eyeGoal.sub(p)
-      if(instant||!eyeReady){eyeOffset.copy(eyeGoal);eyeReady=true}
-      else eyeOffset.lerp(eyeGoal,1-exp(-dt*(aerial?80:26))) // aerial: near-rigid, no momentum lag
+      // Eye locked rigidly to the head every tick: no lag, so
+      // swing momentum can never carry the body in front of a
+      // stationary camera (Nathan 2026-12-24 and 20:40).
+      eyeOffset.copy(eyeGoal);eyeReady=true
       eye.copy(p).add(eyeOffset)
       eye.y+=fp.state.bobY+fp.state.dip
       eye.x+=cy*fp.state.bobSide
       eye.z+=-sy*fp.state.bobSide
-      // Never under the street or the water, even mid-flip.
-      eye.y=max(eye.y,surface,street(eye.x,eye.z)+.14)
+      // Never under the water. The street clamp is the boom's:
+      // applied to the eye it lifted the camera off the head at
+      // the bottom of a low swing while the body stayed low --
+      // the body going ahead of the cam. In first person the
+      // eye is the head, street or no street.
+      eye.y=max(eye.y,surface)
       boomPos.copy(camera.position)
       camera.position.lerpVectors(boomPos,eye,fpEase)
-      const fpYaw=drawYaw+fp.state.yawAhead
-      const fpPitch=clamp(drawPitch,fpLowest,fpHighest)+fp.state.pitchAhead
+      const fpYaw=drawYaw+fp.state.yawAhead+fp.state.turnYaw+fp.state.lagYaw
+      // The look stays clamped; the body's turn rides on top of it
+      // unclamped, so a front flip pitches the view down, under and
+      // back up while the player's own pitch never leaves its range.
+      const fpPitch=clamp(drawPitch,fpLowest,fpHighest)+fp.state.pitchAhead+fp.state.turnPitch+fp.state.lagPitch
       camera.rotation.set(
         (-angle+reframe)+(-fpPitch-(-angle+reframe))*fpEase,
         drawYaw+wrapAngle(fpYaw-drawYaw)*fpEase,
-        roll+(fp.state.roll-roll)*fpEase,'YXZ')
+        roll+(fp.state.roll+fp.state.turnRoll-roll)*fpEase+tfRoll,'YXZ')
       // A tall screen keeps some width: the vertical field opens as the
       // aspect narrows, as the boom's framing does.
-      const fpFov=fp.fov()+clamp(1.2-camera.aspect,0,.75)*16
+      const fpFov=fp.fov()+(fpCam==='vr'?14:0)+clamp(1.2-camera.aspect,0,.75)*16
       wantFov=framing+(fpFov-framing)*fpEase
       lens.focus=max(.6,arm)+(7-max(.6,arm))*fpEase
       lens.rise=(angle-reframe)+(fpPitch-(angle-reframe))*fpEase
@@ -1047,6 +1155,19 @@ export function createLens(camera,motor,ctx={}){
       lens.focus=max(.6,arm)
       lens.rise=angle-reframe
     }
+    if(tf&&tf.amount>0){
+      // Lay the sway across the car (perpendicular to its axis) and
+      // the heave under it, on whichever pose the blend settled.
+      // Centimetres: it moves the eye with the car, never through
+      // its walls. The field opens less on the boom than in the
+      // eyes -- the boom's framing already widens with the planar
+      // speed the pin gives it (the sprint term), first person
+      // barely does at train pace.
+      camera.position.x+=-tf.axisZ*tf.sway
+      camera.position.z+=tf.axisX*tf.sway
+      camera.position.y+=tf.heave
+      wantFov+=tf.fov*(.45+.55*fpEase)
+    }
     const nearPlane=TP_NEAR+(fpNearPlane-TP_NEAR)*fpEase
     const fov=instant?wantFov:approach(camera.fov,wantFov,8,dt)
     if(abs(camera.fov-fov)>.0001||abs(camera.near-nearPlane)>.0005){
@@ -1056,9 +1177,6 @@ export function createLens(camera,motor,ctx={}){
     }
     lens.arm=arm
     camera.updateMatrixWorld()
-    ctx.actor?.updateViewmodel?.(camera,{time:performance.now()/1000,mode:a.mode,move:a.move,
-      planar,speed,hand:a.hand,wall:!!a.wall,grounded:!aerial,pitch:lens.rise,
-      combat:!!a.combat},fpEase)
   }
   reset()
   return lens

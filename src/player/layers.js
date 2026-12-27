@@ -444,6 +444,65 @@ float lensD(vec2 q){ // q = (abs(rest.x)-37, rest.y-1628), mm
     (-15.*(q.y+26.)-9.*(q.x+7.))<=0.;
   return inside?-d:d;
 }
+float lensD3(vec2 q){ // q = (abs(rest.x)-36, rest.y-1632), mm
+  // V3 lens: smaller slanted teardrop than lensD (36x42mm vs
+  // 46x56mm), inner point low, outer point high (FFH reference).
+  // Convex clockwise polygon; rim width tapers in maskPaint.
+  float d=1e5;
+  d=min(d,segD(q,vec2(-19.,-13.),vec2(-13.,5.)));
+  d=min(d,segD(q,vec2(-13.,5.),vec2(-2.,16.)));
+  d=min(d,segD(q,vec2(-2.,16.),vec2(15.,22.)));
+  d=min(d,segD(q,vec2(15.,22.),vec2(19.,3.)));
+  d=min(d,segD(q,vec2(19.,3.),vec2(11.,-15.)));
+  d=min(d,segD(q,vec2(11.,-15.),vec2(-6.,-20.)));
+  d=min(d,segD(q,vec2(-6.,-20.),vec2(-19.,-13.)));
+  bool inside=
+    (6.*(q.y+13.)-18.*(q.x+19.))<=0. &&
+    (11.*(q.y-5.)-11.*(q.x+13.))<=0. &&
+    (17.*(q.y-16.)-6.*(q.x+2.))<=0. &&
+    (4.*(q.y-22.)+19.*(q.x-15.))<=0. &&
+    (-8.*(q.y-3.)+18.*(q.x-19.))<=0. &&
+    (-17.*(q.y+15.)+5.*(q.x-11.))<=0. &&
+    (-13.*(q.y+20.)-7.*(q.x+6.))<=0.;
+  return inside?-d:d;
+}
+float lensDsym(vec2 q){ // q = (abs(rest.x)-38, rest.y-1626), mm
+  // Symbiote V3 (method 35): larger angular frameless lens,
+  // 49x84mm angry leaf (v3-symbiote.py LENS_V3L, iter15).
+  float d=1e5;
+  d=min(d,segD(q,vec2(-25.,-10.),vec2(-17.,14.)));
+  d=min(d,segD(q,vec2(-17.,14.),vec2(2.,30.)));
+  d=min(d,segD(q,vec2(2.,30.),vec2(24.,38.)));
+  d=min(d,segD(q,vec2(24.,38.),vec2(23.,2.)));
+  d=min(d,segD(q,vec2(23.,2.),vec2(9.,-30.)));
+  d=min(d,segD(q,vec2(9.,-30.),vec2(-7.,-46.)));
+  d=min(d,segD(q,vec2(-7.,-46.),vec2(-21.,-29.)));
+  d=min(d,segD(q,vec2(-21.,-29.),vec2(-25.,-10.)));
+  bool inside=
+    (8.*(q.y+10.)-24.*(q.x+25.))<=0. &&
+    (19.*(q.y-14.)-16.*(q.x+17.))<=0. &&
+    (22.*(q.y-30.)-8.*(q.x-2.))<=0. &&
+    (-1.*(q.y-38.)+36.*(q.x-24.))<=0. &&
+    (-14.*(q.y-2.)+32.*(q.x-23.))<=0. &&
+    (-16.*(q.y+30.)+16.*(q.x-9.))<=0. &&
+    (-14.*(q.y+46.)-17.*(q.x+7.))<=0. &&
+    (-4.*(q.y+29.)-19.*(q.x+21.))<=0.;
+  return inside?-d:d;
+}
+float lensDacross(vec2 q){ // q = (abs(rest.x)-37, rest.y-1628), mm
+  // Across (Miles, methods 19/26/34): tall rounded oval, not the
+  // standard angular lensD -- 43x68mm white vs 46x56, top leaning
+  // out, egg-tapered narrower at the bottom. Superellipse SDF via
+  // (r-1)/|grad r| so the red rim stays an even width. Mirror of
+  // method-lens.py lens_sd_across; keep the two in step.
+  vec2 p=mat2(cos(.22),sin(.22),-sin(.22),cos(.22))*q;
+  float taper=1.-.22*ss(6.,-32.,p.y)-.06*ss(14.,34.,p.y);
+  vec2 u=vec2(p.x/(21.5*taper),p.y/34.);
+  float r=pow(pow(abs(u.x),2.2)+pow(abs(u.y),2.2),1./2.2);
+  float g=length(vec2(pow(max(r,.01),-1.2)*pow(abs(u.x),1.2)/(21.5*taper),
+    pow(max(r,.01),-1.2)*pow(abs(u.y),1.2)/34.));
+  return (r-1.)/max(g,1e-4);
+}
 float spiderB(vec2 p,float cy,float scale,float xfac){
   // Method B spider, body enlarged / legs thinned (see method-shader.py).
   vec2 q=vec2(abs(p.x)*xfac,(p.y-cy))/scale;
@@ -600,7 +659,13 @@ vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
     float foldsB=sin(rest.y*.5+noise(rest.xy*.02)*6.)*.5+.5;
     baked*=1.-.13*clamp(bendB,0.,1.)*ss(.55,.9,foldsB);
     suitMat=vec2(fnorm.a,mix(.42,.10,fnorm.a));
-    if(ffhMethod>16.5){ // Q + rolled suits: vibrant, contrasted
+    if(ffhMethod>28.5){ // V3 proofs (FFH 29, Homecoming 30, Iron 31, Classic 32, Integrated 33, Across 34, Symbiote 35): pre-graded
+      // deep crimson/charcoal, so only a mild grade -- the V2
+      // double grade below crushed it to scarlet/near-black.
+      float bl3=luma(baked);
+      baked=clamp(bl3+(baked-bl3)*1.08,0.,1.);
+      baked=clamp(.14+(baked-.14)*1.04,0.,1.);
+    }else if(ffhMethod>16.5){ // Q + rolled suits: vibrant, contrasted
       float bl=luma(baked);
       baked=clamp(bl+(baked-bl)*1.22,0.,1.);
       baked=clamp(.14+(baked-.14)*1.10,0.,1.);
@@ -757,11 +822,17 @@ vec3 suitDetail(vec3 dye,vec3 N,vec3 V,int kind){
     float groove=ss(2.3+aa,1.-aa,d)*webAmt;
     dye=mix(dye,webCol,groove*.82);
     dye+=vec3(.07)*ss(5.+aa,3.-aa,d)*ss(2.-aa,3.5+aa,d)*webAmt;
-    // Web-shooter bracelet at the wrist (not on the plain black suit).
+    // Web-shooter device at the wrist (not on the plain black
+    // suit): dark metallic cuff with segmented plating, a red
+    // cartridge disc and a bright nozzle -- readable close-up
+    // in first person (Nathan's TASM POV reference).
     float wrist=length(vec3(abs(rest.x)-505.,rest.y-1015.,rest.z-25.));
     float band=ss(46.,34.,wrist)*ss(16.,26.,wrist)*(kind==SUITGLOSS?0.:1.);
-    dye=mix(dye,vec3(.10,.10,.12),band*.9);
-    dye=mix(dye,vec3(.75,.05,.06),ss(9.,5.,wrist)*.9);
+    float seg=.5+.5*sin(atan(rest.z-25.,rest.y-1015.)*6.);
+    dye=mix(dye,mix(vec3(.07,.07,.09),vec3(.32,.34,.40),seg*.7),band*.92);
+    dye=mix(dye,vec3(.55,.58,.66),band*ss(30.,20.,wrist)*ss(12.,18.,wrist)*.55);
+    dye=mix(dye,vec3(.72,.06,.07),ss(13.,8.,wrist)*.92);
+    dye=mix(dye,vec3(.85,.88,.95),ss(4.5,2.5,wrist));
   }
   float gloss=kind==EMBLEMBLACK?1.15:kind==SUITGLOSS||kind==EMBLEMWHITE?1.:
     kind==SUITMETAL||kind==EMBLEMGOLD?.85:kind==GLOVE?.45:.22;
@@ -813,7 +884,12 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
     float blinkL=sat(look.z);
     float narrowL=sat(.45*look.w+.55*ss(1.4,3.2,motion.w));
     float openL=max(.18,(1.-.92*blinkL)*(1.-.38*narrowL*(1.+.55*expressiveLenses))+.10*recognition.y*(1.+.8*expressiveLenses));
-    vec2 lp=vec2(x-37.-look.x*2.2*(1.+.6*expressiveLenses),(y-1628.-look.y*2.5*(1.+.6*expressiveLenses))/openL);
+    bool v3Lens=ffhMethod>28.5&&ffhMethod<29.5; // FFH V3 only; Homecoming/Iron V3 (30/31) keep the standard lens
+    bool symLens=ffhMethod>34.5&&ffhMethod<35.5; // Symbiote V3: larger angular frameless lens
+    bool acrossLens=(ffhMethod>18.5&&ffhMethod<19.5)||(ffhMethod>25.5&&ffhMethod<26.5)||(ffhMethod>33.5&&ffhMethod<34.5); // Across/V2/V3: tall rounded oval, red rim
+    vec2 lp=v3Lens?vec2(x-36.-look.x*2.2*(1.+.6*expressiveLenses),(y-1632.-look.y*2.5*(1.+.6*expressiveLenses))/openL)
+      :symLens?vec2(x-38.-look.x*2.2*(1.+.6*expressiveLenses),(y-1626.-look.y*2.5*(1.+.6*expressiveLenses))/openL)
+      :vec2(x-37.-look.x*2.2*(1.+.6*expressiveLenses),(y-1628.-look.y*2.5*(1.+.6*expressiveLenses))/openL);
     float sdL; float frameL;
     if(ffhMethod>13.5&&ffhMethod<14.5){ // N Super: superellipse
       vec2 qL=mat2(cos(.50),sin(.50),-sin(.50),cos(.50))*lp;
@@ -824,6 +900,16 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
       float ryL=qL.y<0.?25.:23.;
       float rL=pow(pow(abs(qL.x)/rxL,3.2)+pow(abs(qL.y)/ryL,3.2),1./3.2);
       sdL=(rL-1.)*13.5; frameL=4.2;
+    }else if(acrossLens){ // Across: tall rounded oval, red rim below
+      sdL=lensDacross(lp);
+      frameL=6.;
+    }else if(symLens){ // Symbiote V3: large angular, near-frameless
+      sdL=lensDsym(lp);
+      frameL=2.;
+    }else if(v3Lens){ // FFH V3: smaller slanted teardrop, frame
+      // thick at the brow/outer edge tapering to the inner point.
+      sdL=lensD3(lp);
+      frameL=4.2+3.4*ss(-18.,22.,lp.y)+1.6*ss(0.,20.,lp.x);
     }else{ // M LensGeo / O RimFill: F angular polygon
       float scL=ffhMethod>16.5?1.04:ffhMethod>14.5?.92:1.;
       sdL=lensD(lp/scL)*scL;
@@ -834,7 +920,7 @@ vec3 maskPaint(vec3 c,vec2 p,float lamp,float sky,int kind){
     vec3 whiteL=mix(vec3(.62,.74,.90),vec3(1.05,1.03,1.0),sat(.30+.70*light));
     whiteL*=.82+.36*ss(38.,-38.,lp.y);
     whiteL+=vec3(.16)*ss(3.,0.,abs(sdL+3.)); // inner bevel catch-light
-    vec3 frameCol=(ffhMethod>18.5&&ffhMethod<19.5)||(ffhMethod>25.5&&ffhMethod<26.5)?vec3(.90,.05,.12):
+    vec3 frameCol=(ffhMethod>18.5&&ffhMethod<19.5)||(ffhMethod>25.5&&ffhMethod<26.5)||(ffhMethod>33.5&&ffhMethod<34.5)?vec3(.90,.05,.12):
       ffhMethod>26.5&&ffhMethod<27.5?vec3(.98,.68,.20):
       ffhMethod>19.5&&ffhMethod<20.5?vec3(.90,.52,.10):vec3(.02,.02,.03);
     c=mix(c,frameCol*(.35+.65*light),ringL);
@@ -885,17 +971,42 @@ float ruling(float along){
 void main(){
   int kind=int(swatch.w+.5);
   if(kind==GONE) discard;
-  // First person (fpBody, driven by the lens through the player):
-  // the eye sits where the head is, so head/mask/hair/neck/chest/
-  // shoulders/upper arms are not drawn at all -- no near-plane slice
-  // through a hollow shell when turning, looking down or flipping.
-  // Forearms, hands, pelvis, legs and feet stay: the web hand while
-  // swinging, hands and feet on a wall, legs looking down. Back
-  // faces go too, so a kept limb can never show its inside, and a
-  // distance guard drops anything swung within 30cm of the eye
-  // (hands/forearms 10cm). Mirrors fpBodyVisible in first-person.js.
-  // The depth material has no such discard: the shadow stays whole.
-  if(fpBody>.5&&studio<.5) discard; // whole real body hidden; viewmodel.js draws FP arms
+  // First person (fpBody=1, driven by the lens through the
+  // player): the actual rigged body is drawn -- same model,
+  // skeleton and equipped-suit materials as third person -- with
+  // only the head hidden, since the eye sits inside it. Head
+  // kinds (face, hair, every mask, raised hood) go whole, and
+  // anything bound above the jaw line with them, so no hollow
+  // mask shell can slice across the view; the neck seal, chest,
+  // shoulders, arms, hands, torso, legs and feet all stay, which
+  // is the body awareness looking down. Mirrors fpBodyVisible in
+  // first-person.js. The depth material has no discard: the
+  // shadow stays whole, head included.
+  if(studio<.5&&fpBody>.5){
+    bool headKind=kind==FACE||kind==COIL||(kind>=MASK&&kind<=MASKWHITE)||
+      kind==BAKEDMASK||kind==SHELLMASK||kind==MASKPINK||kind==HOOD;
+    if(headKind||rest.y>1505.) discard;
+    // The jacket collar / bunched-down hood ring round the neck
+    // is centimetres from the eye: looking down it filled the
+    // screen as a giant hollow shell (Nathan 2026-12-26). Hide
+    // cloth kinds bound above the chest; suit/neck beneath and
+    // jacket body/sleeves below stay. Mirrors fpBodyVisible.
+    if((kind==DENIM||kind==JACKET||kind==PRINT)&&rest.y>1420.) discard;
+    // Clip guards: the eye is a few centimetres ahead of the
+    // rig's eyes, so nothing legitimate is within 4cm of it --
+    // a fragment that close is the neck/collar the eye has
+    // entered mid-pose. Inside faces are only ever the far side
+    // of a limb, torso or cloth sheet the camera is inside or
+    // behind -- the hollow torso and the black sheet crossing
+    // the frame (Nathan 2026-12-26) were backfaces. The body is
+    // a closed mesh seen from its own head: every legitimate
+    // surface is front-facing, so drop backfaces whole.
+    // 14cm: a strike arm crossing the eye plane otherwise
+    // stretches into a sheet filling the frame (capture
+    // 2026-12-26); chest/hands legitimately sit beyond this.
+    if(viewDepth<.14) discard;
+    if(!gl_FrontFacing) discard;
+  }
   vec3 N=normalize(surface);
   vec3 V=normalize(toEye);
   if(kind!=COIL && dot(V,N)<0.) N=-N;

@@ -16,6 +16,21 @@ export function carDamage(relativeSpeed) {
   return relativeSpeed <= 7 ? 0 : Math.min(55,(relativeSpeed-7)*2.1)
 }
 
+// Death-screen copy by damage kind: what happened, plus the respawn
+// guidance (revive is automatic after ~1.35 s, on a nearby rooftop
+// or the summit -- no input is needed or accepted while dead).
+// Pure so the wording for every kind the game can deal is testable.
+const DEATH_TITLES = {
+  fall:'HARD LANDING', water:'HARD SPLASHDOWN', building:'WALL IMPACT',
+  car:'HIT BY A CAR', train:'HIT BY A TRAIN', combat:'KNOCKED OUT',
+  helicopter:'HELICOPTER IMPACT', rotor:'ROTOR KILL',
+  'tail-rotor':'ROTOR KILL'
+}
+export function deathFeedback(kind) {
+  return {title:DEATH_TITLES[kind] ?? 'WASTED',
+    guidance:'Respawning…'}
+}
+
 export function createHealth() {
   let hp = MAX_HEALTH, quiet = 99, dead = false, lastKind = null
   return {
