@@ -26,6 +26,15 @@ test('Eyes Open is the only transition, selector removed', () => {
 test('loading screen is blinking eyes that crossfade out', () => {
   assert.match(html,/id="dawn-eyes"/)
   assert.equal((html.match(/class="lens"/g)||[]).length,2,'two lenses')
+  // The fresh-player default pair is drawn in the HTML itself, so
+  // the lenses blink from the first paint -- before main.js has
+  // downloaded, run, and read the closet (setDawnEyes then swaps
+  // in a returning player's worn outline). Exact paths, so a
+  // lensSpec change cannot silently leave the first paint stale.
+  const drawn=[...html.matchAll(/class="(?:rim|white)"[^>]*\bd="([^"]+)"/g)].map(m=>m[1])
+  const miles=lensPaths(lensSpec('spidermiles',outfit('miles')))
+  assert.deepEqual(drawn,[miles[0].rim,miles[0].white,miles[1].rim,miles[1].white],
+    'default lenses present from first paint')
   assert.match(css,/#dawn-eyes \.lens\{[^}]*animation:dawn-blink/)
   assert.match(css,/@keyframes dawn-blink/)
   assert.match(css,/#dawn\.eyes-out::before\{opacity:0/,'background fades separately')
@@ -201,6 +210,19 @@ test('lens spec follows person and outfit family', () => {
   assert.equal(lensSpec('spidermiles',outfit('black-symbiote')).family,'black')
   assert.equal(lensSpec('nia',outfit('ghost-spider')).family,'generic')
   assert.equal(lensSpec('kai',outfit('moss')).family,'face')
+  // Across wears the tall rounded oval (lensDacross) with a red rim,
+  // not the baked angular polygon: taller than the baked pair, and
+  // its drawn white outline is taller than it is wide.
+  for(const id of ['across','acrossv2','acrossv3']){
+    const spec=lensSpec('spidermiles',outfit(id))
+    assert.equal(spec.family,'across',id);assert.equal(spec.trim,'#e60d1f',id)
+    assert.ok(spec.halfH>.032&&spec.ry/spec.rx>1.5,id+' tall oval')
+    const pts=lensPaths(spec)[1].white.slice(1,-2).split(' L')
+      .map(p=>p.split(' ').map(Number))
+    const w=Math.max(...pts.map(p=>p[0]))-Math.min(...pts.map(p=>p[0]))
+    const h=Math.max(...pts.map(p=>p[1]))-Math.min(...pts.map(p=>p[1]))
+    assert.ok(h/w>1.4,id+' drawn outline tall: '+w+'x'+h)
+  }
   // Baked lenses are far shorter than Spidermiles' own; heights scale.
   assert.ok(lensSpec('peter',outfit('classicv2')).halfH<.03)
   assert.ok(lensSpec('spidermiles',outfit('miles')).halfH>.045)
@@ -220,4 +242,26 @@ test('projected lens box follows the eye position and head tilt', () => {
   assert.ok(Math.abs(box.width-2*spec.halfW*1000)<1e-9)
   const tilted=projectLensBox({x:0,y:0,z:0},{x:.995,y:.1,z:0},{x:-.1,y:.995,z:0},spec,project)
   assert.ok(Math.abs(tilted.angle+Math.atan2(.1,.995))<1e-9,'head tilt rotates the box')
+})
+
+test('Eyes Open always plays third person; saved first person waits for handoff', () => {
+  // The hold is taken before the intro captures the camera field
+  // the lens alignment is solved from, so alignment, body and arc
+  // target are third person's even with first person saved. The
+  // saved choice itself is never rewritten to force it.
+  const holdAt=main.indexOf('game.lens.holdThirdPerson()')
+  const fovAt=main.indexOf('fov:ctx.camera.fov')
+  assert.ok(holdAt>0&&fovAt>holdAt,'held third person before the field is captured')
+  assert.doesNotMatch(main,/expansionSettings\.set\('view'/,'saved view not overwritten')
+  // Released only in the completion branch, after the camera is
+  // back on the third-person gameplay target and before the intro
+  // promise resolves into play -- never during settling, the fade
+  // or the arc.
+  const doneAt=main.indexOf('if(t>=1){')
+  const releaseAt=main.indexOf('game.lens.releaseHeldView()')
+  const resolveAt=main.indexOf('done.resolve()')
+  assert.ok(doneAt>0&&releaseAt>doneAt&&resolveAt>releaseAt,
+    'first person engages only once the animation completes')
+  assert.equal((main.match(/game\.lens\.releaseHeldView\(\)/g)||[]).length,1,'one release point')
+  assert.equal((main.match(/game\.lens\.holdThirdPerson\(\)/g)||[]).length,1,'one hold point')
 })

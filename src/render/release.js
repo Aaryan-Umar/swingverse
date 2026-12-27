@@ -103,36 +103,49 @@ export function releaseStatic(root, {textures = true, geometry = true} = {}) {
   if (!root?.traverse) return 0
   let bytes = 0
   const meshes = [], bufferUse = new Map(), imageUse = new Map()
-  root.traverse(o => {
-    if (!(o.isMesh || o.isPoints || o.isLine)) return
-    meshes.push(o)
-    const still = !o.isSkinnedMesh && !o.userData.dynamic && o.geometry &&
-      !o.geometry.isInstancedBufferGeometry &&
-      !Object.values(o.geometry.morphAttributes ?? {}).some(list => list.length)
-    if (geometry && o.geometry) {
-      const buffers = [...Object.values(o.geometry.attributes),
-        ...(o.geometry.index ? [o.geometry.index] : [])]
-      for (const a of buffers) {
-        if (a.isInstancedBufferAttribute) continue
-        const buffer = bufferOf(a)
-        bufferUse.set(buffer, (bufferUse.get(buffer) ?? true) && still)
+  const protectedImages = new Set()
+  // userData.dynamic marks a whole animated subtree (the freezeStatic
+  // contract): residents/commuters are groups of ordinary meshes whose
+  // shared accessory primitives are still read on the CPU when the next
+  // figure is built, so nothing under a dynamic node is a static source.
+  const walk = (o, dynamic) => {
+    dynamic = dynamic || o.userData?.dynamic === true
+    if (o.isMesh || o.isPoints || o.isLine) {
+      meshes.push(o)
+      const still = !dynamic && !o.isSkinnedMesh && o.geometry &&
+        !o.geometry.isInstancedBufferGeometry &&
+        !Object.values(o.geometry.morphAttributes ?? {}).some(list => list.length)
+      if (geometry && o.geometry) {
+        const buffers = [...Object.values(o.geometry.attributes),
+          ...(o.geometry.index ? [o.geometry.index] : [])]
+        for (const a of buffers) {
+          if (a.isInstancedBufferAttribute) continue
+          const buffer = bufferOf(a)
+          bufferUse.set(buffer, (bufferUse.get(buffer) ?? true) && still)
+        }
+      }
+      // A skinned figure's textures (its face) may be disposed and
+      // re-uploaded by their cache; they are not static sources. A
+      // dynamic subtree's textures are protected the same way, including
+      // an image a static mesh shares with one.
+      if (textures && o.material && !o.isSkinnedMesh) {
+        for (const m of [o.material].flat()) {
+          if (!m) continue
+          const found = new Set()
+          for (const v of Object.values(m)) if (v?.isTexture) found.add(v)
+          for (const u of Object.values(m.uniforms ?? {}))
+            for (const t of [u?.value].flat()) if (t?.isTexture) found.add(t)
+          for (const t of found) {
+            if (dynamic) protectedImages.add(t.image)
+            if (!imageUse.has(t.image)) imageUse.set(t.image, new Set())
+            imageUse.get(t.image).add(t)
+          }
+        }
       }
     }
-    // A skinned figure's textures (its face) may be disposed and
-    // re-uploaded by their cache; they are not static sources.
-    if (!textures || !o.material || o.isSkinnedMesh) return
-    for (const m of [o.material].flat()) {
-      if (!m) continue
-      const found = new Set()
-      for (const v of Object.values(m)) if (v?.isTexture) found.add(v)
-      for (const u of Object.values(m.uniforms ?? {}))
-        for (const t of [u?.value].flat()) if (t?.isTexture) found.add(t)
-      for (const t of found) {
-        if (!imageUse.has(t.image)) imageUse.set(t.image, new Set())
-        imageUse.get(t.image).add(t)
-      }
-    }
-  })
+    for (const child of o.children ?? []) walk(child, dynamic)
+  }
+  walk(root, false)
   if (geometry) {
     const doneGeo = new Set()
     for (const o of meshes) {
@@ -143,6 +156,7 @@ export function releaseStatic(root, {textures = true, geometry = true} = {}) {
     }
   }
   if (textures) for (const [image, sharing] of imageUse) {
+    if (protectedImages.has(image)) continue
     const list = [...sharing].filter(releasableImage)
     // A sharing texture that cannot be registered (already released, or
     // dynamic) may upload after the others: keep the image for it.
@@ -228,38 +242,73 @@ function staticBatch(mesh, shared, pads) {
 export function release(ctx, root = ctx.scene, {textures = true, meshes: vertices = true} = {}) {
   if (textures) trim(ctx, root)
   const images = new Map(), meshes = [], seen = new Set(), shared = new Set()
-  function register(texture, key) {
+  const dynamicMeshes = new WeakSet()
+  // Every material texture slot and uniform (as releaseStatic reads
+  // them), not just map: normal/roughness/emissive sheets kept their
+  // CPU copies beside the GPU ones. A source shared by several
+  // textures is let go only once every one has uploaded; a dynamic
+  // subtree sharing it keeps it, whoever came first.
+  function register(texture, key, dynamic) {
     if (!texture?.isTexture || texture.isRenderTargetTexture || texture.isDepthTexture) return
     const image = texture.image
     if (!image) return
-    // Distinct textures can share a source but upload on different frames.
-    if (images.has(image) && images.get(image) !== texture) {
-      images.set(image, null)
-      return
-    }
+    if (!images.has(image)) images.set(image,{sharing:new Set(),keep:false})
+    const entry = images.get(image)
+    entry.sharing.add(texture)
     // A sheet cut to its share is a canvas of the page's own, whatever it was.
     const atlas = ((texture.isCanvasTexture || ctx.sheets?.own.has(image)) && !image.isConnected) ||
       (typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) ||
       // Where the model's loader decodes through an image element.
       (image.tagName === 'IMG' && !image.isConnected) ||
       (plates.has(key) && image.data instanceof Uint8Array)
-    images.set(image, atlas && !texture.onUpdate && !texture.userData.dynamic ? texture : null)
+    if (!atlas || dynamic || texture.onUpdate || texture.userData.dynamic ||
+        registered.has(texture)) entry.keep = true
   }
-  root.traverse(o => {
+  // As in releaseStatic, userData.dynamic covers the whole subtree.
+  const walk = (o, dynamic) => {
+    dynamic = dynamic || o.userData?.dynamic === true
     if (o.geometry) {
       meshes.push(o)
+      if (dynamic) dynamicMeshes.add(o)
       for (const a of [...Object.values(o.geometry.attributes),
         ...(o.geometry.index ? [o.geometry.index] : [])]) {
         if (seen.has(a)) shared.add(a)
         seen.add(a)
       }
     }
-    if (!o.material || !textures) return
-    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-      register(m.map)
-      for (const [key, u] of Object.entries(m.uniforms ?? {})) register(u?.value, key)
+    if (o.material && textures) {
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (!m) continue
+        for (const [key,v] of Object.entries(m))
+          if (v?.isTexture) register(v, key, dynamic)
+        for (const [key, u] of Object.entries(m.uniforms ?? {}))
+          for (const t of [u?.value].flat()) register(t, key, dynamic)
+      }
     }
-  })
-  for (const texture of images.values()) if (texture) afterUpload(texture)
-  return vertices ? meshes.filter(mesh => staticBatch(mesh, shared, ctx.pads)) : []
+    for (const child of o.children ?? []) walk(child, dynamic)
+  }
+  walk(root, false)
+  for (const [image,entry] of images) {
+    if (entry.keep) continue
+    const list = [...entry.sharing]
+    let waiting = list.length
+    for (const texture of list) {
+      registered.add(texture)
+      const {version} = texture
+      texture.onUpdate = () => {
+        texture.onUpdate = null
+        if (texture.image !== image || texture.version !== version ||
+            !texture.source.dataReady || texture.userData.dynamic ||
+            image.isConnected) return
+        if (--waiting > 0) return
+        if (image.close) image.close()
+        else if (image.getContext) image.width = image.height = 1
+        else if (image.tagName === 'IMG')
+          for (const t of list) t.source.data = {width: image.width, height: image.height}
+        else image.data = null
+      }
+    }
+  }
+  return vertices ? meshes.filter(mesh => !dynamicMeshes.has(mesh) &&
+    staticBatch(mesh, shared, ctx.pads)) : []
 }

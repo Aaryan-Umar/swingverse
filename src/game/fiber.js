@@ -158,16 +158,20 @@ export function spool(nib,marks,side,dye) {
     // during the cast and settle into intermittent slivers of reflected sky.
     const k=dye.tint
     const H=max(8,Math.round(40*fine)), N=max(16,Math.round(104*fine))
-    for(let strand=0;strand<2;strand++) {
-      const end=min(span,(strand?1.41:3.3)+2.2*off)
-      const base=strand?pearl:sea
+    // Four translucent filaments spiral out of the wrist and
+    // braid into the line (Nathan's TASM POV reference: web
+    // fluid as multi-strand spiralling filaments at the wrist,
+    // settling to a single cord). Two long, two short.
+    for(let strand=0;strand<4;strand++) {
+      const end=min(span,([3.3,1.41,2.2,1.05][strand])+2.2*off)
+      const base=strand%2?pearl:sea
       hair[0]=base[0]*k[0]; hair[1]=base[1]*k[1]; hair[2]=base[2]*k[2]
       nib.begin()
       for(let i=0;i<=H;i++) {
         const s=i/H, distance=s*end
-        const angle=sin(wave)*.32+distance*3.16+strand*PI+.32*side
+        const angle=sin(wave)*.32+distance*3.16+strand*PI/2+.32*side
         const taper=sin(PI*s)
-        const tuft=(.025+.061*off)*(strand?.76:1)*close*taper*(1.42-s)
+        const tuft=(.025+.061*off)*(strand%2?.76:1)*close*taper*(1.42-s)
         const r=tuft*(.68+.32*cos(angle))
         path(distance/span).addScaledVector(up,r*sin(angle)).addScaledVector(aside,r*cos(angle))
         nib.point(point,.0023*taper,hair,

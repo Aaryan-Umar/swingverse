@@ -67,6 +67,10 @@ export function entryPrompt(state) {
     default: return null
   }
 }
+// localStorage key for the once-ever toast. (This was referenced
+// but never defined, so the ReferenceError was swallowed by the
+// try below and the toast re-showed every session.)
+export const TOAST_KEY = 'swingverse-entry-toast'
 export const ENTRY_TOAST =
   'Explorable landmarks: Grand Central, the NYPL Rose Reading Room and the ' +
   'Empire State, Chrysler and Flatiron lobbies are open — walk through the ' +
@@ -122,6 +126,89 @@ export function createEntryGuide(legendText) {
     mapLegend(open) {
       const display = open && legendText ? '' : 'none'
       if (legend.style.display !== display) legend.style.display = display
+    }
+  }
+}
+
+// ---- swing release grade chip ----
+// The strand grades every recorded release by flight angle -- dive
+// (let go falling), speed (at the bottom), height (late, on the way
+// up) -- and scores its timing 0..1, but nothing ever showed either:
+// the player could not learn what a good release was. This chip
+// surfaces the pair for a moment after a release the player chose.
+// Pure wording/opacity, so tests can pin it; the DOM side below only
+// paints what this returns.
+//
+// Thresholds are measured, not guessed (probe swing, anchor 45 m up):
+// a well-timed manual release saturates quality at 1, a merely good
+// one lands ~.4, and a dive scores ~0 by construction (the timing
+// window opens on the upswing), so a dive is shown on speed instead --
+// letting go early at pace is a choice, letting go early slowly is
+// just dropping the line. A line that lets go by itself (manual
+// false, quality capped ~.55) earns no chip: holding on is not timing.
+export const RELEASE_CHIP_SECONDS = 1.15
+export function releaseChip(action) {
+  if (!action?.releaseManual || !action.releaseGrade) return null
+  const age = action.releaseAge, quality = action.releaseQuality ?? 0
+  if (!(age >= 0 && age < RELEASE_CHIP_SECONDS)) return null
+  const grade = action.releaseGrade
+  let text, tone
+  if (grade === 'dive') {
+    const v = action.velocity
+    const speed = v ? Math.hypot(v.x, v.y, v.z) : 0
+    if (speed < 20) return null
+    text = 'Dive release'; tone = 'dive'
+  } else {
+    if (quality < .45) return null
+    const tier = quality >= .85 ? 'Perfect' : quality >= .65 ? 'Clean' : 'Good'
+    text = `${tier} ${grade} release`; tone = tier.toLowerCase()
+  }
+  // Quick in, held, then out over the last third of a second.
+  const opacity = Math.min(1, age/.08, (RELEASE_CHIP_SECONDS-age)/.35)
+  return {text, tone, opacity: Math.max(0, opacity)}
+}
+const RELEASE_TONES = {
+  perfect: ['#ffd76a', 'rgba(255,196,86,.9)'],
+  clean: ['#fff3d6', 'rgba(255,243,214,.55)'],
+  good: ['#e8e2d0', 'rgba(232,226,208,.4)'],
+  dive: ['#bfe3ff', 'rgba(150,200,255,.55)'],
+}
+// DOM side: one chip above the entry-guide chip, pointer-events none.
+// Text/display/tone only change when the wording does; opacity is
+// quantised so a fade is a handful of style writes, not one a frame.
+export function createReleaseChip() {
+  if (typeof document === 'undefined') return {step() {}}
+  const chip = document.createElement('div')
+  chip.id = 'release-chip'
+  chip.setAttribute('aria-hidden', 'true')
+  chip.style.cssText = 'position:fixed;left:50%;bottom:126px;transform:translateX(-50%);' +
+    'z-index:7;padding:6px 14px;border-radius:99px;background:rgba(16,14,28,.72);' +
+    'border:1px solid rgba(255,243,214,.55);color:#fff3d6;' +
+    'font:700 13px/1.35 system-ui,sans-serif;letter-spacing:.04em;text-align:center;' +
+    'pointer-events:none;display:none'
+  document.body.append(chip)
+  let shown = '', shownOpacity = -1
+  return {
+    step(action) {
+      const next = releaseChip(action)
+      const text = next?.text ?? ''
+      if (text !== shown) {
+        shown = text
+        chip.textContent = text
+        chip.style.display = text ? '' : 'none'
+        if (next) {
+          const [color, border] = RELEASE_TONES[next.tone]
+          chip.style.color = color
+          chip.style.borderColor = border
+        }
+        shownOpacity = -1
+      }
+      if (!next) return
+      const opacity = Math.round(next.opacity*20)/20
+      if (opacity !== shownOpacity) {
+        shownOpacity = opacity
+        chip.style.opacity = String(opacity)
+      }
     }
   }
 }

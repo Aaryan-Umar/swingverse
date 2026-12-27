@@ -10,6 +10,18 @@ export function smooth(a, b, x) {
   const u = sat((x - a)/(b - a))
   return u*u*(3 - 2*u)
 }
+// Flip/roll timing (Nathan 2026-12-26: "make the flips not
+// linear in speed"): a breath of anticipation against the turn,
+// then quintic ease-in-out -- angular velocity near zero at
+// both ends, peaking mid-flip at ~1.9x the mean, settling out
+// of the rotation instead of stopping dead. Body and FP
+// camera share this curve, so they stay synced.
+export function flipEase(u) {
+  u = sat(u)
+  const quintic = u*u*u*(u*(u*6 - 15) + 10)
+  const anticipation = .035*sin(PI*sat(u/.18))*(1-u)
+  return quintic - anticipation
+}
 export const signed = (a, power) => Math.sign(a)*pow(abs(a), power)
 export const point = a => a.isVector3 ? a : V(...a)
 export function rng(seed) {

@@ -38,7 +38,9 @@ export function shadows({work = null} = {}) {
   })
   const lighten = mesh => {
     const s = mesh.userData.shadow, g = mesh.geometry
-    if (!g.index) return Promise.resolve() // non-indexed shell geometry
+    // The suit shell is indexed (suit-shell.js) but keeps every
+    // triangle in its shadow, as it did when it was non-indexed.
+    if (!g.index || g.userData.suitShell) return Promise.resolve()
     return run(g.index.array,g.getAttribute('position').array).then(index => {
       if (!index?.length) return
       const small = g.index.array instanceof Uint16Array ? Uint16Array.from(index) : index

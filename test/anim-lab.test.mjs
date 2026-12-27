@@ -96,12 +96,12 @@ test('supavoxel source plays actual clips: idle arms down, jab forward', () => {
   // Combat clip: at strike progress the right hand is well forward
   // of the shoulder (the procedural pose alone is faded under it).
   drive(overlay,bones,hip,root,
-    {combat:{name:'jab',u:.55,wind:.1,strike:1,recover:0,side:1}},
+    {combat:{name:'jab',u:.375,wind:.1,strike:1,recover:0,side:1}},
     f => { f.loco = {idle:1,walk:0,jog:0,sprint:0,strafe:0,
       backpedal:0,strafeSide:0,dirAngle:0} })
-  const hand = pos(bones,'hand_r'), shoulder = pos(bones,'shoulder_r')
+  const hand = pos(bones,'hand_l'), shoulder = pos(bones,'shoulder_l')
   assert.ok(hand.z-shoulder.z > .25,
-    `jab hand forward ${hand.z-shoulder.z}`)
+    `jab hand forward at hit frame ${hand.z-shoulder.z}`)
   for (const b of bones) assert.ok(Number.isFinite(b.quaternion.w))
   // Switching back to Mixamo restores its clips on the same overlay.
   overlay.setSource('mixamo')
@@ -225,4 +225,18 @@ test('npc poseFigure stays procedural outside Dev supavoxel mode', () => {
   poseFigure(fig,'idle',1.3,1)
   assert.ok(Number.isFinite(bones.torso.rotation.x))
   assert.ok(Math.abs(bones.hips.position.y-.93) < .05)
+})
+
+test('hybrid is the default source: best clip per slot', () => {
+  const {root,bones,hip} = rig()
+  const overlay = createAnimOverlay(bones,root,supa)
+  assert.equal(overlay.source,'hybrid','best-per-move by default')
+  drive(overlay,bones,hip,root,
+    {combat:{name:'jab',u:.375,wind:.1,strike:1,recover:0,side:1}},
+    f => { f.loco = {idle:1,walk:0,jog:0,sprint:0,strafe:0,
+      backpedal:0,strafeSide:0,dirAngle:0} })
+  const hand = pos(bones,'hand_l'), shoulder = pos(bones,'shoulder_l')
+  assert.ok(hand.z-shoulder.z > .25,
+    `hybrid jab uses the combat clip, hand forward ${hand.z-shoulder.z}`)
+  for (const b of bones) assert.ok(Number.isFinite(b.quaternion.w))
 })

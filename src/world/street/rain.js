@@ -108,6 +108,28 @@ export const roadGlaze = /* glsl */`
   // Fine aggregate sparkle at kerb distance, gone by the next block.
   float agg=fract(sin(dot(floor(p.xz*13.),vec2(12.9898,78.233)))*43758.5453);
   cover*=1.+real*(agg-.5)*.10*(1.-smoothstep(18.,70.,dist));
+  // Tar-snake crack sealant, in world space so it breaks the road
+  // sheet's tile repetition instead of repeating with it: a glossy
+  // black wander about 11 cm wide in just under half the 18 m cells
+  // (about a quarter of one percent of the roadway), along either
+  // street axis, tapering out at the cell ends. Real only, faded
+  // before it can alias, and kept off the paint so markings stay
+  // readable. In the existing finish: no geometry, draw or texture.
+  if(real>.001 && dist<120.){
+    vec2 snakeCell=floor(p.xz/18.);
+    float snakeHash=fract(sin(dot(snakeCell,vec2(12.9898,78.233)))*43758.5453);
+    if(snakeHash>.55){
+      vec2 snakeLocal=mod(p.xz,18.);
+      vec2 snakeAt=snakeHash>.775 ? snakeLocal.yx : snakeLocal;
+      float snakeCentre=9.+3.2*sin(snakeAt.y*.45+snakeHash*43.)
+        +1.1*sin(snakeAt.y*1.13+snakeHash*17.);
+      float snakeFw=fwidth(snakeAt.x)+.015;
+      float tarSnake=(1.-smoothstep(.055,.055+snakeFw,abs(snakeAt.x-snakeCentre)))
+        *smoothstep(0.,2.5,snakeAt.y)*(1.-smoothstep(15.5,18.,snakeAt.y));
+      float snakeFade=real*(1.-smoothstep(45.,120.,dist))*(1.-paintMask*.85);
+      cover=mix(cover,cover*vec3(.40,.42,.47),tarSnake*snakeFade*.82);
+    }
+  }
   lit=mix(lit,cover,P);
   // At tower height the road is only a few pixels wide. Keep a moving
   // pair of brush marks for the headlights and tail lights as the last

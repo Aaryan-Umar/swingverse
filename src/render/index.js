@@ -3,6 +3,7 @@ import {paintStudio,contacts} from './light.js'
 import {swatches} from './swatches.js'
 import {makeShadows} from './shadows.js'
 import {firmament} from './sky.js'
+import {planar} from './planar.js'
 import {film} from './finish.js'
 import {radiance} from './radiance.js'
 import {air} from './air.js'
@@ -36,6 +37,9 @@ export function makeStage(renderer,{sky,art={},low=false,portions=false,pads=fal
     finally{buffer.setReversed(true)}
   }
   const scene=new T.Scene(),ticks=[],shapes=[]
+  // The camera is in the scene graph so its matrixWorld is always
+  // current for the finish pass and audio listener.
+  scene.add(camera)
   // The expansion's lights exist from the first compile, dark until
   // claimed, so no program is ever built under a different light count
   // (render/light-rig.js).
@@ -67,6 +71,7 @@ export function makeStage(renderer,{sky,art={},low=false,portions=false,pads=fal
   const shadow=makeShadows(ctx)
   radiance(ctx)
   paintStudio(ctx)
+  planar(ctx)
   const bakeContacts=contacts(ctx)
   firmament(ctx,sky)
   air(ctx)
@@ -78,7 +83,7 @@ export function makeStage(renderer,{sky,art={},low=false,portions=false,pads=fal
   function tune(){
     u.solar_low.value=!quality.softShadows
     print.tune(quality)
-    style.quality(quality.print??marks[quality.name]??2)
+    style.quality(quality.print??marks[quality.name]??2,quality.name==='full')
   }
   quality.on(tune)
   tune()
@@ -86,6 +91,7 @@ export function makeStage(renderer,{sky,art={},low=false,portions=false,pads=fal
   ctx.cut=()=>{
     cutInk()
     style.cut()
+    print.cut()
   }
   let feet,box=0,full=0,share=1
   ctx.finish=()=>{
@@ -181,7 +187,7 @@ export function makeStage(renderer,{sky,art={},low=false,portions=false,pads=fal
     feet?.(actor)
     lightPass(shadow.update,actor)
     frame.shadow=-mark+(mark=perf.now())
-    print.expose(actor)
+    print.expose(actor,dt)
     frame.draw=perf.now()-mark
   }
   return ctx

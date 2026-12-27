@@ -40,7 +40,9 @@ test('level curve: monotonic, level 2 after one good crime, capped', () => {
 
 test('crime XP scales with crime type and style rank', () => {
   assert.ok(CRIME_XP.hideout > CRIME_XP.armsDeal)
-  assert.ok(CRIME_XP.armsDeal > CRIME_XP.robbery)
+  assert.ok(CRIME_XP.armsDeal > CRIME_XP.witness)
+  assert.ok(CRIME_XP.witness > CRIME_XP.robbery,
+    'defend pays over robbery: same count, but failable')
   assert.ok(CRIME_XP.robbery > CRIME_XP.mugging)
   assert.equal(crimeXp('mugging','D'),CRIME_XP.mugging)
   assert.equal(crimeXp('hideout','SSS'),CRIME_XP.hideout+STYLE_XP.SSS)
@@ -105,6 +107,8 @@ test('closet opens progression outfits only when earned; Dev stays Dev', () => {
   assert.ok(!c.list.some(o => o.set.dev),'dev sets hidden clean')
   earned = new Set(['lvl4'])
   assert.equal(c.list.find(o => o.set.id === 'night-patrol').open,true)
+  // And it reads as newly unlocked in the customizer until worn.
+  assert.equal(c.list.find(o => o.set.id === 'night-patrol').fresh,true)
   assert.equal(c.choose('night-patrol').set.id,'night-patrol')
   // Progression keys are not written into the closet record.
   assert.ok(!JSON.parse(store.v).won.includes('lvl4'))

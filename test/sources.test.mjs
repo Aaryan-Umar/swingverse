@@ -40,7 +40,21 @@ test('two textures of one picture keep it until both have it',() => {
   const image = picture(), a = worn(image), b = worn(image), root = new T.Group()
   root.add(a.mesh,b.mesh)
   release({},root)
-  assert.equal(a.map.onUpdate,null)
-  assert.equal(b.map.onUpdate,null)
-  assert.equal(a.map.image,image)
+  a.map.onUpdate()
+  assert.equal(a.map.image,image,'first upload alone does not let it go')
+  b.map.onUpdate()
+  assert.notEqual(a.map.image,image,'let go once both have uploaded')
+  assert.notEqual(b.map.image,image)
+})
+
+test('every material slot registers, not just map',() => {
+  const image = picture()
+  const normal = new T.Texture(image)
+  normal.needsUpdate = true
+  const mesh = new T.Mesh(new T.BufferGeometry(),
+    new T.MeshStandardMaterial({normalMap:normal}))
+  release({},mesh)
+  assert.ok(normal.onUpdate,'normalMap registered for release')
+  normal.onUpdate()
+  assert.notEqual(normal.image,image)
 })

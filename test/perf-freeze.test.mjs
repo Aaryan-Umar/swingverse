@@ -107,7 +107,7 @@ test('warming compiles and uploads ahead of first sight',async()=>{
     compileAsync:(scene,camera)=>{calls.push(['compile',scene,camera]);return Promise.resolve()},
     initTexture:t=>calls.push(['texture',t.id])
   }
-  const shared={isTexture:true,id:1},texture=id=>({isTexture:true,id})
+  const shared={isTexture:true,id:1,image:{}},texture=id=>({isTexture:true,id,image:{}})
   const root={uuid:'root',traverse(fn){
     fn({material:{map:shared,normalMap:texture(2)}})
     fn({material:[{map:shared},{uniforms:{u:{value:texture(3)}}}]})
@@ -161,7 +161,7 @@ test('warmFirstSight uploads then compiles',async()=>{
   const calls=[]
   const renderer={compileAsync:async()=>calls.push('compile'),
     initTexture:t=>calls.push('texture'+t.id)}
-  const root={uuid:'sight',traverse:fn=>fn({material:{map:{isTexture:true,id:1}}})}
+  const root={uuid:'sight',traverse:fn=>fn({material:{map:{isTexture:true,id:1,image:{}}}})}
   assert.deepEqual(await warmFirstSight(renderer,root,{},'sight'),
     {uploaded:1,compiled:true})
   assert.deepEqual(calls,['texture1','compile'])
@@ -269,4 +269,40 @@ test('idle slices grow only with real idle time',async()=>{
   scheduled.shift()()
   assert.equal(pieces,6)
   assert.equal(await done,6)
+})
+
+test('warmGroup warms an invisible group by probe, skipping imageless textures',async()=>{
+  const {warmGroup}=await import('../src/load.js')
+  const calls=[]
+  const renderer={
+    compileAsync:(scene,camera,target)=>{
+      calls.push(['compile',scene.children.map(o=>
+        [o.isPoints?'points':o.isInstancedMesh?'instanced':'mesh',
+         o.material.uuid]),target])
+      return Promise.resolve()},
+    initTexture:t=>calls.push(['texture',t.id]),
+    sortObjects:true,autoClear:true,
+    getRenderTarget:()=>null,setRenderTarget(){},
+    render:pass=>calls.push(['send',pass.children.length])
+  }
+  const mat=(uuid,extra={})=>({uuid,...extra})
+  const shared=mat('a',{map:{isTexture:true,id:1,image:{}},
+    normalMap:{isTexture:true,id:2,image:null}})
+  const g1={id:'g1'}
+  const root={uuid:'room',traverse(fn){
+    fn({isMesh:true,material:shared,geometry:g1})
+    fn({isMesh:true,material:shared,geometry:g1})
+    fn({isInstancedMesh:true,isMesh:true,material:shared,geometry:{id:'g2'}})
+    fn({isPoints:true,material:mat('b'),geometry:{id:'g3'}})
+    fn({})
+  }}
+  // Same material as mesh and instanced is two program keys; the
+  // imageless placeholder texture is not uploaded (it would warn).
+  assert.deepEqual(await warmGroup(renderer,root,{},'page','room-test'),
+    {materials:3,textures:1,geometries:3})
+  assert.deepEqual(calls[0],
+    ['compile',[['mesh','a'],['instanced','a'],['points','b']],'page'])
+  assert.deepEqual(calls.slice(1),[['texture',1],['send',3]])
+  assert.equal(await warmGroup(null,root,{}),false)
+  assert.equal(await warmGroup(renderer,null,{}),false)
 })

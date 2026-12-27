@@ -4,7 +4,7 @@ varying vec2 point;
 uniform sampler2D depths;
 uniform mat4 invProj,world;
 uniform float nearZ,farZ;
-uniform float night;
+uniform float night,real;
 uniform sampler2D streetLight;
 uniform highp sampler3D boroughLight;
 #ifdef MOVING_LIGHT
@@ -62,7 +62,11 @@ vec3 uplight(vec3 origin,vec3 v,float distanceM,float jitter){
     vec3 lum=texture2D(streetLight,PLAN(p.xz)).rgb;
     light+=lum*fog/(1.+.002*r);
   }
-  return light*stepM*.00157*night*smoothstep(19.,100.,distanceM);
+  // Coloured district pools are the comic painting's neon air; in
+  // Real they stay as city glow but at a little over half strength,
+  // so a rose/cyan district does not dye the whole canyon magenta.
+  return light*stepM*.00157*night*smoothstep(19.,100.,distanceM)
+    *mix(1.,.55,real);
 }
 void main(){
   float z=meters(point);
